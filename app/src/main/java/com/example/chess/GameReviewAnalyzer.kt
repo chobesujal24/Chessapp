@@ -1,0 +1,637 @@
+package com.example.chess
+
+import androidx.compose.runtime.Immutable
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.pow
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
+
+@Immutable
+data class ReviewedMove(
+    val plyIndex: Int, // 1-based ply
+    val mover: PieceColor,
+    val move: ChessMove,
+    val san: String,
+    val uci: String,
+    val fenBefore: String,
+    val fenAfter: String,
+    val evalBeforeCpWhite: Int,
+    val evalAfterCpWhite: Int,
+    val mateBefore: Int? = null,
+    val mateAfter: Int? = null,
+    val winPctBeforeWhite: Double,
+    val winPctAfterWhite: Double,
+    val expectedPointsLost: Double = 0.0,
+    val moveAccuracy: Double,
+    val quality: MoveQuality,
+    val bestMoveUci: String,
+    val bestMoveSan: String,
+    val bestLineUci: List<String>,
+    val bestLineSan: List<String>,
+    val coachHeadline: String,
+    val coachExplanation: String
+)
+
+enum class GameReviewSubMode {
+    NORMAL,
+    SHOWING_BEST,
+    SHOWING_LINE,
+    RETRY_ATTEMPT,
+    EXPLORING_VARIATION
+}
+
+@Immutable
+data class RetryFeedback(
+    val succeeded: Boolean,
+    val attemptedSan: String,
+    val message: String
+)
+
+@Immutable
+data class GameReviewUiState(
+    val sessionId: Long = 0L,
+    val isActive: Boolean = false,
+    val isAnalyzing: Boolean = false,
+    val analyzedPlies: Int = 0,
+    val totalPlies: Int = 0,
+    val whiteName: String = "White",
+    val blackName: String = "Black",
+    val whiteElo: Int? = null,
+    val blackElo: Int? = null,
+    val result: String = "*",
+    val timeControl: String = "",
+    val openingName: String = "",
+    val eco: String = "",
+    val site: String = "",
+    val sourceUrl: String = "",
+    val variant: ChessVariant = ChessVariant.STANDARD,
+    val positions: List<ChessPosition> = emptyList(),
+    val reviewedMoves: List<ReviewedMove> = emptyList(),
+    val currentPlyIndex: Int = 0, // 0 = starting position, 1..N = after ply N
+    val whiteAccuracy: Double = 0.0,
+    val blackAccuracy: Double = 0.0,
+    val whiteEstimatedElo: Int = 1200,
+    val blackEstimatedElo: Int = 1200,
+    val whiteCounts: Map<MoveQuality, Int> = emptyMap(),
+    val blackCounts: Map<MoveQuality, Int> = emptyMap(),
+    val keyMomentPlies: List<Int> = emptyList(),
+    val subMode: GameReviewSubMode = GameReviewSubMode.NORMAL,
+    val showLineStep: Int = 0,
+    val retryFeedback: RetryFeedback? = null,
+    val selectedTabIndex: Int = 1, // 1 = Summary Overview (landing), 0 = Move-by-Move Review
+    val boardFlipped: Boolean = false,
+    val variationPositions: List<ChessPosition> = emptyList(),
+    val variationMovesSan: List<String> = emptyList(),
+    val variationLastMove: ChessMove? = null,
+    val variationEvaluation: EngineEvaluation? = null,
+    val isEvaluatingVariation: Boolean = false
+) {
+    val currentReviewedMove: ReviewedMove?
+        get() = if (currentPlyIndex in 1..reviewedMoves.size) reviewedMoves[currentPlyIndex - 1] else null
+
+    val currentPosition: ChessPosition
+        get() = positions.getOrElse(currentPlyIndex.coerceIn(0, (positions.size - 1).coerceAtLeast(0))) {
+            ChessBoardEngine.initialPosition(variant)
+        }
+
+    val isExploringVariation: Boolean
+        get() = subMode == GameReviewSubMode.EXPLORING_VARIATION && variationPositions.isNotEmpty()
+
+    val progressFraction: Float
+        get() = if (totalPlies <= 0) 0f else (analyzedPlies.toFloat() / totalPlies.toFloat()).coerceIn(0f, 1f)
+}
+
+/**
+ * Expected Points Lost (EPL) & CAPS2-calibrated full-game review analyzer.
+ * Implements the modern 10-tier move classification model (Book, Brilliant, Great, Best,
+ * Excellent, Good, Inaccuracy, Mistake, Miss, Blunder) with horizon-parity stabilization,
+ * centipawn endgame backstops, volatility-weighted CAPS2 accuracy, and interactive Retry.
+ */
+object GameReviewAnalyzer {
+
+    private val reviewEngineProfile = listOf(
+        EngineProfile(
+            id = "review_fast_sf",
+            name = "Game Review Engine",
+            kind = EngineKind.NATIVE_STOCKFISH_UCI,
+            enabled = true,
+            multiPv = 2,
+            depth = 2,
+            skillLevel = 20,
+            limitStrength = false,
+            moveTimeMs = 150
+        )
+    )
+
+    /**
+     * Converts White centipawn evaluation (or forced mate) to Expected Points in [0.00, 1.00],
+     * matching the logistic win-expectancy curve used by modern chess review engines.
+     */
+    fun expectedPointsWhite(cpWhite: Int, mateIn: Int? = null): Double {
+        if (mateIn != null) {
+            return if (mateIn >= 0) 1.0 else 0.0
+        }
+        val clamped = cpWhite.coerceIn(-1400, 1400).toDouble()
+        val raw = 0.5 + 0.5 * (2.0 / (1.0 + exp(-0.00368208 * clamped)) - 1.0)
+        return raw.coerceIn(0.0, 1.0)
+    }
+
+    /**
+     * Expected White win percentage [0..100] derived directly from Expected Points.
+     */
+    fun winProbabilityWhite(cpWhite: Int, mateIn: Int? = null): Double =
+        expectedPointsWhite(cpWhite, mateIn) * 100.0
+
+    /**
+     * Converts mover Expected Points Lost (0.0..1.0) into a realistic CAPS2 move accuracy [0..100].
+     */
+    fun moveAccuracyFromEpl(expectedPointsLost: Double): Double {
+        val epl = expectedPointsLost.coerceIn(0.0, 1.0)
+        if (epl <= 0.0035) return 100.0
+        val acc = 103.1668 * exp(-4.354 * epl) - 3.1669
+        return acc.coerceIn(0.0, 100.0)
+    }
+
+    /**
+     * Convenience wrapper taking win percentages [0..100].
+     */
+    fun moveAccuracyPercent(winPctBeforeMover: Double, winPctAfterMover: Double): Double {
+        val epl = ((winPctBeforeMover - winPctAfterMover) / 100.0).coerceAtLeast(0.0)
+        return moveAccuracyFromEpl(epl)
+    }
+
+    /**
+     * Computes a realistic CAPS2-style aggregate accuracy by blending a volatility-weighted
+     * mean (moves in sharp/turning-point positions count more) with a damped harmonic mean
+     * (so severe blunders meaningfully impact final game accuracy).
+     */
+    fun computeAggregateAccuracy(moves: List<ReviewedMove>): Double {
+        if (moves.isEmpty()) return 0.0
+        if (moves.size == 1) return moves[0].moveAccuracy
+
+        var weightedSum = 0.0
+        var totalWeight = 0.0
+        var harmonicDenom = 0.0
+
+        for (i in moves.indices) {
+            val mv = moves[i]
+            val acc = mv.moveAccuracy.coerceIn(1.0, 100.0)
+            // Local win-expectancy volatility in a 3-move window
+            val prevWin = if (i > 0) moves[i - 1].winPctAfterWhite else mv.winPctBeforeWhite
+            val nextWin = if (i < moves.lastIndex) moves[i + 1].winPctAfterWhite else mv.winPctAfterWhite
+            val meanW = (prevWin + mv.winPctAfterWhite + nextWin) / 3.0
+            val variance = ((prevWin - meanW).pow(2) + (mv.winPctAfterWhite - meanW).pow(2) + (nextWin - meanW).pow(2)) / 3.0
+            val volatilityWeight = (sqrt(variance) / 10.0).coerceIn(0.5, 4.0)
+
+            weightedSum += acc * volatilityWeight
+            totalWeight += volatilityWeight
+            harmonicDenom += 1.0 / (acc + 12.0)
+        }
+
+        val weightedMean = if (totalWeight > 0.0) weightedSum / totalWeight else moves.map { it.moveAccuracy }.average()
+        val harmonicMean = (moves.size / harmonicDenom) - 12.0
+        return (weightedMean * 0.58 + harmonicMean * 0.42).coerceIn(0.0, 100.0)
+    }
+
+    /**
+     * Estimates single-game performance Elo (rounded to nearest 50) from CAPS2 accuracy
+     * and optional opponent rating.
+     */
+    fun estimateGameElo(accuracy: Double, opponentElo: Int? = null): Int {
+        val clampedAcc = accuracy.coerceIn(20.0, 100.0)
+        val baseFromAcc = when {
+            clampedAcc >= 95.0 -> 2400 + ((clampedAcc - 95.0) * 90.0)
+            clampedAcc >= 85.0 -> 1850 + ((clampedAcc - 85.0) * 55.0)
+            clampedAcc >= 75.0 -> 1300 + ((clampedAcc - 75.0) * 55.0)
+            clampedAcc >= 60.0 -> 700 + ((clampedAcc - 60.0) * 40.0)
+            else -> 350 + ((clampedAcc - 20.0) * 8.75)
+        }
+        val blended = if (opponentElo != null && opponentElo in 300..3200) {
+            baseFromAcc * 0.70 + opponentElo * 0.30
+        } else {
+            baseFromAcc
+        }
+        return (((blended / 50.0).roundToInt()) * 50).coerceIn(400, 2900)
+    }
+
+    /**
+     * Classifies a single ply strictly using Expected Points Lost (EPL in [0.0, 1.0]):
+     *  - Book: Opening theory move with EPL <= 0.04
+     *  - Brilliant (!!): Sound material sacrifice with EPL <= 0.02 in a non-trivial position
+     *  - Great (!): Top engine move with >= 0.12 EP gap over 2nd-best move (or clutch save)
+     *  - Best (★): Top engine move or EPL <= 0.005
+     *  - Excellent (👍): 0.005 < EPL <= 0.02
+     *  - Good (✓): 0.02 < EPL <= 0.05
+     *  - Inaccuracy (?!): 0.05 < EPL <= 0.10
+     *  - Miss (✕): Missed forced mate OR failed to punish opponent's error (EPL > 0.10 while still not lost)
+     *  - Mistake (?): 0.10 < EPL <= 0.20
+     *  - Blunder (??): EPL > 0.20 (or allowed forced mate)
+     *
+     * Includes a centipawn backstop so already-crushing (+7.0+) or already-hopeless positions
+     * are not unfairly escalated into Blunders on minor practical slips.
+     */
+    fun classifyPly(
+        isBookMove: Boolean,
+        isTopEngineMove: Boolean,
+        isSacrifice: Boolean,
+        winPctBeforeMover: Double,
+        winPctAfterMover: Double,
+        secondBestGapWinPct: Double,
+        prevMoveWasOpponentBlunderOrMistake: Boolean,
+        missedForcedMate: Boolean,
+        allowedForcedMate: Boolean
+    ): MoveQuality {
+        val epBefore = (winPctBeforeMover / 100.0).coerceIn(0.0, 1.0)
+        val epAfter = (winPctAfterMover / 100.0).coerceIn(0.0, 1.0)
+        val rawEpl = if (isTopEngineMove) 0.0 else (epBefore - epAfter).coerceAtLeast(0.0)
+        val secondBestGapEp = (secondBestGapWinPct / 100.0).coerceAtLeast(0.0)
+
+        // Centipawn/endgame backstop: if still completely winning (>96% EP) or already dead-lost (<6% EP),
+        // avoid escalating small practical inaccuracies into Blunders unless walking into mate.
+        val epl = when {
+            allowedForcedMate -> rawEpl
+            epAfter >= 0.96 && !missedForcedMate -> rawEpl.coerceAtMost(0.04)
+            epBefore <= 0.06 -> rawEpl.coerceAtMost(0.08)
+            else -> rawEpl
+        }
+
+        if (isBookMove && epl <= 0.04) return MoveQuality.BOOK
+        if (allowedForcedMate && rawEpl > 0.08) return MoveQuality.BLUNDER
+        if (isSacrifice && epl <= 0.02 && epAfter >= 0.44 && epBefore <= 0.93) {
+            return MoveQuality.BRILLIANT
+        }
+        val isClutchSave = epBefore <= 0.45 && epAfter >= 0.50 && secondBestGapEp >= 0.08
+        if ((isTopEngineMove || epl <= 0.005) && (secondBestGapEp >= 0.12 || isClutchSave) && epAfter >= 0.35) {
+            return MoveQuality.GREAT
+        }
+        if (isTopEngineMove || epl <= 0.005) return MoveQuality.BEST
+        if (epl <= 0.02) return MoveQuality.EXCELLENT
+        if (epl <= 0.05) return MoveQuality.GOOD
+        if (missedForcedMate && rawEpl > 0.10) return MoveQuality.MISS
+        if (epl <= 0.10) return MoveQuality.INACCURACY
+        if (prevMoveWasOpponentBlunderOrMistake && epBefore >= 0.62 && epAfter >= 0.35 && epl > 0.10) {
+            return MoveQuality.MISS
+        }
+        if (epl <= 0.20) return MoveQuality.MISTAKE
+        return MoveQuality.BLUNDER
+    }
+
+    suspend fun analyzeGame(
+        game: ParsedPgnGame,
+        coordinator: MultiEngineCoordinator,
+        sessionId: Long = System.nanoTime(),
+        onProgress: (GameReviewUiState) -> Unit
+    ): GameReviewUiState = withContext(Dispatchers.Default) {
+        val total = game.plies.size
+        val reviewed = mutableListOf<ReviewedMove>()
+        val uciPrefix = mutableListOf<String>()
+
+        var baseState = GameReviewUiState(
+            sessionId = sessionId,
+            isActive = true,
+            isAnalyzing = true,
+            analyzedPlies = 0,
+            totalPlies = total,
+            whiteName = game.whiteName,
+            blackName = game.blackName,
+            whiteElo = game.whiteElo,
+            blackElo = game.blackElo,
+            result = game.result,
+            timeControl = game.timeControl,
+            openingName = game.openingName,
+            eco = game.eco,
+            site = game.site,
+            sourceUrl = game.sourceUrl,
+            variant = game.variant,
+            positions = game.positions,
+            currentPlyIndex = 0,
+            selectedTabIndex = 1 // Open on Summary Overview first
+        )
+        onProgress(baseState)
+
+        if (total == 0) {
+            val done = baseState.copy(isAnalyzing = false)
+            onProgress(done)
+            return@withContext done
+        }
+
+        // Pre-evaluate starting position once
+        var prevEval = coordinator.evaluatePosition(
+            pos = game.positions[0],
+            profiles = reviewEngineProfile,
+            perspective = game.positions[0].sideToMove,
+            moveOverheadMs = 10
+        )
+        var prevQuality: MoveQuality? = null
+
+        for (idx in 0 until total) {
+            currentCoroutineContext().ensureActive()
+            val ply = game.plies[idx]
+            val posBefore = game.positions[idx]
+            val posAfter = game.positions[idx + 1]
+
+            // Evaluate position after the move (also serves as prevEval for next ply!)
+            val afterEval = coordinator.evaluatePosition(
+                pos = posAfter,
+                profiles = reviewEngineProfile,
+                perspective = posAfter.sideToMove,
+                moveOverheadMs = 10
+            )
+
+            val pv1 = prevEval.pvLines.getOrNull(0)
+            val pv2 = prevEval.pvLines.getOrNull(1)
+            val bestUci = pv1?.movesUci?.firstOrNull() ?: ply.uci
+            val bestSan = pv1?.movesSan?.firstOrNull() ?: ply.san
+            val isTopEngineMove = bestUci.equals(ply.uci, ignoreCase = true)
+
+            // Horizon-parity guard: anchor best-move eval to pv1 score, and when mover played
+            // the exact top engine move, keep EPL = 0 so 1-ply depth shift never creates phantom drops.
+            val evalBeforeCp = pv1?.scoreCp ?: prevEval.scoreCpWhite
+            val mateBefore = pv1?.mateIn ?: prevEval.mateIn
+            val evalAfterCp = afterEval.scoreCpWhite
+            val mateAfter = afterEval.mateIn
+
+            val winBeforeWhite = winProbabilityWhite(evalBeforeCp, mateBefore)
+            val winAfterWhite = winProbabilityWhite(evalAfterCp, mateAfter)
+
+            val isWhiteMove = ply.mover == PieceColor.WHITE
+            val rawWinBeforeMover = if (isWhiteMove) winBeforeWhite else 100.0 - winBeforeWhite
+            val rawWinAfterMover = if (isWhiteMove) winAfterWhite else 100.0 - winAfterWhite
+            val effectiveWinAfterMover = if (isTopEngineMove) {
+                maxOf(rawWinBeforeMover, rawWinAfterMover)
+            } else {
+                rawWinAfterMover
+            }
+
+            val secondBestGapWin = if (pv1 != null && pv2 != null) {
+                val w1 = winProbabilityWhite(pv1.scoreCp, pv1.mateIn)
+                val w2 = winProbabilityWhite(pv2.scoreCp, pv2.mateIn)
+                val m1 = if (isWhiteMove) w1 else 100.0 - w1
+                val m2 = if (isWhiteMove) w2 else 100.0 - w2
+                (m1 - m2).coerceAtLeast(0.0)
+            } else {
+                0.0
+            }
+
+            uciPrefix.add(ply.uci)
+            val recognizedOpening = if (idx < 14 && game.variant == ChessVariant.STANDARD) {
+                OpeningExplorer.recognize(uciPrefix, posAfter)
+            } else null
+            val isBookMove = idx < 12 && recognizedOpening != null &&
+                (recognizedOpening.eco != "A00" || idx < 4)
+
+            val isSacrifice = isMaterialSacrifice(posBefore, posAfter, ply.move, ply.mover)
+            val missedForcedMate = mateBefore != null &&
+                ((isWhiteMove && mateBefore > 0) || (!isWhiteMove && mateBefore < 0)) &&
+                (mateAfter == null || (isWhiteMove && mateAfter <= 0) || (!isWhiteMove && mateAfter >= 0))
+            val allowedForcedMate = mateAfter != null &&
+                ((isWhiteMove && mateAfter < 0) || (!isWhiteMove && mateAfter > 0)) &&
+                (mateBefore == null || (isWhiteMove && mateBefore >= 0) || (!isWhiteMove && mateBefore <= 0))
+
+            val prevWasOppError = prevQuality == MoveQuality.MISTAKE ||
+                prevQuality == MoveQuality.BLUNDER ||
+                prevQuality == MoveQuality.MISS
+
+            val quality = classifyPly(
+                isBookMove = isBookMove,
+                isTopEngineMove = isTopEngineMove,
+                isSacrifice = isSacrifice,
+                winPctBeforeMover = rawWinBeforeMover,
+                winPctAfterMover = effectiveWinAfterMover,
+                secondBestGapWinPct = secondBestGapWin,
+                prevMoveWasOpponentBlunderOrMistake = prevWasOppError,
+                missedForcedMate = missedForcedMate,
+                allowedForcedMate = allowedForcedMate
+            )
+
+            val epl = if (isTopEngineMove) 0.0 else ((rawWinBeforeMover - effectiveWinAfterMover) / 100.0).coerceIn(0.0, 1.0)
+            val moveAcc = when (quality) {
+                MoveQuality.BOOK, MoveQuality.BRILLIANT, MoveQuality.GREAT, MoveQuality.BEST -> 100.0
+                else -> moveAccuracyFromEpl(epl)
+            }
+
+            val (headline, explanation) = buildCoachCommentary(
+                ply = ply,
+                quality = quality,
+                bestSan = bestSan,
+                evalBeforeCp = evalBeforeCp,
+                evalAfterCp = evalAfterCp,
+                mateAfter = mateAfter,
+                openingName = recognizedOpening?.name
+            )
+
+            reviewed.add(
+                ReviewedMove(
+                    plyIndex = ply.plyIndex,
+                    mover = ply.mover,
+                    move = ply.move,
+                    san = ply.san,
+                    uci = ply.uci,
+                    fenBefore = ply.fenBefore,
+                    fenAfter = ply.fenAfter,
+                    evalBeforeCpWhite = evalBeforeCp,
+                    evalAfterCpWhite = evalAfterCp,
+                    mateBefore = mateBefore,
+                    mateAfter = mateAfter,
+                    winPctBeforeWhite = winBeforeWhite,
+                    winPctAfterWhite = winAfterWhite,
+                    expectedPointsLost = epl,
+                    moveAccuracy = moveAcc,
+                    quality = quality,
+                    bestMoveUci = bestUci,
+                    bestMoveSan = bestSan,
+                    bestLineUci = pv1?.movesUci.orEmpty(),
+                    bestLineSan = pv1?.movesSan.orEmpty(),
+                    coachHeadline = headline,
+                    coachExplanation = explanation
+                )
+            )
+
+            prevEval = afterEval
+            prevQuality = quality
+
+            if ((idx + 1) % 2 == 0 || idx == total - 1) {
+                baseState = buildSummarySnapshot(
+                    base = baseState,
+                    reviewed = reviewed.toList(),
+                    isAnalyzing = idx < total - 1
+                )
+                onProgress(baseState)
+            }
+        }
+
+        val finalState = buildSummarySnapshot(
+            base = baseState,
+            reviewed = reviewed.toList(),
+            isAnalyzing = false
+        ).copy(
+            currentPlyIndex = if (reviewed.isNotEmpty()) 1 else 0
+        )
+        onProgress(finalState)
+        finalState
+    }
+
+    suspend fun evaluateRetryAttempt(
+        reviewedMove: ReviewedMove,
+        attemptedMove: ChessMove,
+        variant: ChessVariant,
+        coordinator: MultiEngineCoordinator
+    ): RetryFeedback = withContext(Dispatchers.Default) {
+        val posBefore = ChessBoardEngine.fromFen(reviewedMove.fenBefore, variant)
+        val san = ChessBoardEngine.moveToSan(posBefore, attemptedMove)
+
+        if (attemptedMove.uci.equals(reviewedMove.bestMoveUci, ignoreCase = true)) {
+            return@withContext RetryFeedback(
+                succeeded = true,
+                attemptedSan = san,
+                message = "$san is the best move! You found the strongest continuation."
+            )
+        }
+        if (attemptedMove.uci.equals(reviewedMove.uci, ignoreCase = true)) {
+            return@withContext RetryFeedback(
+                succeeded = false,
+                attemptedSan = san,
+                message = "$san was the move played in the game. Try finding a stronger option."
+            )
+        }
+
+        val posAfter = ChessBoardEngine.applyMoveUnchecked(posBefore, attemptedMove)
+        val evalAfter = coordinator.evaluatePosition(
+            pos = posAfter,
+            profiles = reviewEngineProfile,
+            perspective = posAfter.sideToMove,
+            moveOverheadMs = 140
+        )
+        val winAfterWhite = winProbabilityWhite(evalAfter.scoreCpWhite, evalAfter.mateIn)
+        val isWhite = reviewedMove.mover == PieceColor.WHITE
+        val winBeforeMover = if (isWhite) reviewedMove.winPctBeforeWhite else 100.0 - reviewedMove.winPctBeforeWhite
+        val winAfterMover = if (isWhite) winAfterWhite else 100.0 - winAfterWhite
+        val epl = ((winBeforeMover - winAfterMover) / 100.0).coerceAtLeast(0.0)
+
+        return@withContext when {
+            epl <= 0.035 -> RetryFeedback(
+                succeeded = true,
+                attemptedSan = san,
+                message = "Nice find! $san keeps your advantage (${formatCp(evalAfter.scoreCpWhite, evalAfter.mateIn)})."
+            )
+            epl <= 0.08 -> RetryFeedback(
+                succeeded = true,
+                attemptedSan = san,
+                message = "Solid improvement! $san is much cleaner than ${reviewedMove.san}, though ${reviewedMove.bestMoveSan} is sharpest."
+            )
+            else -> RetryFeedback(
+                succeeded = false,
+                attemptedSan = san,
+                message = "$san still drops too much advantage (${formatCp(evalAfter.scoreCpWhite, evalAfter.mateIn)}). Try again or tap Best."
+            )
+        }
+    }
+
+    private fun buildSummarySnapshot(
+        base: GameReviewUiState,
+        reviewed: List<ReviewedMove>,
+        isAnalyzing: Boolean
+    ): GameReviewUiState {
+        val whiteMoves = reviewed.filter { it.mover == PieceColor.WHITE }
+        val blackMoves = reviewed.filter { it.mover == PieceColor.BLACK }
+
+        val whiteAcc = computeAggregateAccuracy(whiteMoves)
+        val blackAcc = computeAggregateAccuracy(blackMoves)
+
+        val wCounts = MoveQuality.entries.associateWith { q -> whiteMoves.count { it.quality == q } }
+        val bCounts = MoveQuality.entries.associateWith { q -> blackMoves.count { it.quality == q } }
+        val keyMoments = reviewed.filter { it.quality.isKeyMoment }.map { it.plyIndex }
+
+        return base.copy(
+            isAnalyzing = isAnalyzing,
+            analyzedPlies = reviewed.size,
+            reviewedMoves = reviewed,
+            whiteAccuracy = whiteAcc,
+            blackAccuracy = blackAcc,
+            whiteEstimatedElo = estimateGameElo(whiteAcc, base.blackElo),
+            blackEstimatedElo = estimateGameElo(blackAcc, base.whiteElo),
+            whiteCounts = wCounts,
+            blackCounts = bCounts,
+            keyMomentPlies = keyMoments
+        )
+    }
+
+    private fun isMaterialSacrifice(
+        posBefore: ChessPosition,
+        posAfter: ChessPosition,
+        move: ChessMove,
+        mover: PieceColor
+    ): Boolean {
+        val movingPiece = posBefore.pieceAt(move.from) ?: return false
+        if (movingPiece.type == PieceType.PAWN || movingPiece.type == PieceType.KING) return false
+        val captured = posBefore.pieceAt(move.to)
+        val attackedByEnemy = ChessBoardEngine.isSquareAttacked(posAfter, move.to, mover.opposite())
+        if (!attackedByEnemy) return false
+
+        // Must genuinely offer net material (piece moved is worth >= 200cp more than what it captured,
+        // and square is either undefended or attacked by a lower-value enemy piece).
+        val netValueRisk = movingPiece.type.valueCp - (captured?.type?.valueCp ?: 0)
+        if (netValueRisk < 200) return false
+
+        val defendedByOwn = ChessBoardEngine.isSquareAttacked(posAfter, move.to, mover)
+        if (!defendedByOwn) return true
+
+        // If defended, check whether an enemy piece of strictly lower value attacks the destination square
+        val oppMoves = ChessBoardEngine.generateLegalMoves(posAfter)
+        val cheapestAttackerValue = oppMoves
+            .filter { it.to == move.to }
+            .mapNotNull { posAfter.pieceAt(it.from)?.type?.valueCp }
+            .minOrNull() ?: return false
+        return movingPiece.type.valueCp - cheapestAttackerValue >= 170
+    }
+
+    private fun buildCoachCommentary(
+        ply: ParsedPly,
+        quality: MoveQuality,
+        bestSan: String,
+        evalBeforeCp: Int,
+        evalAfterCp: Int,
+        mateAfter: Int?,
+        openingName: String?
+    ): Pair<String, String> {
+        val scoreStr = formatCp(evalAfterCp, mateAfter)
+        val headline = when (quality) {
+            MoveQuality.BRILLIANT -> "${ply.san} is Brilliant!"
+            MoveQuality.GREAT -> "${ply.san} is a Great move!"
+            MoveQuality.BEST -> "${ply.san} is the Best move"
+            MoveQuality.EXCELLENT -> "${ply.san} is Excellent"
+            MoveQuality.GOOD -> "${ply.san} is a Good move"
+            MoveQuality.BOOK -> "${ply.san} is a Book move"
+            MoveQuality.INACCURACY -> "${ply.san} is an Inaccuracy"
+            MoveQuality.MISTAKE -> "${ply.san} is a Mistake"
+            MoveQuality.MISS -> "${ply.san} is a Miss"
+            MoveQuality.BLUNDER -> "${ply.san} is a Blunder"
+        }
+
+        val body = when (quality) {
+            MoveQuality.BRILLIANT -> "An audacious piece sacrifice that seizes the initiative and keeps the evaluation at $scoreStr."
+            MoveQuality.GREAT -> "You found the only strong move in a critical position ($scoreStr)."
+            MoveQuality.BEST -> "Spot-on play. ${ply.san} is the engine's top choice ($scoreStr)."
+            MoveQuality.EXCELLENT -> "Very accurate move ($scoreStr). ${if (bestSan != ply.san) "$bestSan was slightly sharper." else ""}".trim()
+            MoveQuality.GOOD -> "Solid continuation ($scoreStr), though $bestSan kept a bit more pressure."
+            MoveQuality.BOOK -> if (!openingName.isNullOrBlank()) "Standard opening theory in the $openingName." else "Mainline opening theory."
+            MoveQuality.INACCURACY -> "Allows the opponent some counterplay ($scoreStr). $bestSan was more precise."
+            MoveQuality.MISTAKE -> "Gives away significant advantage (${formatCp(evalBeforeCp, null)} → $scoreStr). $bestSan was stronger."
+            MoveQuality.MISS -> "Missed a concrete tactical chance! Playing $bestSan would have punished your opponent's error."
+            MoveQuality.BLUNDER -> "A decisive error (${formatCp(evalBeforeCp, null)} → $scoreStr). $bestSan was needed to stay in the game."
+        }
+        return headline to body
+    }
+
+    fun formatCp(cpWhite: Int, mateIn: Int?): String = when {
+        mateIn != null -> if (mateIn >= 0) "M$mateIn" else "-M${abs(mateIn)}"
+        cpWhite >= 0 -> "+${String.format(Locale.US, "%.2f", cpWhite / 100.0)}"
+        else -> String.format(Locale.US, "%.2f", cpWhite / 100.0)
+    }
+}

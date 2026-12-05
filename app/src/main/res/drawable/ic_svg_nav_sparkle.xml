@@ -1,0 +1,14 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Clean balanced AI Coach & Review Sparkle Duo matching the geometric dock icons -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M10.4,3.6C10.58,3.05 11.36,3.05 11.54,3.6L13.15,8.42C13.38,9.1 13.91,9.63 14.59,9.86L19.4,11.46C19.95,11.64 19.95,12.42 19.4,12.6L14.59,14.21C13.91,14.44 13.38,14.97 13.15,15.65L11.54,20.46C11.36,21.01 10.58,21.01 10.4,20.46L8.79,15.65C8.56,14.97 8.03,14.44 7.35,14.21L2.54,12.6C1.99,12.42 1.99,11.64 2.54,11.46L7.35,9.86C8.03,9.63 8.56,9.1 8.79,8.42L10.4,3.6Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillAlpha="0.88"
+        android:pathData="M18.3,3.0L19.05,5.25L21.3,6.0L19.05,6.75L18.3,9.0L17.55,6.75L15.3,6.0L17.55,5.25Z" />
+</vector>

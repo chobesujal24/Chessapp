@@ -1,0 +1,8 @@
+{
+  "name": "Remix Remix NeuralChess Pro",
+  "description": "Real-time, on-device AI chess coach featuring multi-engine analysis, voice feedback, and live overlay assistance for mobile gameplay.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

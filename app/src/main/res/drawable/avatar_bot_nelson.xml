@@ -1,0 +1,15 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="96dp"
+    android:height="96dp"
+    android:viewportWidth="96"
+    android:viewportHeight="96">
+    <!-- Nelson (1300) - Aggressive Crimson & Gold Queen Crest -->
+    <path android:fillColor="#33151D" android:pathData="M0,0h96v96h-96z" />
+    <path android:fillColor="#4E1F2B" android:pathData="M48,6 A42,42 0 1,0 48,90 A42,42 0 1,0 48,6 Z" />
+    <path android:fillColor="#00000000" android:strokeColor="#F49D6E" android:strokeWidth="1.8" android:strokeAlpha="0.6" android:pathData="M48,11 A37,37 0 1,0 48,85 A37,37 0 1,0 48,11 Z" />
+    <!-- Sculpted Queen Crown Silhouette -->
+    <path android:fillColor="#FFF1E6" android:pathData="M24,35 L33,57 L32,68.5 L64,68.5 L63,57 L72,35 L58.5,47.5 L48,27 L37.5,47.5 Z" />
+    <path android:fillColor="#F9B886" android:pathData="M24,31 A3.4,3.4 0 1,0 24,37.8 A3.4,3.4 0 1,0 24,31 Z M48,22.2 A3.8,3.8 0 1,0 48,29.8 A3.8,3.8 0 1,0 48,22.2 Z M72,31 A3.4,3.4 0 1,0 72,37.8 A3.4,3.4 0 1,0 72,31 Z" />
+    <path android:fillColor="#FFF1E6" android:pathData="M31.5,70.5 H64.5 A2.5,2.5 0 0,1 67,73 V74.5 A2,2 0 0,1 65,76.5 H31 A2,2 0 0,1 29,74.5 V73 A2.5,2.5 0 0,1 31.5,70.5 Z" />
+    <path android:fillColor="#7B2D3E" android:pathData="M35.5,63.5 H60.5 V66 H35.5 Z" />
+</vector>

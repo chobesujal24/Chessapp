@@ -1,0 +1,260 @@
+package com.example.ui
+
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.GridOn
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.example.chess.ChessVariant
+import com.example.data.AcasSettings
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun BoardOverlaysSheet(
+    settings: AcasSettings,
+    selectedVariant: ChessVariant,
+    onDismiss: () -> Unit,
+    onSelectVariant: (ChessVariant) -> Unit,
+    onTogglePremove: () -> Unit,
+    onToggleOppGuess: () -> Unit,
+    onToggleThreat: () -> Unit,
+    onToggleHeatmap: () -> Unit,
+    onToggleSquares: () -> Unit,
+    onToggleGhostMode: () -> Unit,
+    onToggleDynamicColor: (Boolean) -> Unit,
+    onOpenImportPgnFen: () -> Unit,
+    onSaveGame: () -> Unit,
+    onResetBoard: () -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = cs.surfaceContainerLow,
+        contentColor = cs.onSurface
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text(
+                text = "Board Overlays & Options",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = cs.onSurface
+            )
+
+            // Overlays section
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Tactical Overlays",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = cs.onSurfaceVariant
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    FilterChip(
+                        selected = settings.showPremoveArrow,
+                        onClick = onTogglePremove,
+                        label = { Text("Premove") },
+                        leadingIcon = { Icon(Icons.Filled.Bolt, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        modifier = Modifier.testTag("studio_premove_toggle")
+                    )
+                    FilterChip(
+                        selected = settings.showOpponentMoveGuess,
+                        onClick = onToggleOppGuess,
+                        label = { Text("Opp Guess") },
+                        leadingIcon = { Icon(Icons.Filled.Psychology, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        modifier = Modifier.testTag("studio_maia_toggle")
+                    )
+                    FilterChip(
+                        selected = settings.showThreatArrow,
+                        onClick = onToggleThreat,
+                        label = { Text("Threat") },
+                        leadingIcon = { Icon(Icons.Filled.WarningAmber, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        modifier = Modifier.testTag("studio_threat_toggle")
+                    )
+                    FilterChip(
+                        selected = settings.showSquareHeatmap,
+                        onClick = onToggleHeatmap,
+                        label = { Text("Heatmap") },
+                        leadingIcon = { Icon(Icons.Filled.GridOn, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        modifier = Modifier.testTag("studio_heatmap_toggle")
+                    )
+                    FilterChip(
+                        selected = settings.renderMoveAsSquare,
+                        onClick = onToggleSquares,
+                        label = { Text("Squares") },
+                        leadingIcon = { Icon(Icons.Filled.GridOn, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        modifier = Modifier.testTag("studio_squares_toggle")
+                    )
+                    FilterChip(
+                        selected = settings.ghostMode,
+                        onClick = onToggleGhostMode,
+                        label = { Text("Ghost Mode") },
+                        leadingIcon = {
+                            Icon(
+                                if (settings.ghostMode) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        modifier = Modifier.testTag("studio_ghost_toggle")
+                    )
+                }
+            }
+
+            HorizontalDivider(color = cs.outlineVariant)
+
+            // Dynamic Color toggle
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Icon(Icons.Filled.Palette, contentDescription = null, tint = cs.primary)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Android Dynamic Color",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = cs.onSurface
+                    )
+                    Text(
+                        text = "Adapt Material 3 tones from system wallpaper (Android 12+)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = settings.useDynamicColor,
+                    onCheckedChange = onToggleDynamicColor,
+                    modifier = Modifier.testTag("studio_dynamic_color_switch")
+                )
+            }
+
+            HorizontalDivider(color = cs.outlineVariant)
+
+            // Chess Variant Picker
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Chess Variant",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = cs.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ChessVariant.entries.forEach { variant ->
+                        FilterChip(
+                            selected = selectedVariant == variant,
+                            onClick = { onSelectVariant(variant) },
+                            label = { Text(variant.displayName) },
+                            modifier = Modifier.testTag("variant_chip_${variant.id}")
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(color = cs.outlineVariant)
+
+            // Board Actions
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FilledTonalButton(
+                    onClick = {
+                        onDismiss()
+                        onOpenImportPgnFen()
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("studio_fen_pgn")
+                ) {
+                    Icon(Icons.Filled.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("PGN / FEN")
+                }
+                OutlinedButton(
+                    onClick = {
+                        onSaveGame()
+                        onDismiss()
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("studio_save_game")
+                ) {
+                    Icon(Icons.Filled.BookmarkAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Save")
+                }
+                OutlinedButton(
+                    onClick = {
+                        onResetBoard()
+                        onDismiss()
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("studio_reset")
+                ) {
+                    Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Reset")
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+        }
+    }
+}

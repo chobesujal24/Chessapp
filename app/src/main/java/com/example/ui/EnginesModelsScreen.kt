@@ -1,0 +1,732 @@
+package com.example.ui
+
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.SmartToy
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.chess.EngineKind
+import com.example.chess.EngineProfile
+import com.example.coach.ModelCategory
+import com.example.ui.components.GlassCard
+import com.example.ui.components.GlassTextField
+import com.example.ui.components.NeumorphicButton
+import com.example.ui.components.NeumorphicIconButton
+import com.example.ui.components.NeumorphicSliderRow
+import com.example.ui.components.NeumorphicToggle
+import com.example.ui.components.NeumorphicWell
+import com.example.ui.theme.LocalAcasTheme
+import com.example.viewmodel.AcasMainViewModel
+import kotlin.math.roundToInt
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.material.icons.filled.Hub
+import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material3.Surface
+import com.example.R
+import com.example.ui.components.NeumorphicPill
+import com.example.ui.components.PastelBentoCard
+import com.example.ui.components.PastelCardTone
+import com.example.ui.components.SegmentedTickProgressBar
+import com.example.ui.components.StatusDotPill
+import com.example.ui.components.Tactile2026Button
+import com.example.ui.components.TactileButtonStyle
+import com.example.ui.debug.recompositionDebugger
+
+@Composable
+fun EnginesModelsScreen(
+    viewModel: AcasMainViewModel,
+    onOpenAdvancedHub: () -> Unit = {}
+) {
+    val cs = MaterialTheme.colorScheme
+    val theme = LocalAcasTheme.current
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val modelStates by viewModel.modelStates.collectAsStateWithLifecycle()
+    val customLlms by viewModel.customLlms.collectAsStateWithLifecycle()
+    val customLlmDownload by viewModel.customLlmDownload.collectAsStateWithLifecycle()
+    val voiceBackend by viewModel.voiceBackendLabel.collectAsStateWithLifecycle()
+
+    var expandedProfileId by rememberSaveable { mutableStateOf<String?>("stockfish_arm64") }
+    var importCategoryName by rememberSaveable { mutableStateOf(ModelCategory.LLM_CUSTOM.name) }
+    var pendingCustomLlmName by rememberSaveable { mutableStateOf("") }
+    var showImportAnyLlmSheet by rememberSaveable { mutableStateOf(false) }
+
+    val modelPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val guessName = uri.lastPathSegment?.substringAfterLast('/') ?: "local_model.bin"
+            val cat = runCatching { ModelCategory.valueOf(importCategoryName) }.getOrDefault(ModelCategory.LLM_CUSTOM)
+            viewModel.importLocalModel(uri, guessName, cat, pendingCustomLlmName)
+            pendingCustomLlmName = ""
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .recompositionDebugger("AILab"),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 680.dp)
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // Section 1: Concurrent Multi-Engine UCI Profiles
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 4.dp)) {
+                Icon(Icons.Filled.Memory, contentDescription = null, tint = theme.accentBright, modifier = Modifier.size(22.dp))
+                Spacer(Modifier.width(10.dp))
+                Column {
+                    Text("AI Lab • Engines & LLMs", style = MaterialTheme.typography.titleLarge, color = theme.textPrimary)
+                    Text(
+                        "Run Stockfish, Maia & External UCI alongside on-device LFM3 and Gemini models",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = theme.textSecondary
+                    )
+                }
+            }
+
+            settings.engineProfiles.forEach { profile ->
+                val isExpanded = expandedProfileId == profile.id
+                EngineProfileCard(
+                    profile = profile,
+                    expanded = isExpanded,
+                    onToggleExpand = { expandedProfileId = if (isExpanded) null else profile.id },
+                    onUpdate = { viewModel.updateEngineProfile(it) }
+                )
+            }
+
+            // Section 2: On-Device AI Coach & Hybrid Gemini Routing
+            Spacer(Modifier.height(4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 4.dp)) {
+                Icon(Icons.Filled.SmartToy, contentDescription = null, tint = theme.secondary, modifier = Modifier.size(22.dp))
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("On-Device LFM3-1.7B & Sherpa-ONNX", style = MaterialTheme.typography.titleLarge, color = theme.textPrimary)
+                    Text(
+                        "Instant offline fallback & optional Gemini Cloud stay active",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = theme.textSecondary
+                    )
+                }
+            }
+
+            // Quick shortcut to PocketPal-style Advanced LLM Tuning Hub
+            NeumorphicButton(
+                onClick = onOpenAdvancedHub,
+                isPrimary = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("open_advanced_llm_hub_button")
+            ) {
+                Icon(Icons.Filled.Tune, contentDescription = null, tint = theme.onAccent, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "Advanced LLM, Gemini & Voice Tuning",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = theme.onAccent
+                )
+            }
+
+            // Active Voice Pipeline Banner (Pastel Periwinkle Bento Card)
+            PastelBentoCard(
+                tone = PastelCardTone.PERIWINKLE,
+                cornerRadius = 24.dp,
+                contentPadding = PaddingValues(16.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    StatusDotPill(
+                        label = "Voice Pipeline",
+                        dotColor = cs.secondary
+                    )
+                    Icon(
+                        imageVector = Icons.Filled.RecordVoiceOver,
+                        contentDescription = null,
+                        tint = cs.secondary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Text(
+                    text = voiceBackend,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = cs.onSurface
+                )
+            }
+
+            // Universal Import Any LLM + Voice Import Row (2026 Tactile Pill Buttons)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Tactile2026Button(
+                    text = "Import Any LLM",
+                    onClick = { showImportAnyLlmSheet = true },
+                    style = TactileButtonStyle.PRIMARY_VIOLET,
+                    leadingIconRes = R.drawable.ic_svg_cpu_spark,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 13.dp),
+                    modifier = Modifier
+                        .weight(1.35f)
+                        .testTag("import_llm_saf_button")
+                )
+
+                Tactile2026Button(
+                    text = "Import Voice",
+                    onClick = {
+                        importCategoryName = ModelCategory.TTS_SHERPA.name
+                        pendingCustomLlmName = ""
+                        modelPicker.launch(arrayOf("*/*"))
+                    },
+                    style = TactileButtonStyle.CERAMIC_WHITE,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 13.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("import_onnx_saf_button")
+                )
+            }
+
+            // Custom OpenAI-Compatible API Status Card (when configured)
+            val llmCfg = settings.llmAdvanced
+            if (llmCfg.customApiBaseUrl.isNotBlank() && llmCfg.customApiModelName.isNotBlank()) {
+                GlassCard(
+                    cornerRadius = 20.dp,
+                    accentGlow = if (llmCfg.customApiEnabled) cs.primary else null,
+                    contentPadding = PaddingValues(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(Icons.Filled.Hub, contentDescription = null, tint = cs.primary, modifier = Modifier.size(22.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Custom API • ${llmCfg.customApiModelName}",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = cs.onSurface
+                            )
+                            Text(
+                                text = llmCfg.customApiBaseUrl,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = cs.onSurfaceVariant
+                            )
+                        }
+                        NeumorphicToggle(
+                            checked = llmCfg.customApiEnabled,
+                            onCheckedChange = { enabled ->
+                                viewModel.saveCustomLlmApi(
+                                    enabled = enabled,
+                                    baseUrl = llmCfg.customApiBaseUrl,
+                                    modelName = llmCfg.customApiModelName,
+                                    apiKey = llmCfg.customApiKey
+                                )
+                            }
+                        )
+                    }
+                }
+            }
+
+            // Active Custom URL Download Progress Card (2026 Peach Bento + Segmented Tick Bar)
+            customLlmDownload?.let { dl ->
+                PastelBentoCard(
+                    tone = PastelCardTone.PEACH,
+                    cornerRadius = 24.dp,
+                    contentPadding = PaddingValues(18.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        StatusDotPill(
+                            label = if (dl.isDownloading) "Downloading" else "Custom LLM",
+                            dotColor = cs.primary
+                        )
+                        if (dl.isDownloading) {
+                            NeumorphicButton(
+                                onClick = { viewModel.cancelCustomLlmDownload() },
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text("Cancel", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                    Text(
+                        text = dl.modelId,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = cs.onSurface
+                    )
+                    if (dl.isDownloading) {
+                        SegmentedTickProgressBar(
+                            progress = dl.progressFraction,
+                            label = "${dl.downloadedBytes / (1024 * 1024)} MB / ${(dl.totalBytes / (1024 * 1024)).coerceAtLeast(1)} MB",
+                            activeColor = cs.primary,
+                            showDividerAbove = true
+                        )
+                    }
+                    if (!dl.errorMessage.isNullOrBlank()) {
+                        Text(
+                            text = dl.errorMessage,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = cs.error
+                        )
+                    }
+                }
+            }
+
+            // Imported & Custom Local LLMs List
+            if (customLlms.isNotEmpty()) {
+                Text(
+                    text = "Imported Custom LLMs (${customLlms.size})",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = cs.primary,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+                customLlms.forEach { item ->
+                    val isActive = settings.activeLfm3ModelPath == item.localPath && !settings.llmAdvanced.customApiEnabled
+                    val sizeMb = (item.sizeBytes / (1024L * 1024L)).coerceAtLeast(1L)
+                    GlassCard(
+                        cornerRadius = 20.dp,
+                        accentGlow = if (isActive) cs.primary else null,
+                        contentPadding = PaddingValues(14.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = item.displayName,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = cs.onSurface
+                                    )
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = cs.primaryContainer,
+                                        border = BorderStroke(1.dp, cs.primary.copy(alpha = 0.4f))
+                                    ) {
+                                        Text(
+                                            text = item.formatTag,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = cs.onPrimaryContainer,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "${item.fileName} • ~$sizeMb MB",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = cs.onSurfaceVariant
+                                )
+                            }
+                            NeumorphicPill(
+                                label = if (isActive) "Active" else "Use",
+                                selected = isActive,
+                                onClick = { viewModel.selectActiveLocalLlm(item.localPath, item.displayName) }
+                            )
+                            NeumorphicIconButton(
+                                icon = Icons.Filled.Delete,
+                                contentDescription = "Delete Custom LLM",
+                                tint = cs.error,
+                                size = 48.dp,
+                                onClick = { viewModel.deleteCustomLlm(item.localPath) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Frosted Glass Model Catalog Cards
+            viewModel.modelManager.catalog.forEach { spec ->
+                val dl = modelStates[spec.id]
+                GlassCard(
+                    cornerRadius = 22.dp,
+                    accentGlow = if (dl?.isInstalled == true) theme.accentPrimary else null,
+                    contentPadding = PaddingValues(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(spec.title, style = MaterialTheme.typography.titleSmall, color = theme.textPrimary)
+                            Text(spec.subtitle, style = MaterialTheme.typography.bodySmall, color = theme.textSecondary)
+                            Text(
+                                "${spec.category.label} • ~${spec.approxSizeMb} MB • ${spec.license}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = theme.tertiary
+                            )
+                        }
+                        if (dl?.isInstalled == true) {
+                            Icon(
+                                imageVector = Icons.Filled.CheckCircle,
+                                contentDescription = "Installed",
+                                tint = theme.accentBright,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+
+                    if (dl?.isDownloading == true) {
+                        SegmentedTickProgressBar(
+                            progress = dl.progressFraction,
+                            label = "Downloading ${(dl.downloadedBytes / (1024 * 1024))} MB / ${(dl.totalBytes / (1024 * 1024)).coerceAtLeast(1)} MB",
+                            activeColor = cs.primary,
+                            showDividerAbove = true
+                        )
+                    }
+
+                    if (!dl?.errorMessage.isNullOrBlank()) {
+                        Text(
+                            text = dl!!.errorMessage!!,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = theme.danger
+                        )
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        when {
+                            dl?.isDownloading == true -> {
+                                NeumorphicButton(
+                                    onClick = { viewModel.cancelModelDownload(spec.id) },
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                                ) {
+                                    Icon(Icons.Filled.Close, contentDescription = null, tint = theme.textSecondary, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Cancel", style = MaterialTheme.typography.labelMedium, color = theme.textPrimary)
+                                }
+                            }
+                            dl?.isInstalled == true -> {
+                                NeumorphicButton(
+                                    onClick = { viewModel.deleteModel(spec.id) },
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                                ) {
+                                    Icon(Icons.Filled.Delete, contentDescription = null, tint = theme.danger, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Remove", style = MaterialTheme.typography.labelMedium, color = theme.danger)
+                                }
+                            }
+                            else -> {
+                                NeumorphicButton(
+                                    onClick = { viewModel.downloadModel(spec.id) },
+                                    isPrimary = true,
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                                    modifier = Modifier.testTag("download_model_${spec.id}")
+                                ) {
+                                    Icon(Icons.Filled.Download, contentDescription = null, tint = theme.onAccent, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Download (~${spec.approxSizeMb} MB)", color = theme.onAccent, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(112.dp).navigationBarsPadding())
+        }
+    }
+
+    if (showImportAnyLlmSheet) {
+        ImportCustomLlmSheet(
+            llmConfig = settings.llmAdvanced,
+            onDismiss = { showImportAnyLlmSheet = false },
+            onPickLocalFile = { customName ->
+                importCategoryName = ModelCategory.LLM_CUSTOM.name
+                pendingCustomLlmName = customName
+                modelPicker.launch(arrayOf("*/*"))
+            },
+            onDownloadFromUrl = { name, url ->
+                viewModel.downloadCustomLlmFromUrl(name, url)
+            },
+            onSaveCustomApi = { enabled, baseUrl, modelName, apiKey ->
+                viewModel.saveCustomLlmApi(enabled, baseUrl, modelName, apiKey)
+            },
+            onTestCustomApi = { baseUrl, modelName, apiKey, onResult ->
+                viewModel.testCustomLlmApi(baseUrl, modelName, apiKey, onResult)
+            }
+        )
+    }
+}
+
+@Composable
+private fun EngineProfileCard(
+    profile: EngineProfile,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit,
+    onUpdate: (EngineProfile) -> Unit
+) {
+    val theme = LocalAcasTheme.current
+    var customKey by remember { mutableStateOf("") }
+    var customVal by remember { mutableStateOf("") }
+
+    GlassCard(
+        cornerRadius = 22.dp,
+        accentGlow = if (profile.enabled) theme.accentPrimary else null,
+        contentPadding = PaddingValues(16.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clickable(onClick = onToggleExpand),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(profile.name, style = MaterialTheme.typography.titleSmall, color = theme.textPrimary)
+                Text(
+                    "${profile.kind.displayName} • MultiPV ${profile.multiPv} • Depth ${profile.depth}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = theme.textSecondary
+                )
+            }
+            NeumorphicToggle(
+                checked = profile.enabled,
+                onCheckedChange = { onUpdate(profile.copy(enabled = it)) },
+                modifier = Modifier.testTag("engine_switch_${profile.id}")
+            )
+            NeumorphicIconButton(
+                icon = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                contentDescription = "Expand UCI Options",
+                tint = theme.textSecondary,
+                size = 48.dp,
+                onClick = onToggleExpand
+            )
+        }
+
+        AnimatedVisibility(visible = expanded) {
+            Column(
+                modifier = Modifier.padding(top = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (profile.kind == EngineKind.EXTERNAL_WS) {
+                    GlassTextField(
+                        value = profile.wsUrl,
+                        onValueChange = { onUpdate(profile.copy(wsUrl = it)) },
+                        placeholder = "ws://127.0.0.1:8080 (A.C.A.S WebSocket)",
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                NeumorphicSliderRow(
+                    label = "MultiPV Lines",
+                    valueText = "${profile.multiPv}",
+                    value = profile.multiPv.toFloat(),
+                    range = 1f..5f,
+                    steps = 3,
+                    onValueChange = { onUpdate(profile.copy(multiPv = it.roundToInt())) }
+                )
+                NeumorphicSliderRow(
+                    label = "Search Depth",
+                    valueText = "${profile.depth}",
+                    value = profile.depth.toFloat(),
+                    range = 1f..20f,
+                    steps = 18,
+                    onValueChange = { onUpdate(profile.copy(depth = it.roundToInt())) }
+                )
+                NeumorphicSliderRow(
+                    label = "Skill Level",
+                    valueText = "${profile.skillLevel}",
+                    value = profile.skillLevel.toFloat(),
+                    range = 0f..20f,
+                    steps = 19,
+                    onValueChange = { onUpdate(profile.copy(skillLevel = it.roundToInt())) }
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("UCI_LimitStrength", style = MaterialTheme.typography.labelMedium, color = theme.textPrimary)
+                    NeumorphicToggle(
+                        checked = profile.limitStrength,
+                        onCheckedChange = { onUpdate(profile.copy(limitStrength = it)) }
+                    )
+                }
+                if (profile.limitStrength) {
+                    NeumorphicSliderRow(
+                        label = "UCI_Elo",
+                        valueText = "${profile.uciElo} ELO",
+                        value = profile.uciElo.toFloat(),
+                        range = 1000f..3600f,
+                        steps = 25,
+                        onValueChange = { onUpdate(profile.copy(uciElo = ((it / 100f).roundToInt() * 100).coerceIn(1000, 3600))) }
+                    )
+                }
+                NeumorphicSliderRow(
+                    label = "Threads",
+                    valueText = "${profile.threads}",
+                    value = profile.threads.toFloat(),
+                    range = 1f..8f,
+                    steps = 6,
+                    onValueChange = { onUpdate(profile.copy(threads = it.roundToInt())) }
+                )
+                NeumorphicSliderRow(
+                    label = "Hash (MB)",
+                    valueText = "${profile.hashMb} MB",
+                    value = profile.hashMb.toFloat(),
+                    range = 16f..512f,
+                    steps = 30,
+                    onValueChange = {
+                        val snapped = ((it / 16f).roundToInt() * 16).coerceIn(16, 512)
+                        onUpdate(profile.copy(hashMb = snapped))
+                    }
+                )
+                NeumorphicSliderRow(
+                    label = "Move Time (ms)",
+                    valueText = "${profile.moveTimeMs} ms",
+                    value = profile.moveTimeMs.toFloat(),
+                    range = 150f..6000f,
+                    steps = 57,
+                    onValueChange = {
+                        val snapped = ((it / 100f).roundToInt() * 100).coerceIn(150, 6000)
+                        onUpdate(profile.copy(moveTimeMs = snapped))
+                    }
+                )
+
+                // Custom Raw UCI Options
+                Text("Custom Raw UCI Options", style = MaterialTheme.typography.labelMedium, color = theme.secondary)
+                profile.customUciOptions.forEach { (k, v) ->
+                    NeumorphicWell(
+                        cornerRadius = 12.dp,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                        ) {
+                            Text(
+                                text = "setoption name $k value $v",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = theme.textPrimary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            NeumorphicIconButton(
+                                icon = Icons.Filled.Close,
+                                contentDescription = "Remove UCI Option",
+                                tint = theme.textSecondary,
+                                size = 48.dp,
+                                onClick = {
+                                    val updated = profile.customUciOptions.toMutableMap().apply { remove(k) }
+                                    onUpdate(profile.copy(customUciOptions = updated))
+                                }
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    GlassTextField(
+                        value = customKey,
+                        onValueChange = { customKey = it },
+                        placeholder = "Option name",
+                        modifier = Modifier.weight(1f)
+                    )
+                    GlassTextField(
+                        value = customVal,
+                        onValueChange = { customVal = it },
+                        placeholder = "Value",
+                        modifier = Modifier.weight(0.7f)
+                    )
+                    NeumorphicIconButton(
+                        icon = Icons.Filled.Add,
+                        contentDescription = "Add Custom UCI Option",
+                        active = true,
+                        activeAccent = theme.accentPrimary,
+                        size = 48.dp,
+                        onClick = {
+                            if (customKey.isNotBlank() && customVal.isNotBlank()) {
+                                val updated = profile.customUciOptions + (customKey.trim() to customVal.trim())
+                                onUpdate(profile.copy(customUciOptions = updated))
+                                customKey = ""
+                                customVal = ""
+                            }
+                        }
+                    )
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,979 @@
+package com.example.live
+
+import com.example.chess.EngineEvaluation
+import com.example.chess.Square
+import com.example.chess.SquareControlStatus
+import com.example.ui.theme.AcasArrowPalettes
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.Locale
+
+enum class LiveChessSite(
+    val id: String,
+    val displayName: String,
+    val playUrl: String,
+    val botPracticeUrl: String
+) {
+    CHESS_COM(
+        id = "chesscom",
+        displayName = "Chess.com",
+        playUrl = "https://www.chess.com/play/computer",
+        botPracticeUrl = "https://www.chess.com/play/computer"
+    ),
+    LICHESS(
+        id = "lichess",
+        displayName = "Lichess.org",
+        playUrl = "https://lichess.org/analysis",
+        botPracticeUrl = "https://lichess.org/setup/ai"
+    ),
+    PYCHESS(
+        id = "pychess",
+        displayName = "Pychess.org",
+        playUrl = "https://www.pychess.org/",
+        botPracticeUrl = "https://www.pychess.org/variants"
+    );
+
+    companion object {
+        fun fromId(id: String): LiveChessSite = entries.firstOrNull { it.id == id } ?: CHESS_COM
+    }
+}
+
+object AcasWebBridgeScripts {
+
+    @Volatile
+    private var otaBridgeOverrideScript: String? = null
+
+    /**
+     * Loads a hot-patched Tier-1 OTA WebView bridge script from app-internal storage.
+     * Validates non-blank JS containing the expected __ACAS_RENDER__ entry point.
+     */
+    fun loadOtaBridgeOverride(file: File): Boolean {
+        return runCatching {
+            if (!file.exists() || !file.isFile || file.length() < 128L) return false
+            val text = file.readText()
+            if (!text.contains("__ACAS_RENDER__") || !text.contains("AcasCommLink")) {
+                return false
+            }
+            otaBridgeOverrideScript = text
+            true
+        }.getOrDefault(false)
+    }
+
+    fun effectiveInjectionScript(): String = otaBridgeOverrideScript ?: INJECTION_SCRIPT
+
+    /**
+     * Lightweight, non-invasive ad-hider CSS injected cleanly on page load.
+     * Preserves native WebWorkers, Canvas, WebGL, ServiceWorkers, and board CSS transforms
+     * so Lichess, Chess.com, and Pychess render without glitches.
+     */
+    val RENDERER_STABILITY_SHIM: String = """
+        (function() {
+          if (window.__ACAS_STABILITY_SHIM__) return;
+          window.__ACAS_STABILITY_SHIM__ = true;
+          try {
+            if (!document.getElementById('acas-lite-css')) {
+              const st = document.createElement('style');
+              st.id = 'acas-lite-css';
+              st.textContent = 'iframe[src*="doubleclick"], iframe[src*="googlesyndication"], [class*="sidebar-ad"], .ad-banner-container { display: none !important; }';
+              (document.head || document.documentElement).appendChild(st);
+            }
+          } catch (e) {}
+        })();
+    """.trimIndent()
+
+    val INJECTION_SCRIPT: String = """
+        (function() {
+          if (window.__ACAS_BRIDGE_INSTALLED__) {
+            if (window.__ACAS_SCAN_NOW__) window.__ACAS_SCAN_NOW__();
+            return;
+          }
+          window.__ACAS_BRIDGE_INSTALLED__ = true;
+
+          let lastFenSent = '';
+          let lastBoardPart = '';
+          let lastGrid = null;
+          let lastOrientation = 'w';
+          let lastRectKey = '';
+          let activeBoardEl = null;
+          let boardObserver = null;
+          let boardResizeObserver = null;
+          let pendingBoardPart = '';
+          let lastFinishedSignature = '';
+          let recordedSanMoves = [];
+
+          function queryRoot(el) {
+            return (el && el.shadowRoot) ? el.shadowRoot : el;
+          }
+
+          function findBoardElement() {
+            const selectors = [
+              'wc-chess-board',
+              'chess-board',
+              '.board-layout-chessboard wc-chess-board',
+              '.board-layout-chessboard chess-board',
+              '#board-play-computer',
+              '#board-single',
+              'cg-board',
+              '.cg-wrap cg-board',
+              '.main-board cg-board'
+            ];
+            for (const sel of selectors) {
+              const el = document.querySelector(sel);
+              if (el && el.getBoundingClientRect().width > 120) return el;
+            }
+            // Targeted Shadow DOM check only on known board container hosts (never querySelectorAll('*'))
+            const containerHosts = document.querySelectorAll('.board-layout-chessboard, .board-layout-main, main, [id^="board-"]');
+            for (let i = 0; i < containerHosts.length; i++) {
+              const sr = containerHosts[i].shadowRoot;
+              if (!sr) continue;
+              for (const sel of selectors) {
+                const el = sr.querySelector(sel);
+                if (el && el.getBoundingClientRect().width > 120) return el;
+              }
+            }
+            return null;
+          }
+
+          function detectOrientation(boardEl) {
+            if (!boardEl) return 'w';
+            const root = queryRoot(boardEl);
+            if (boardEl.classList.contains('flipped')) return 'b';
+            const cgWrap = boardEl.closest ? boardEl.closest('.cg-wrap') : null;
+            if (cgWrap && cgWrap.classList.contains('orientation-black')) return 'b';
+            const coords = root.querySelectorAll('.coordinate-light, .coordinate-dark, coords.ranks coord');
+            if (coords.length > 0) {
+              const firstTxt = (coords[0].textContent || '').trim();
+              if (firstTxt === '1') return 'b';
+              if (firstTxt === '8') return 'w';
+            }
+            return 'w';
+          }
+
+          function parseChessComBoard(boardEl) {
+            const root = queryRoot(boardEl);
+            const grid = Array.from({ length: 8 }, () => Array(8).fill(null));
+            const pieces = root.querySelectorAll('.piece');
+            let count = 0;
+            let hasWK = false, hasBK = false;
+            pieces.forEach(p => {
+              const cls = p.className || '';
+              if (cls.includes('dragging') || cls.includes('ghost')) return;
+              const style = window.getComputedStyle(p);
+              if (style && (style.display === 'none' || style.visibility === 'hidden' || parseFloat(style.opacity) < 0.2)) return;
+              const pieceMatch = cls.match(/\b([wb])([pnbrqk])\b/);
+              const sqMatch = cls.match(/square-(\d)(\d)/);
+              if (pieceMatch && sqMatch) {
+                const color = pieceMatch[1];
+                const type = pieceMatch[2];
+                const file = parseInt(sqMatch[1], 10) - 1;
+                const rank = parseInt(sqMatch[2], 10) - 1;
+                if (file >= 0 && file < 8 && rank >= 0 && rank < 8) {
+                  const sym = color === 'w' ? type.toUpperCase() : type.toLowerCase();
+                  grid[rank][file] = sym;
+                  if (sym === 'K') hasWK = true;
+                  if (sym === 'k') hasBK = true;
+                  count++;
+                }
+              }
+            });
+            return (count >= 2 && hasWK && hasBK) ? grid : null;
+          }
+
+          function parseChessgroundBoard(boardEl, orientation) {
+            const root = queryRoot(boardEl);
+            const rect = boardEl.getBoundingClientRect();
+            if (rect.width < 80 || rect.height < 80) return null;
+            const sqW = rect.width / 8;
+            const sqH = rect.height / 8;
+            const grid = Array.from({ length: 8 }, () => Array(8).fill(null));
+            const pieces = root.querySelectorAll('piece');
+            const roleMap = { pawn: 'p', knight: 'n', bishop: 'b', rook: 'r', queen: 'q', king: 'k' };
+            let count = 0;
+            let hasWK = false, hasBK = false;
+            let sawAnim = false;
+            pieces.forEach(p => {
+              const cls = p.classList;
+              if (cls.contains('ghost') || cls.contains('dragging')) return;
+              if (cls.contains('anim')) { sawAnim = true; return; }
+              const isWhite = cls.contains('white');
+              const isBlack = cls.contains('black');
+              if (!isWhite && !isBlack) return;
+              let sym = null;
+              for (const k in roleMap) {
+                if (cls.contains(k)) { sym = roleMap[k]; break; }
+              }
+              if (!sym) return;
+              const pr = p.getBoundingClientRect();
+              const cx = (pr.left + pr.width / 2) - rect.left;
+              const cy = (pr.top + pr.height / 2) - rect.top;
+              const col = Math.floor(cx / sqW);
+              const row = Math.floor(cy / sqH);
+              if (col < 0 || col > 7 || row < 0 || row > 7) return;
+              const file = orientation === 'w' ? col : 7 - col;
+              const rank = orientation === 'w' ? 7 - row : row;
+              const ch = isWhite ? sym.toUpperCase() : sym.toLowerCase();
+              grid[rank][file] = ch;
+              if (ch === 'K') hasWK = true;
+              if (ch === 'k') hasBK = true;
+              count++;
+            });
+            if (sawAnim) {
+              clearTimeout(window.__ACAS_ANIM_RETRY__);
+              window.__ACAS_ANIM_RETRY__ = setTimeout(scanBoard, 80);
+              return null;
+            }
+            return (count >= 2 && hasWK && hasBK) ? grid : null;
+          }
+
+          function deriveCastlingRights(grid) {
+            let rights = '';
+            if (grid[0][4] === 'K') {
+              if (grid[0][7] === 'R') rights += 'K';
+              if (grid[0][0] === 'R') rights += 'Q';
+            }
+            if (grid[7][4] === 'k') {
+              if (grid[7][7] === 'r') rights += 'k';
+              if (grid[7][0] === 'r') rights += 'q';
+            }
+            return rights || '-';
+          }
+
+          function gridToBoardPart(grid) {
+            let fenRows = [];
+            for (let r = 7; r >= 0; r--) {
+              let empty = 0;
+              let rowStr = '';
+              for (let f = 0; f < 8; f++) {
+                const cell = grid[r][f];
+                if (!cell) {
+                  empty++;
+                } else {
+                  if (empty > 0) { rowStr += empty; empty = 0; }
+                  rowStr += cell;
+                }
+              }
+              if (empty > 0) rowStr += empty;
+              fenRows.push(rowStr);
+            }
+            return fenRows.join('/');
+          }
+
+          function detectSideFromHighlights(boardEl, grid, orientation) {
+            const root = queryRoot(boardEl);
+            // Tier 1A: Chess.com last-move highlight squares (ignore user right-click red/blue/green annotations)
+            const ccHighlights = root.querySelectorAll('.highlight');
+            let whiteHighlightCount = 0;
+            let blackHighlightCount = 0;
+            for (const hl of ccHighlights) {
+              const st = window.getComputedStyle(hl);
+              const bg = (st && st.backgroundColor) ? st.backgroundColor : '';
+              // Ignore user-drawn custom red/blue annotations when possible
+              if (bg.includes('235, 97, 80') || bg.includes('82, 176, 220')) continue;
+              const m = (hl.className || '').match(/square-(\d)(\d)/);
+              if (!m) continue;
+              const f = parseInt(m[1], 10) - 1;
+              const r = parseInt(m[2], 10) - 1;
+              if (f >= 0 && f < 8 && r >= 0 && r < 8 && grid[r][f]) {
+                const ch = grid[r][f];
+                if (ch === ch.toUpperCase()) whiteHighlightCount++;
+                else blackHighlightCount++;
+              }
+            }
+            if (whiteHighlightCount > 0 && blackHighlightCount === 0) return 'b';
+            if (blackHighlightCount > 0 && whiteHighlightCount === 0) return 'w';
+
+            // Tier 1B: Lichess / Chessground square.last-move
+            const cgHighlights = root.querySelectorAll('square.last-move');
+            if (cgHighlights.length > 0) {
+              const rect = boardEl.getBoundingClientRect();
+              const sqW = rect.width / 8;
+              const sqH = rect.height / 8;
+              for (const hl of cgHighlights) {
+                const hr = hl.getBoundingClientRect();
+                const col = Math.floor(((hr.left + hr.width / 2) - rect.left) / sqW);
+                const row = Math.floor(((hr.top + hr.height / 2) - rect.top) / sqH);
+                if (col >= 0 && col < 8 && row >= 0 && row < 8) {
+                  const file = orientation === 'w' ? col : 7 - col;
+                  const rank = orientation === 'w' ? 7 - row : row;
+                  const ch = grid[rank][file];
+                  if (ch) return (ch === ch.toUpperCase()) ? 'b' : 'w';
+                }
+              }
+            }
+            return null;
+          }
+
+          function detectSideFromDiff(prevG, newG) {
+            if (!prevG || !newG) return null;
+            let whiteMoved = false;
+            let blackMoved = false;
+            for (let r = 0; r < 8; r++) {
+              for (let f = 0; f < 8; f++) {
+                const a = prevG[r][f];
+                const b = newG[r][f];
+                if (a !== b && b) {
+                  if (b === b.toUpperCase()) whiteMoved = true;
+                  else blackMoved = true;
+                }
+              }
+            }
+            if (whiteMoved && !blackMoved) return 'b';
+            if (blackMoved && !whiteMoved) return 'w';
+            return null;
+          }
+
+          function guessSideToMove(boardEl, grid, prevFen, newBoardPart, orientation) {
+            if (newBoardPart === 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR') return 'w';
+
+            const fromHl = detectSideFromHighlights(boardEl, grid, orientation);
+            if (fromHl) return fromHl;
+
+            const activeClock = document.querySelector('.clock-player-turn, .rclock-turn');
+            if (activeClock) {
+              const cls = activeClock.className || '';
+              if (cls.includes('clock-white') || cls.includes('rclock-white')) return 'w';
+              if (cls.includes('clock-black') || cls.includes('rclock-black')) return 'b';
+            }
+
+            const moveNodes = document.querySelectorAll(
+              'wc-simple-move-list .main-line-ply, vertical-move-list .node, .move-list .node, l4x kwdb, .tview2 move'
+            );
+            if (moveNodes.length > 0) {
+              return (moveNodes.length % 2 === 0) ? 'w' : 'b';
+            }
+
+            if (lastGrid && lastBoardPart !== newBoardPart) {
+              const fromDiff = detectSideFromDiff(lastGrid, grid);
+              if (fromDiff) return fromDiff;
+            }
+
+            if (prevFen && prevFen.split(' ')[0] === newBoardPart) {
+              return prevFen.split(' ')[1] || 'w';
+            }
+            return orientation;
+          }
+
+          function ensureSvgOverlay(boardEl) {
+            let svg = document.getElementById('acas-universal-board-drawer');
+            if (!svg) {
+              svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+              svg.setAttribute('id', 'acas-universal-board-drawer');
+              svg.setAttribute('viewBox', '0 0 800 800');
+              svg.style.position = 'fixed';
+              svg.style.pointerEvents = 'none';
+              svg.style.zIndex = '2147483640';
+              svg.style.overflow = 'visible';
+              svg.style.transition = 'opacity 140ms ease-out';
+              if (document.body) document.body.appendChild(svg);
+            }
+            if (boardEl) {
+              const r = boardEl.getBoundingClientRect();
+              const rectKey = Math.round(r.left) + ',' + Math.round(r.top) + ',' + Math.round(r.width) + ',' + Math.round(r.height);
+              if (rectKey !== lastRectKey) {
+                lastRectKey = rectKey;
+                svg.style.left = r.left + 'px';
+                svg.style.top = r.top + 'px';
+                svg.style.width = r.width + 'px';
+                svg.style.height = r.height + 'px';
+                svg.style.display = r.width > 80 ? 'block' : 'none';
+              }
+            } else if (lastRectKey !== 'hidden') {
+              lastRectKey = 'hidden';
+              svg.style.display = 'none';
+            }
+            return svg;
+          }
+
+          function sqToCenter(alg, orientation) {
+            if (!alg || alg.length < 2) return null;
+            const file = alg.charCodeAt(0) - 97;
+            const rank = parseInt(alg[1], 10) - 1;
+            if (file < 0 || file > 7 || rank < 0 || rank > 7) return null;
+            const col = orientation === 'w' ? file : 7 - file;
+            const row = orientation === 'w' ? 7 - rank : rank;
+            return { x: col * 100 + 50, y: row * 100 + 50, col, row, file, rank };
+          }
+
+          function buildAcasStraightArrowPath(a, b, shaftWidth, rawHeadLen, headHalfW) {
+            const dx = b.x - a.x;
+            const dy = b.y - a.y;
+            const len = Math.hypot(dx, dy);
+            if (len < 16) return null;
+            const ux = dx / len;
+            const uy = dy / len;
+            const px = -uy;
+            const py = ux;
+
+            const startOff = Math.min(22, len * 0.20);
+            const tipOff = Math.min(10, len * 0.12);
+            const usable = Math.max(12, len - startOff - tipOff);
+            const headLen = Math.min(rawHeadLen, usable * 0.58);
+
+            const sx = a.x + ux * startOff;
+            const sy = a.y + uy * startOff;
+            const tx = b.x - ux * tipOff;
+            const ty = b.y - uy * tipOff;
+            const bx = tx - ux * headLen;
+            const by = ty - uy * headLen;
+            const r = shaftWidth / 2;
+
+            return 'M ' + (sx + px * r).toFixed(1) + ' ' + (sy + py * r).toFixed(1) +
+              ' A ' + r.toFixed(1) + ' ' + r.toFixed(1) + ' 0 1 1 ' + (sx - px * r).toFixed(1) + ' ' + (sy - py * r).toFixed(1) +
+              ' L ' + (bx - px * r).toFixed(1) + ' ' + (by - py * r).toFixed(1) +
+              ' L ' + (bx - px * headHalfW).toFixed(1) + ' ' + (by - py * headHalfW).toFixed(1) +
+              ' L ' + tx.toFixed(1) + ' ' + ty.toFixed(1) +
+              ' L ' + (bx + px * headHalfW).toFixed(1) + ' ' + (by + py * headHalfW).toFixed(1) +
+              ' L ' + (bx + px * r).toFixed(1) + ' ' + (by + py * r).toFixed(1) + ' Z';
+          }
+
+          window.__ACAS_RENDER__ = function(payloadJson) {
+            try {
+              const data = typeof payloadJson === 'string' ? JSON.parse(payloadJson) : payloadJson;
+              // Guard against stale async evals arriving after board moved on
+              if (data.expectedFen && lastFenSent && data.expectedFen.split(' ')[0] !== lastFenSent.split(' ')[0]) {
+                return;
+              }
+              const boardEl = (activeBoardEl && document.contains(activeBoardEl)) ? activeBoardEl : findBoardElement();
+              const svg = ensureSvgOverlay(boardEl);
+              if (!svg) return;
+              while (svg.firstChild) svg.removeChild(svg.firstChild);
+              if (!boardEl || data.ghostMode) return;
+
+              const orient = data.orientation || lastOrientation || 'w';
+              const ns = 'http://www.w3.org/2000/svg';
+              const frag = document.createDocumentFragment();
+              const defs = document.createElementNS(ns, 'defs');
+              let hasDefs = false;
+
+              if (Array.isArray(data.heatmap)) {
+                data.heatmap.forEach(cell => {
+                  const pt = sqToCenter(cell.sq, orient);
+                  if (!pt) return;
+                  const rect = document.createElementNS(ns, 'rect');
+                  rect.setAttribute('x', pt.col * 100 + 6);
+                  rect.setAttribute('y', pt.row * 100 + 6);
+                  rect.setAttribute('width', '88');
+                  rect.setAttribute('height', '88');
+                  rect.setAttribute('rx', '12');
+                  rect.setAttribute('fill', cell.color);
+                  frag.appendChild(rect);
+                });
+              }
+
+              const badgeCountBySquare = {};
+              if (Array.isArray(data.arrows)) {
+                data.arrows.forEach((arr, idx) => {
+                  const a = sqToCenter(arr.from, orient);
+                  const b = sqToCenter(arr.to, orient);
+                  if (!a || !b) return;
+
+                  if (data.renderAsSquare || data.arrowStyle === 'colored_squares') {
+                    const rFrom = document.createElementNS(ns, 'rect');
+                    rFrom.setAttribute('x', a.col * 100 + 3);
+                    rFrom.setAttribute('y', a.row * 100 + 3);
+                    rFrom.setAttribute('width', '94');
+                    rFrom.setAttribute('height', '94');
+                    rFrom.setAttribute('rx', '10');
+                    rFrom.setAttribute('fill', arr.tailColor || arr.color);
+                    rFrom.setAttribute('fill-opacity', '0.38');
+                    rFrom.setAttribute('stroke', arr.color);
+                    rFrom.setAttribute('stroke-width', '4');
+                    frag.appendChild(rFrom);
+
+                    const rTo = document.createElementNS(ns, 'rect');
+                    rTo.setAttribute('x', b.col * 100 + 3);
+                    rTo.setAttribute('y', b.row * 100 + 3);
+                    rTo.setAttribute('width', '94');
+                    rTo.setAttribute('height', '94');
+                    rTo.setAttribute('rx', '10');
+                    rTo.setAttribute('fill', arr.color);
+                    rTo.setAttribute('fill-opacity', '0.50');
+                    rTo.setAttribute('stroke', arr.color);
+                    rTo.setAttribute('stroke-width', '6');
+                    frag.appendChild(rTo);
+                  } else {
+                    const df = Math.abs(a.file - b.file);
+                    const dr = Math.abs(a.rank - b.rank);
+                    const isKnight = (df === 1 && dr === 2) || (df === 2 && dr === 1);
+                    const w = arr.width || 20;
+                    const headLen = Math.max(28, w * 1.95);
+                    const headHalfW = w * 1.12;
+                    const needsGrad = !arr.dashed && data.arrowStyle !== 'minimal_outline';
+                    let gradRef = arr.color;
+
+                    if (needsGrad) {
+                      const gradId = 'acas-g-' + idx;
+                      const lg = document.createElementNS(ns, 'linearGradient');
+                      lg.setAttribute('id', gradId);
+                      lg.setAttribute('gradientUnits', 'userSpaceOnUse');
+                      lg.setAttribute('x1', a.x);
+                      lg.setAttribute('y1', a.y);
+                      lg.setAttribute('x2', b.x);
+                      lg.setAttribute('y2', b.y);
+                      const s1 = document.createElementNS(ns, 'stop');
+                      s1.setAttribute('offset', '0%');
+                      s1.setAttribute('stop-color', (data.arrowStyle === 'acas_gradient' && arr.tailColor) ? arr.tailColor : arr.color);
+                      const s2 = document.createElementNS(ns, 'stop');
+                      s2.setAttribute('offset', '100%');
+                      s2.setAttribute('stop-color', arr.color);
+                      lg.appendChild(s1);
+                      lg.appendChild(s2);
+                      defs.appendChild(lg);
+                      hasDefs = true;
+                      gradRef = 'url(#' + gradId + ')';
+                    }
+
+                    if (isKnight && data.curvedKnight) {
+                      const horizFirst = Math.abs(b.x - a.x) > Math.abs(b.y - a.y);
+                      const elbowX = horizFirst ? b.x : a.x;
+                      const elbowY = horizFirst ? a.y : b.y;
+                      const l1dx = elbowX - a.x, l1dy = elbowY - a.y;
+                      const l1Len = Math.hypot(l1dx, l1dy) || 1;
+                      const u1x = l1dx / l1Len, u1y = l1dy / l1Len;
+                      const l2dx = b.x - elbowX, l2dy = b.y - elbowY;
+                      const l2Len = Math.hypot(l2dx, l2dy) || 1;
+                      const u2x = l2dx / l2Len, u2y = l2dy / l2Len;
+
+                      const sx = a.x + u1x * 22, sy = a.y + u1y * 22;
+                      const tipX = b.x - u2x * 10, tipY = b.y - u2y * 10;
+                      const clampedHead = Math.min(headLen, Math.max(22, l2Len * 0.55));
+                      const neckX = tipX - u2x * (clampedHead * 0.94), neckY = tipY - u2y * (clampedHead * 0.94);
+                      const cr = 24;
+                      const preX = elbowX - u1x * cr, preY = elbowY - u1y * cr;
+                      const postX = elbowX + u2x * cr, postY = elbowY + u2y * cr;
+
+                      const pEl = document.createElementNS(ns, 'path');
+                      pEl.setAttribute('d',
+                        'M ' + sx.toFixed(1) + ' ' + sy.toFixed(1) +
+                        ' L ' + preX.toFixed(1) + ' ' + preY.toFixed(1) +
+                        ' Q ' + elbowX.toFixed(1) + ' ' + elbowY.toFixed(1) + ' ' + postX.toFixed(1) + ' ' + postY.toFixed(1) +
+                        ' L ' + neckX.toFixed(1) + ' ' + neckY.toFixed(1)
+                      );
+                      pEl.setAttribute('fill', 'none');
+                      pEl.setAttribute('stroke', gradRef);
+                      pEl.setAttribute('stroke-width', data.arrowStyle === 'minimal_outline' ? '6' : w);
+                      pEl.setAttribute('stroke-linecap', 'round');
+                      pEl.setAttribute('stroke-linejoin', 'round');
+                      if (arr.dashed) pEl.setAttribute('stroke-dasharray', '14 10');
+                      frag.appendChild(pEl);
+
+                      const px = -u2y, py = u2x;
+                      const baseX = tipX - u2x * clampedHead, baseY = tipY - u2y * clampedHead;
+                      const poly = document.createElementNS(ns, 'polygon');
+                      poly.setAttribute('points',
+                        tipX.toFixed(1) + ',' + tipY.toFixed(1) + ' ' +
+                        (baseX + px * headHalfW).toFixed(1) + ',' + (baseY + py * headHalfW).toFixed(1) + ' ' +
+                        (baseX - px * headHalfW).toFixed(1) + ',' + (baseY - py * headHalfW).toFixed(1)
+                      );
+                      if (data.arrowStyle === 'minimal_outline') {
+                        poly.setAttribute('fill', 'rgba(18,17,15,0.28)');
+                        poly.setAttribute('stroke', arr.color);
+                        poly.setAttribute('stroke-width', '4.5');
+                        poly.setAttribute('stroke-linejoin', 'round');
+                      } else {
+                        poly.setAttribute('fill', arr.color);
+                      }
+                      frag.appendChild(poly);
+                    } else if (arr.dashed) {
+                      const dx = b.x - a.x, dy = b.y - a.y;
+                      const dLen = Math.hypot(dx, dy) || 1;
+                      const ux = dx / dLen, uy = dy / dLen;
+                      const px = -uy, py = ux;
+                      const clampedHead = Math.min(headLen, Math.max(20, dLen * 0.45));
+                      const sx = a.x + ux * 20, sy = a.y + uy * 20;
+                      const tipX = b.x - ux * 10, tipY = b.y - uy * 10;
+                      const baseX = tipX - ux * clampedHead, baseY = tipY - uy * clampedHead;
+
+                      const line = document.createElementNS(ns, 'line');
+                      line.setAttribute('x1', sx.toFixed(1));
+                      line.setAttribute('y1', sy.toFixed(1));
+                      line.setAttribute('x2', baseX.toFixed(1));
+                      line.setAttribute('y2', baseY.toFixed(1));
+                      line.setAttribute('stroke', arr.color);
+                      line.setAttribute('stroke-width', w);
+                      line.setAttribute('stroke-linecap', 'round');
+                      line.setAttribute('stroke-dasharray', '14 10');
+                      frag.appendChild(line);
+
+                      const poly = document.createElementNS(ns, 'polygon');
+                      poly.setAttribute('points',
+                        tipX.toFixed(1) + ',' + tipY.toFixed(1) + ' ' +
+                        (baseX + px * headHalfW).toFixed(1) + ',' + (baseY + py * headHalfW).toFixed(1) + ' ' +
+                        (baseX - px * headHalfW).toFixed(1) + ',' + (baseY - py * headHalfW).toFixed(1)
+                      );
+                      poly.setAttribute('fill', arr.color);
+                      frag.appendChild(poly);
+                    } else {
+                      const d = buildAcasStraightArrowPath(a, b, w, headLen, headHalfW);
+                      if (!d) return;
+                      const path = document.createElementNS(ns, 'path');
+                      path.setAttribute('d', d);
+                      if (data.arrowStyle === 'minimal_outline') {
+                        path.setAttribute('fill', 'rgba(18,17,15,0.22)');
+                        path.setAttribute('stroke', arr.color);
+                        path.setAttribute('stroke-width', '4.5');
+                        path.setAttribute('stroke-linejoin', 'round');
+                      } else {
+                        path.setAttribute('fill', gradRef);
+                        path.setAttribute('stroke', 'rgba(255,255,255,0.24)');
+                        path.setAttribute('stroke-width', '1.6');
+                        path.setAttribute('stroke-linejoin', 'round');
+                      }
+                      frag.appendChild(path);
+                    }
+                  }
+
+                  if (data.showBadges && arr.badge) {
+                    const sqKey = arr.to;
+                    const stackIdx = badgeCountBySquare[sqKey] || 0;
+                    badgeCountBySquare[sqKey] = stackIdx + 1;
+
+                    const label = String(arr.badge);
+                    const pillW = Math.max(28, label.length * 10 + 14);
+                    const pillH = 24;
+                    const offsetX = stackIdx === 0 ? 26 : -26;
+                    const offsetY = stackIdx === 0 ? -28 : (stackIdx === 1 ? 28 : 0);
+                    const cx = Math.min(796 - pillW / 2, Math.max(4 + pillW / 2, b.x + offsetX));
+                    const cy = Math.min(796 - pillH / 2, Math.max(4 + pillH / 2, b.y + offsetY));
+                    const rect = document.createElementNS(ns, 'rect');
+                    rect.setAttribute('x', (cx - pillW / 2).toFixed(1));
+                    rect.setAttribute('y', (cy - pillH / 2).toFixed(1));
+                    rect.setAttribute('width', pillW);
+                    rect.setAttribute('height', pillH);
+                    rect.setAttribute('rx', '12');
+                    rect.setAttribute('fill', 'rgba(24,22,20,0.92)');
+                    rect.setAttribute('stroke', arr.color);
+                    rect.setAttribute('stroke-width', '2.2');
+                    frag.appendChild(rect);
+                    const t = document.createElementNS(ns, 'text');
+                    t.setAttribute('x', cx.toFixed(1));
+                    t.setAttribute('y', (cy + 5).toFixed(1));
+                    t.setAttribute('text-anchor', 'middle');
+                    t.setAttribute('font-size', label.length > 2 ? '13' : '15');
+                    t.setAttribute('font-weight', '700');
+                    t.setAttribute('fill', '#F8F8F6');
+                    t.textContent = label;
+                    frag.appendChild(t);
+                  }
+                });
+              }
+              if (hasDefs) svg.appendChild(defs);
+              svg.appendChild(frag);
+            } catch (e) {}
+          };
+
+          function attachBoardObserver(boardEl) {
+            if (!boardEl || (boardEl === activeBoardEl && boardObserver)) return;
+            if (boardObserver) {
+              boardObserver.disconnect();
+              boardObserver = null;
+            }
+            if (boardResizeObserver) {
+              boardResizeObserver.disconnect();
+              boardResizeObserver = null;
+            }
+            activeBoardEl = boardEl;
+            const target = queryRoot(boardEl);
+            boardObserver = new MutationObserver((mutations) => {
+              for (let i = 0; i < mutations.length; i++) {
+                const t = mutations[i].target;
+                if (t && t.id === 'acas-universal-board-drawer') return;
+              }
+              scheduleScan();
+            });
+            boardObserver.observe(target, {
+              childList: true,
+              subtree: true,
+              attributes: true,
+              attributeFilter: ['class', 'style']
+            });
+            if (typeof ResizeObserver !== 'undefined') {
+              boardResizeObserver = new ResizeObserver(() => {
+                if (activeBoardEl) ensureSvgOverlay(activeBoardEl);
+              });
+              boardResizeObserver.observe(boardEl);
+            }
+          }
+
+          function scheduleScan() {
+            clearTimeout(window.__ACAS_DEBOUNCE__);
+            // ~120ms responsive debounce window
+            window.__ACAS_DEBOUNCE__ = setTimeout(scanBoard, 120);
+          }
+
+          function scanBoard() {
+            const boardEl = (activeBoardEl && document.contains(activeBoardEl)) ? activeBoardEl : findBoardElement();
+            if (!boardEl) {
+              activeBoardEl = null;
+              ensureSvgOverlay(null);
+              if (window.AcasCommLink) {
+                window.AcasCommLink.onBoardStatus(false, location.hostname || '', '');
+              }
+              return;
+            }
+
+            attachBoardObserver(boardEl);
+            ensureSvgOverlay(boardEl);
+            const orientation = detectOrientation(boardEl);
+            const grid = parseChessComBoard(boardEl) || parseChessgroundBoard(boardEl, orientation);
+            if (!grid) {
+              if (window.AcasCommLink) {
+                window.AcasCommLink.onBoardStatus(true, location.hostname || '', orientation);
+              }
+              return;
+            }
+
+            const boardPart = gridToBoardPart(grid);
+            if (boardPart !== lastBoardPart && boardPart !== pendingBoardPart) {
+              pendingBoardPart = boardPart;
+              clearTimeout(window.__ACAS_SETTLE__);
+              window.__ACAS_SETTLE__ = setTimeout(scanBoard, 100);
+              return;
+            }
+            pendingBoardPart = '';
+
+            const castling = deriveCastlingRights(grid);
+            const stm = guessSideToMove(boardEl, grid, lastFenSent, boardPart, orientation);
+            const fullFen = boardPart + ' ' + stm + ' ' + castling + ' - 0 1';
+
+            if (fullFen !== lastFenSent || orientation !== lastOrientation) {
+              lastFenSent = fullFen;
+              lastBoardPart = boardPart;
+              lastGrid = grid;
+              lastOrientation = orientation;
+              if (boardPart === 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR') {
+                lastFinishedSignature = '';
+                recordedSanMoves = [];
+              }
+              if (window.AcasCommLink) {
+                window.AcasCommLink.onBoardState(fullFen, orientation, location.hostname || 'live');
+              }
+            }
+
+            checkPassiveGameFinished(boardPart);
+          }
+
+          function extractLiveSanMoves() {
+            const out = [];
+            const nodes = document.querySelectorAll(
+              'wc-simple-move-list .main-line-ply, vertical-move-list .node, .move-list .node, l4x kwdb, .tview2 move'
+            );
+            for (let i = 0; i < nodes.length; i++) {
+              const raw = (nodes[i].textContent || '').trim();
+              if (!raw) continue;
+              // Extract SAN token, handle figurine icon prefixes on Chess.com
+              let piecePrefix = '';
+              const fig = nodes[i].querySelector('[data-figurine]');
+              if (fig) {
+                piecePrefix = fig.getAttribute('data-figurine') || '';
+              }
+              const cleaned = raw.replace(/^\d+\.+\s*/, '').replace(/\s+/g, '');
+              if (!cleaned || cleaned === '1-0' || cleaned === '0-1' || cleaned === '1/2-1/2') continue;
+              const token = (piecePrefix && !/^[KQRBN]/.test(cleaned) && !/^O-O/.test(cleaned))
+                ? (piecePrefix + cleaned)
+                : cleaned;
+              out.push(token);
+            }
+            return out;
+          }
+
+          function checkPassiveGameFinished(boardPart) {
+            try {
+              const moves = extractLiveSanMoves();
+              if (moves.length > recordedSanMoves.length) {
+                recordedSanMoves = moves;
+              }
+              if (moves.length <= 2 && boardPart === 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR') {
+                lastFinishedSignature = '';
+                return;
+              }
+
+              let detectedResult = '';
+              let reasonText = '';
+              const ccModal = document.querySelector(
+                '.game-over-modal-content, .game-over-header-component, .board-modal-container-container .header-title-component'
+              );
+              if (ccModal && ccModal.offsetParent !== null) {
+                const txt = (ccModal.textContent || '').replace(/\s+/g, ' ').trim();
+                if (/white\s+won|1\s*-\s*0/i.test(txt)) detectedResult = '1-0';
+                else if (/black\s+won|0\s*-\s*1/i.test(txt)) detectedResult = '0-1';
+                else if (/draw|stalemate|1\/2/i.test(txt)) detectedResult = '1/2-1/2';
+                else if (/won|checkmate|resign|time/i.test(txt)) detectedResult = 'Game Over';
+                reasonText = txt.slice(0, 80);
+              }
+
+              if (!detectedResult) {
+                const resNode = document.querySelector('.result-wrap .result, .move-list .result, wc-simple-move-list .result-row');
+                if (resNode) {
+                  const rt = (resNode.textContent || '').trim();
+                  if (/\b1-0\b/.test(rt)) detectedResult = '1-0';
+                  else if (/\b0-1\b/.test(rt)) detectedResult = '0-1';
+                  else if (/1\/2/.test(rt)) detectedResult = '1/2-1/2';
+                }
+              }
+
+              if (!detectedResult) return;
+              const bestMoves = moves.length >= recordedSanMoves.length ? moves : recordedSanMoves;
+              if (bestMoves.length < 2) return;
+
+              const sig = detectedResult + '|' + bestMoves.length + '|' + bestMoves.slice(-2).join(',');
+              if (sig === lastFinishedSignature) return;
+              lastFinishedSignature = sig;
+
+              const names = Array.from(
+                document.querySelectorAll('.user-username-component, .player-component .user-tagline-username, .ruser a')
+              ).map(el => (el.textContent || '').trim()).filter(Boolean);
+
+              const payload = JSON.stringify({
+                result: detectedResult,
+                reason: reasonText,
+                site: location.hostname || 'chess.com',
+                url: location.href || '',
+                white: names.length >= 2 ? names[names.length - 1] : 'White',
+                black: names.length >= 1 ? names[0] : 'Black',
+                moves: bestMoves
+              });
+              if (window.AcasCommLink && window.AcasCommLink.onGameFinished) {
+                window.AcasCommLink.onGameFinished(payload);
+              }
+            } catch (e) {}
+          }
+
+          window.__ACAS_SCAN_NOW__ = scanBoard;
+          // Capturing scroll listener catches scrolling inside nested containers too
+          document.addEventListener('scroll', () => { if (activeBoardEl) ensureSvgOverlay(activeBoardEl); }, { passive: true, capture: true });
+          window.addEventListener('resize', () => { if (activeBoardEl) ensureSvgOverlay(activeBoardEl); }, { passive: true });
+          if (window.__ACAS_INTERVAL__) clearInterval(window.__ACAS_INTERVAL__);
+          window.__ACAS_INTERVAL__ = setInterval(() => {
+            if (!document.hidden) scanBoard();
+          }, 1800);
+          setTimeout(scanBoard, 450);
+        })();
+    """.trimIndent()
+
+    fun buildRenderJsCall(
+        evaluation: EngineEvaluation?,
+        expectedFen: String?,
+        orientationWhite: Boolean,
+        ghostMode: Boolean,
+        showHeatmap: Boolean,
+        showMaiaArrow: Boolean,
+        showPremoveArrow: Boolean = true,
+        showOpponentMoveGuess: Boolean = true,
+        renderMoveAsSquare: Boolean = false,
+        showArrowEvalLabels: Boolean = true,
+        arrowPaletteId: String,
+        arrowStyleId: String = "acas_gradient",
+        arrowOpacity: Float = 0.90f,
+        arrowThicknessScale: Float = 1.0f,
+        maxPvArrows: Int = 2,
+        curvedKnightArrows: Boolean = true,
+        showArrowRankBadges: Boolean = true
+    ): String {
+        val palette = AcasArrowPalettes.firstOrNull { it.id == arrowPaletteId } ?: AcasArrowPalettes.first()
+        val root = JSONObject()
+        val isFreshEval = evaluation != null && (expectedFen == null || evaluation.fen == expectedFen)
+        root.put("ghostMode", ghostMode)
+        root.put("orientation", if (orientationWhite) "w" else "b")
+        root.put("arrowStyle", arrowStyleId)
+        root.put("renderAsSquare", renderMoveAsSquare)
+        root.put("curvedKnight", curvedKnightArrows)
+        root.put("showBadges", showArrowRankBadges || showArrowEvalLabels)
+        if (!expectedFen.isNullOrBlank()) {
+            root.put("expectedFen", expectedFen)
+        }
+
+        val arrowsArr = JSONArray()
+        if (!ghostMode && isFreshEval && evaluation != null) {
+            val pvList = evaluation.pvLines.take(maxPvArrows.coerceIn(1, 3))
+            pvList.asReversed().forEach { pv ->
+                val idx = (pv.rank - 1).coerceAtLeast(0)
+                val uci = pv.movesUci.firstOrNull() ?: return@forEach
+                if (uci.length >= 4 && uci[1] != '@') {
+                    val baseCol = when (idx) {
+                        0 -> palette.pv1
+                        1 -> palette.pv2
+                        else -> palette.pv3
+                    }
+                    val scaledAlpha = (baseCol.alpha * arrowOpacity).coerceIn(0.32f, 1.0f)
+                    val tailAlpha = (scaledAlpha * 0.62f).coerceIn(0.22f, 0.90f)
+                    val baseW = when (idx) { 0 -> 21f; 1 -> 15.5f; else -> 12f } * arrowThicknessScale
+                    val obj = JSONObject()
+                    obj.put("from", uci.substring(0, 2))
+                    obj.put("to", uci.substring(2, 4))
+                    obj.put("color", colorToRgbaCss(baseCol.copy(alpha = scaledAlpha)))
+                    obj.put("tailColor", colorToRgbaCss(baseCol.copy(alpha = tailAlpha)))
+                    obj.put("width", baseW.toInt().coerceIn(10, 30))
+                    obj.put("dashed", false)
+                    val badge = when {
+                        showArrowEvalLabels && idx == 0 -> pv.formattedScore
+                        showArrowRankBadges && pvList.size > 1 -> "${pv.rank}"
+                        else -> ""
+                    }
+                    obj.put("badge", badge)
+                    arrowsArr.put(obj)
+                }
+            }
+
+            val oppUci = evaluation.opponentReplyUci ?: evaluation.maiaPredictionUci
+            if (showOpponentMoveGuess && !oppUci.isNullOrBlank() && oppUci.length >= 4 && oppUci[1] != '@') {
+                val col = palette.maiaPrediction.copy(alpha = (palette.maiaPrediction.alpha * arrowOpacity).coerceIn(0.32f, 0.94f))
+                val obj = JSONObject()
+                obj.put("from", oppUci.substring(0, 2))
+                obj.put("to", oppUci.substring(2, 4))
+                obj.put("color", colorToRgbaCss(col))
+                obj.put("tailColor", colorToRgbaCss(col.copy(alpha = col.alpha * 0.65f)))
+                obj.put("width", (13f * arrowThicknessScale).toInt().coerceIn(8, 22))
+                obj.put("dashed", true)
+                obj.put("badge", if (showArrowRankBadges) "OPP" else "")
+                arrowsArr.put(obj)
+            }
+
+            val pmUci = evaluation.premoveUci
+            if (showPremoveArrow && !pmUci.isNullOrBlank() && pmUci.length >= 4 && pmUci[1] != '@') {
+                val col = palette.premove.copy(alpha = (palette.premove.alpha * arrowOpacity).coerceIn(0.38f, 0.98f))
+                val obj = JSONObject()
+                obj.put("from", pmUci.substring(0, 2))
+                obj.put("to", pmUci.substring(2, 4))
+                obj.put("color", colorToRgbaCss(col))
+                obj.put("tailColor", colorToRgbaCss(col.copy(alpha = col.alpha * 0.62f)))
+                obj.put("width", (15f * arrowThicknessScale).toInt().coerceIn(9, 24))
+                obj.put("dashed", false)
+                obj.put("badge", if (showArrowRankBadges || showArrowEvalLabels) "PM" else "")
+                arrowsArr.put(obj)
+            }
+        }
+        root.put("arrows", arrowsArr)
+
+        val heatArr = JSONArray()
+        if (!ghostMode && showHeatmap && isFreshEval && evaluation != null) {
+            evaluation.squareControl.forEach { (sqIdx, status) ->
+                val cssColor = when (status) {
+                    SquareControlStatus.SAFE -> "rgba(129,182,76,0.22)"
+                    SquareControlStatus.CONTESTED -> "rgba(214,168,92,0.22)"
+                    SquareControlStatus.ENEMY_CONTROLLED -> "rgba(217,83,79,0.24)"
+                    SquareControlStatus.NEUTRAL -> null
+                }
+                if (cssColor != null) {
+                    val obj = JSONObject()
+                    obj.put("sq", Square.fromIndex(sqIdx).algebraic)
+                    obj.put("color", cssColor)
+                    heatArr.put(obj)
+                }
+            }
+        }
+        root.put("heatmap", heatArr)
+
+        val escaped = JSONObject.quote(root.toString())
+        return "if(window.__ACAS_RENDER__){window.__ACAS_RENDER__($escaped);}"
+    }
+
+    private fun colorToRgbaCss(c: androidx.compose.ui.graphics.Color): String {
+        val r = (c.red * 255).toInt().coerceIn(0, 255)
+        val g = (c.green * 255).toInt().coerceIn(0, 255)
+        val b = (c.blue * 255).toInt().coerceIn(0, 255)
+        val a = String.format(Locale.US, "%.2f", c.alpha)
+        return "rgba($r,$g,$b,$a)"
+    }
+}

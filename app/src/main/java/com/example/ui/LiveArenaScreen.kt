@@ -1,0 +1,1180 @@
+package com.example.ui
+
+import android.annotation.SuppressLint
+import android.content.ComponentCallbacks2
+import android.content.Intent
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.BarChart
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.PowerSettingsNew
+import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Insights
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.ui.debug.recompositionDebugger
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.live.AcasWebBridgeScripts
+import com.example.live.LiveChessSite
+import com.example.service.FloatingHudService
+import com.example.ui.components.GlassCard
+import com.example.ui.components.NeumorphicButton
+import com.example.ui.components.NeumorphicIconButton
+import com.example.ui.components.NeumorphicPill
+import com.example.ui.components.NeumorphicWell
+import com.example.ui.theme.AcasLocaleBundle
+import com.example.ui.theme.LocalAcasTheme
+import com.example.viewmodel.AcasMainViewModel
+import kotlinx.coroutines.delay
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.roundToInt
+
+/**
+ * Blocks ONLY pure third-party ad networks & tracking pixels.
+ * Never blocks chess.com / lichess.org / pychess.org scripts, WASM, sockets, piece themes, or animations.
+ */
+private val BLOCKED_AD_TRACKER_HOSTS = listOf(
+    "doubleclick.net",
+    "googlesyndication.com",
+    "googletagservices.com",
+    "googleadservices.com",
+    "adnxs.com",
+    "amazon-adsystem.com",
+    "taboola.com",
+    "outbrain.com",
+    "pubmatic.com",
+    "rubiconproject.com",
+    "criteo.com",
+    "openx.net",
+    "casalemedia.com",
+    "scorecardresearch.com",
+    "moatads.com",
+    "adsafeprotected.com",
+    "doubleverify.com",
+    "33across.com",
+    "lijit.com",
+    "sharethrough.com",
+    "yieldmo.com",
+    "triplelift.com",
+    "smartadserver.com",
+    "adform.net",
+    "adsrvr.org",
+    "prebid"
+)
+
+private val CHESS_HOST_ALLOWLIST = listOf(
+    "lichess.org",
+    "lichess1.org",
+    "chess.com",
+    "chesscomfiles.com",
+    "pychess.org"
+)
+
+private val BLOCKED_LITE_PROMO_PATTERNS = listOf(
+    "/uploads/v1/news",
+    "/uploads/v1/blog",
+    "/uploads/v1/article",
+    "/uploads/v1/video",
+    "/uploads/v1/event",
+    "/uploads/v1/promo"
+)
+
+// Valid 1x1 transparent GIF (43 bytes) so Blink image decoder never enters error/retry loops
+private val TRANSPARENT_1X1_GIF = byteArrayOf(
+    0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00, 0x01, 0x00,
+    0x80.toByte(), 0x00, 0x00, 0x00, 0x00, 0x00, 0xFF.toByte(), 0xFF.toByte(), 0xFF.toByte(), 0x21,
+    0xF9.toByte(), 0x04, 0x01, 0x00, 0x00, 0x00, 0x00, 0x2C, 0x00, 0x00,
+    0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x02, 0x02, 0x44,
+    0x01, 0x00, 0x3B
+)
+
+private fun isBlockedHeavyAsset(url: String, liteShieldEnabled: Boolean): Boolean {
+    val lower = url.lowercase()
+    val host = runCatching { Uri.parse(url).host?.lowercase().orEmpty() }.getOrDefault("")
+    if (BLOCKED_AD_TRACKER_HOSTS.any { host.contains(it) || lower.contains(it) }) return true
+    if (!liteShieldEnabled) return false
+    if (CHESS_HOST_ALLOWLIST.any { host.endsWith(it) }) {
+        return BLOCKED_LITE_PROMO_PATTERNS.any { lower.contains(it) }
+    }
+    return false
+}
+
+private fun blockedEmptyResponse(url: String): WebResourceResponse {
+    val lower = url.lowercase().substringBefore('?')
+    return when {
+        lower.endsWith(".js") || lower.endsWith(".mjs") ->
+            WebResourceResponse("application/javascript", "utf-8", ByteArrayInputStream("/* acas-shield */".toByteArray()))
+        lower.endsWith(".css") ->
+            WebResourceResponse("text/css", "utf-8", ByteArrayInputStream(ByteArray(0)))
+        lower.endsWith(".json") ->
+            WebResourceResponse("application/json", "utf-8", ByteArrayInputStream("{}".toByteArray()))
+        lower.endsWith(".svg") ->
+            WebResourceResponse("image/svg+xml", "utf-8", ByteArrayInputStream("<svg xmlns=\"http://www.w3.org/2000/svg\"/>".toByteArray()))
+        lower.endsWith(".png") || lower.endsWith(".jpg") || lower.endsWith(".jpeg") ||
+            lower.endsWith(".webp") || lower.endsWith(".gif") ->
+            WebResourceResponse("image/gif", null, ByteArrayInputStream(TRANSPARENT_1X1_GIF))
+        lower.endsWith(".wasm") ->
+            WebResourceResponse("application/wasm", null, ByteArrayInputStream(ByteArray(0)))
+        else ->
+            WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+    }
+}
+
+private class AcasCommLinkJsBridge(
+    private val mainHandler: Handler,
+    private val onState: (fen: String, orientation: String, host: String) -> Unit,
+    private val onStatus: (detected: Boolean, host: String, orientation: String) -> Unit,
+    private val onFinished: (payloadJson: String) -> Unit
+) {
+    @JavascriptInterface
+    fun onBoardState(fen: String, orientation: String, host: String) {
+        mainHandler.post { onState(fen, orientation, host) }
+    }
+
+    @JavascriptInterface
+    fun onBoardStatus(detected: Boolean, host: String, orientation: String) {
+        mainHandler.post { onStatus(detected, host, orientation) }
+    }
+
+    @JavascriptInterface
+    fun onGameFinished(payloadJson: String) {
+        mainHandler.post { onFinished(payloadJson) }
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun LiveArenaScreen(
+    viewModel: AcasMainViewModel,
+    locale: AcasLocaleBundle,
+    onOpenInStudio: () -> Unit
+) {
+    val context = LocalContext.current
+    val live by viewModel.liveState.collectAsStateWithLifecycle()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val isFullscreen by viewModel.isFullscreen.collectAsStateWithLifecycle()
+    val coachAlert by viewModel.latestCoachAlert.collectAsStateWithLifecycle()
+    val isMuted by viewModel.isVoiceMuted.collectAsStateWithLifecycle()
+    val overlaySnap by viewModel.overlayHudSnapshot.collectAsStateWithLifecycle()
+    val liveFinishedGame by viewModel.liveFinishedGame.collectAsStateWithLifecycle()
+    val cs = MaterialTheme.colorScheme
+    val theme = LocalAcasTheme.current
+    val persona = viewModel.currentPersona()
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    var isLiveSessionConnected by remember { mutableStateOf(false) }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var webViewGeneration by remember { mutableIntStateOf(0) }
+    var rendererCrashed by remember { mutableStateOf(false) }
+    var liteShieldEnabled by remember { mutableStateOf(false) }
+    val liteShieldAtomic = remember { AtomicBoolean(false) }
+    var showLiveEvalBar by remember { mutableStateOf(true) }
+    var lastLoadedUrl by remember { mutableStateOf("") }
+    var pageLoaded by remember { mutableStateOf(false) }
+    var pageProgress by remember { mutableIntStateOf(0) }
+    var pillOffsetX by remember { mutableFloatStateOf(16f) }
+    var pillOffsetY by remember { mutableFloatStateOf(14f) }
+    var viewportSize by remember { mutableStateOf(IntSize.Zero) }
+    var pillSize by remember { mutableStateOf(IntSize.Zero) }
+    val webViewBgArgb = cs.surfaceContainerLowest.toArgb()
+
+    var showLiveMenu by remember { mutableStateOf(false) }
+
+    LaunchedEffect(liteShieldEnabled) {
+        liteShieldAtomic.set(liteShieldEnabled)
+    }
+
+    // Automatically hide the bottom navigation dock while inside an active live match
+    LaunchedEffect(isLiveSessionConnected) {
+        viewModel.setLiveMatchActive(isLiveSessionConnected)
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            viewModel.setLiveMatchActive(false)
+        }
+    }
+
+    BackHandler(enabled = isFullscreen) {
+        viewModel.setFullscreen(false)
+    }
+
+    BackHandler(enabled = !isFullscreen && isLiveSessionConnected) {
+        rendererCrashed = false
+        pageLoaded = false
+        lastLoadedUrl = ""
+        isLiveSessionConnected = false
+    }
+
+    // Pause/resume WebView cleanly with Activity lifecycle (never pauseTimers globally)
+    DisposableEffect(lifecycleOwner, webViewRef) {
+        val observer = LifecycleEventObserver { _, event ->
+            val wv = webViewRef ?: return@LifecycleEventObserver
+            when (event) {
+                Lifecycle.Event.ON_PAUSE -> runCatching { wv.onPause() }
+                Lifecycle.Event.ON_RESUME -> runCatching { wv.onResume() }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    // Proactively release WebView RAM cache under memory pressure before Android LMK kills renderer (code -1)
+    DisposableEffect(context) {
+        val memCallback = object : ComponentCallbacks2 {
+            override fun onTrimMemory(level: Int) {
+                if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+                    mainHandler.post {
+                        runCatching { webViewRef?.clearCache(false) }
+                    }
+                }
+            }
+
+            override fun onConfigurationChanged(newConfig: Configuration) = Unit
+
+            @Deprecated("Deprecated in Java")
+            override fun onLowMemory() {
+                mainHandler.post {
+                    runCatching { webViewRef?.clearCache(false) }
+                }
+            }
+        }
+        context.applicationContext.registerComponentCallbacks(memCallback)
+        onDispose {
+            runCatching { context.applicationContext.unregisterComponentCallbacks(memCallback) }
+        }
+    }
+
+    LaunchedEffect(
+        live.evaluation,
+        live.detectedFen,
+        live.orientationWhite,
+        live.boardDetected,
+        settings.ghostMode,
+        settings.showSquareHeatmap,
+        settings.showMaiaArrow,
+        settings.showPremoveArrow,
+        settings.showOpponentMoveGuess,
+        settings.renderMoveAsSquare,
+        settings.showArrowEvalLabels,
+        settings.selectedArrowPaletteId,
+        settings.selectedArrowStyleId,
+        settings.arrowOpacity,
+        settings.arrowThicknessScale,
+        settings.maxPvArrows,
+        settings.curvedKnightArrows,
+        settings.showArrowRankBadges,
+        rendererCrashed,
+        pageLoaded,
+        isLiveSessionConnected
+    ) {
+        if (!isLiveSessionConnected || rendererCrashed || !pageLoaded) return@LaunchedEffect
+        val js = AcasWebBridgeScripts.buildRenderJsCall(
+            evaluation = live.evaluation,
+            expectedFen = live.detectedFen,
+            orientationWhite = live.orientationWhite,
+            ghostMode = settings.ghostMode,
+            showHeatmap = settings.showSquareHeatmap,
+            showMaiaArrow = settings.showMaiaArrow,
+            showPremoveArrow = settings.showPremoveArrow,
+            showOpponentMoveGuess = settings.showOpponentMoveGuess,
+            renderMoveAsSquare = settings.renderMoveAsSquare,
+            showArrowEvalLabels = settings.showArrowEvalLabels,
+            arrowPaletteId = settings.selectedArrowPaletteId,
+            arrowStyleId = settings.selectedArrowStyleId,
+            arrowOpacity = settings.arrowOpacity,
+            arrowThicknessScale = settings.arrowThicknessScale,
+            maxPvArrows = settings.maxPvArrows,
+            curvedKnightArrows = settings.curvedKnightArrows,
+            showArrowRankBadges = settings.showArrowRankBadges
+        )
+        runCatching { webViewRef?.evaluateJavascript(js, null) }
+    }
+
+    // Single source of truth for URL loading when connected
+    LaunchedEffect(isLiveSessionConnected, webViewRef, live.currentUrl, rendererCrashed) {
+        if (!isLiveSessionConnected || rendererCrashed) return@LaunchedEffect
+        val wv = webViewRef ?: return@LaunchedEffect
+        if (live.currentUrl != lastLoadedUrl) {
+            if (lastLoadedUrl.isEmpty()) {
+                delay(250L)
+            }
+            lastLoadedUrl = live.currentUrl
+            pageLoaded = false
+            runCatching { wv.loadUrl(live.currentUrl) }
+        }
+    }
+
+    if (!isLiveSessionConnected) {
+        LiveArenaLauncherCard(
+            activeSite = live.activeSite,
+            liteShieldEnabled = liteShieldEnabled,
+            onSelectSite = { viewModel.selectLiveSite(it) },
+            onToggleLiteShield = { liteShieldEnabled = it },
+            onConnect = {
+                rendererCrashed = false
+                pageLoaded = false
+                lastLoadedUrl = ""
+                webViewGeneration++
+                isLiveSessionConnected = true
+            },
+            onOpenOfflineBoard = {
+                viewModel.setFullscreen(false)
+                onOpenInStudio()
+            }
+        )
+        return
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .recompositionDebugger("LiveArena")
+            .navigationBarsPadding()
+            .then(
+                if (isFullscreen) {
+                    Modifier
+                } else {
+                    Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                }
+            ),
+        verticalArrangement = Arrangement.spacedBy(if (isFullscreen) 0.dp else 6.dp)
+    ) {
+        // Spacious, Uncluttered Live Match Header Strip (auto-hidden in Full-Screen Mode)
+        if (!isFullscreen) {
+            GlassCard(
+                cornerRadius = 22.dp,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    // Clean Exit Match button on the left (returns to launcher & restores bottom navbar)
+                    NeumorphicIconButton(
+                        icon = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Exit Live Match",
+                        tint = cs.error,
+                        size = 48.dp,
+                        onClick = {
+                            viewModel.setFullscreen(false)
+                            rendererCrashed = false
+                            pageLoaded = false
+                            lastLoadedUrl = ""
+                            isLiveSessionConnected = false
+                        },
+                        modifier = Modifier.testTag("live_disconnect_button")
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        LiveChessSite.entries.forEach { site ->
+                            val selected = live.activeSite == site
+                            NeumorphicPill(
+                                label = site.displayName,
+                                selected = selected,
+                                onClick = {
+                                    lastLoadedUrl = ""
+                                    pageLoaded = false
+                                    if (rendererCrashed) {
+                                        rendererCrashed = false
+                                        webViewGeneration++
+                                    }
+                                    viewModel.selectLiveSite(site)
+                                },
+                                accent = cs.primary,
+                                modifier = Modifier.testTag("live_site_chip_${site.id}")
+                            )
+                        }
+                    }
+
+                    NeumorphicIconButton(
+                        icon = Icons.Filled.Fullscreen,
+                        contentDescription = "Full Screen Live Board",
+                        tint = cs.onSurface,
+                        size = 48.dp,
+                        onClick = { viewModel.setFullscreen(true) },
+                        modifier = Modifier.testTag("live_fullscreen_button")
+                    )
+
+                    Box {
+                        NeumorphicIconButton(
+                            icon = Icons.Filled.MoreVert,
+                            contentDescription = "Live Match Controls",
+                            tint = cs.onSurface,
+                            size = 48.dp,
+                            onClick = { showLiveMenu = true },
+                            modifier = Modifier.testTag("live_more_controls_button")
+                        )
+
+                        DropdownMenu(
+                            expanded = showLiveMenu,
+                            onDismissRequest = { showLiveMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(if (showLiveEvalBar) "Hide Live Eval Bar" else "Show Live Eval Bar") },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Filled.BarChart,
+                                        contentDescription = null,
+                                        tint = if (showLiveEvalBar) cs.primary else cs.onSurfaceVariant
+                                    )
+                                },
+                                onClick = {
+                                    showLiveEvalBar = !showLiveEvalBar
+                                    showLiveMenu = false
+                                },
+                                modifier = Modifier.testTag("live_eval_bar_toggle")
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (liteShieldEnabled) "Memory Shield: ON" else "Memory Shield: OFF") },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Filled.Shield,
+                                        contentDescription = null,
+                                        tint = if (liteShieldEnabled) cs.primary else cs.onSurfaceVariant
+                                    )
+                                },
+                                onClick = {
+                                    liteShieldEnabled = !liteShieldEnabled
+                                    showLiveMenu = false
+                                    if (!rendererCrashed) {
+                                        pageLoaded = false
+                                        webViewRef?.reload()
+                                    }
+                                },
+                                modifier = Modifier.testTag("live_memory_shield_toggle")
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (overlaySnap.isRunning) "Stop ${locale.floatingHud}" else "Start ${locale.floatingHud}") },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Filled.Layers,
+                                        contentDescription = null,
+                                        tint = if (overlaySnap.isRunning) cs.primary else cs.onSurfaceVariant
+                                    )
+                                },
+                                onClick = {
+                                    showLiveMenu = false
+                                    if (overlaySnap.isRunning) {
+                                        FloatingHudService.stop(context)
+                                    } else if (Settings.canDrawOverlays(context)) {
+                                        FloatingHudService.start(context)
+                                    } else {
+                                        val intent = Intent(
+                                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                            Uri.parse("package:${context.packageName}")
+                                        ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                                        context.startActivity(intent)
+                                    }
+                                },
+                                modifier = Modifier.testTag("live_overlay_service_toggle")
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Reload ${live.activeSite.displayName}") },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Filled.Refresh,
+                                        contentDescription = null,
+                                        tint = cs.onSurfaceVariant
+                                    )
+                                },
+                                onClick = {
+                                    showLiveMenu = false
+                                    if (rendererCrashed) {
+                                        rendererCrashed = false
+                                        lastLoadedUrl = ""
+                                        webViewGeneration++
+                                    } else {
+                                        pageLoaded = false
+                                        webViewRef?.reload()
+                                    }
+                                },
+                                modifier = Modifier.testTag("live_webview_reload")
+                            )
+                        }
+                    }
+                }
+
+                if (pageProgress in 1..99 && !rendererCrashed) {
+                    LinearProgressIndicator(
+                        progress = { pageProgress / 100f },
+                        color = cs.primary,
+                        trackColor = cs.surfaceContainerHighest,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.dp)
+                            .clip(CircleShape)
+                    )
+                }
+            }
+        }
+
+        // WebView Viewport + Live Vertical Eval Bar (No rounded RenderNode clip directly over WebView)
+        val viewportContent: @Composable () -> Unit = {
+            val isFreshEvalForBar = live.evaluation != null && live.evaluation?.fen == live.detectedFen
+            Row(modifier = Modifier.fillMaxSize()) {
+                if (showLiveEvalBar && !rendererCrashed) {
+                    VerticalEvalBar(
+                        scoreCpWhite = if (isFreshEvalForBar) (live.evaluation?.scoreCpWhite ?: 0) else 0,
+                        mateIn = if (isFreshEvalForBar) live.evaluation?.mateIn else null,
+                        orientationWhite = live.orientationWhite,
+                        isLiveActive = live.boardDetected && isFreshEvalForBar,
+                        maxPawnsScale = settings.engineBoardTweaks.evalBarMaxPawns,
+                        modifier = Modifier.padding(end = 3.dp, top = 2.dp, bottom = 2.dp)
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .onSizeChanged { viewportSize = it }
+                ) {
+                if (rendererCrashed) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(16.dp)
+                    ) {
+                        GlassCard(
+                            cornerRadius = 24.dp,
+                            contentPadding = PaddingValues(20.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Shield,
+                                    contentDescription = "Crash Shield Active",
+                                    tint = theme.tertiary,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                                Text(
+                                    text = "WebView Renderer Shielded",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = theme.textPrimary
+                                )
+                            }
+                            Text(
+                                text = "The browser renderer for ${live.activeSite.displayName} hit device memory limits, so A.C.A.S isolated it cleanly without closing the app.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = theme.textSecondary
+                            )
+                            NeumorphicButton(
+                                onClick = {
+                                    rendererCrashed = false
+                                    pageLoaded = false
+                                    lastLoadedUrl = ""
+                                    liteShieldEnabled = true
+                                    webViewGeneration++
+                                },
+                                isPrimary = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("webview_recover_reload")
+                            ) {
+                                Icon(Icons.Filled.Refresh, contentDescription = null, tint = theme.onAccent, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Reload ${live.activeSite.displayName}", color = theme.onAccent, fontWeight = FontWeight.Bold)
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                NeumorphicButton(
+                                    onClick = {
+                                        rendererCrashed = false
+                                        pageLoaded = false
+                                        lastLoadedUrl = ""
+                                        viewModel.selectLiveSite(LiveChessSite.LICHESS)
+                                        webViewGeneration++
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text("Try Lichess", style = MaterialTheme.typography.labelMedium, color = theme.secondary)
+                                }
+                                NeumorphicButton(
+                                    onClick = {
+                                        viewModel.setFullscreen(false)
+                                        viewModel.syncLiveBoardToStudio()
+                                        onOpenInStudio()
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(Icons.Filled.GridView, contentDescription = null, tint = theme.accentBright, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Offline Board", style = MaterialTheme.typography.labelMedium, color = theme.accentBright)
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    key(webViewGeneration) {
+                        AndroidView(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("live_arena_webview"),
+                            factory = { ctx ->
+                                WebView(ctx).apply {
+                                    setBackgroundColor(webViewBgArgb)
+                                    // Keep renderer IMPORTANT so Android LMK doesn't kill live games
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                        setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+                                    }
+                                    runCatching {
+                                        val cm = CookieManager.getInstance()
+                                        cm.setAcceptCookie(true)
+                                        cm.setAcceptThirdPartyCookies(this, true)
+                                    }
+                                    this.settings.apply {
+                                        javaScriptEnabled = true
+                                        domStorageEnabled = true
+                                        databaseEnabled = true
+                                        setGeolocationEnabled(false)
+                                        useWideViewPort = true
+                                        loadWithOverviewMode = true
+                                        mediaPlaybackRequiresUserGesture = false
+                                        allowFileAccess = false
+                                        allowContentAccess = false
+                                        setSupportZoom(false)
+                                        builtInZoomControls = false
+                                        displayZoomControls = false
+                                        setSupportMultipleWindows(false)
+                                        javaScriptCanOpenWindowsAutomatically = false
+                                        cacheMode = WebSettings.LOAD_DEFAULT
+                                        mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                                        userAgentString = userAgentString.replace("; wv", "")
+                                    }
+
+                                    addJavascriptInterface(
+                                        AcasCommLinkJsBridge(
+                                            mainHandler = mainHandler,
+                                            onState = { fen, orient, host ->
+                                                viewModel.onWebViewBoardState(fen, orient, host)
+                                            },
+                                            onStatus = { detected, host, orient ->
+                                                viewModel.onWebViewBoardStatus(detected, host, orient)
+                                            },
+                                            onFinished = { payload ->
+                                                viewModel.onWebViewGameFinished(payload)
+                                            }
+                                        ),
+                                        "AcasCommLink"
+                                    )
+
+                                    webChromeClient = object : WebChromeClient() {
+                                        override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                                            pageProgress = newProgress
+                                        }
+                                    }
+
+                                    webViewClient = object : WebViewClient() {
+                                        override fun shouldOverrideUrlLoading(
+                                            view: WebView?,
+                                            request: WebResourceRequest?
+                                        ): Boolean = false
+
+                                        override fun shouldInterceptRequest(
+                                            view: WebView?,
+                                            request: WebResourceRequest?
+                                        ): WebResourceResponse? {
+                                            val reqUrl = request?.url?.toString() ?: return null
+                                            if (isBlockedHeavyAsset(reqUrl, liteShieldAtomic.get())) {
+                                                return blockedEmptyResponse(reqUrl)
+                                            }
+                                            return super.shouldInterceptRequest(view, request)
+                                        }
+
+                                        override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                            super.onPageStarted(view, url, favicon)
+                                            runCatching {
+                                                view?.evaluateJavascript(AcasWebBridgeScripts.RENDERER_STABILITY_SHIM, null)
+                                            }
+                                        }
+
+                                        override fun onPageCommitVisible(view: WebView?, url: String?) {
+                                            super.onPageCommitVisible(view, url)
+                                            runCatching {
+                                                view?.evaluateJavascript(AcasWebBridgeScripts.RENDERER_STABILITY_SHIM, null)
+                                            }
+                                        }
+
+                                        override fun onPageFinished(view: WebView?, url: String?) {
+                                            super.onPageFinished(view, url)
+                                            pageLoaded = true
+                                            runCatching {
+                                                view?.evaluateJavascript(AcasWebBridgeScripts.RENDERER_STABILITY_SHIM, null)
+                                                view?.evaluateJavascript(AcasWebBridgeScripts.effectiveInjectionScript(), null)
+                                            }
+                                        }
+
+                                        override fun onRenderProcessGone(
+                                            view: WebView?,
+                                            detail: RenderProcessGoneDetail?
+                                        ): Boolean {
+                                            mainHandler.post {
+                                                pageLoaded = false
+                                                lastLoadedUrl = ""
+                                                view?.let { dead ->
+                                                    runCatching {
+                                                        dead.stopLoading()
+                                                        dead.removeJavascriptInterface("AcasCommLink")
+                                                        (dead.parent as? ViewGroup)?.removeView(dead)
+                                                        dead.destroy()
+                                                    }
+                                                }
+                                                if (webViewRef == view) webViewRef = null
+                                                // Never auto-reload in a loop on renderer OOM; show clean recovery card
+                                                rendererCrashed = true
+                                            }
+                                            return true
+                                        }
+                                    }
+
+                                    webViewRef = this
+                                }
+                            },
+                            onRelease = { wv ->
+                                runCatching {
+                                    wv.onPause()
+                                    wv.stopLoading()
+                                    wv.clearCache(true)
+                                    wv.removeJavascriptInterface("AcasCommLink")
+                                    (wv.parent as? ViewGroup)?.removeView(wv)
+                                    wv.removeAllViews()
+                                    wv.destroy()
+                                }
+                                if (webViewRef == wv) {
+                                    webViewRef = null
+                                }
+                                lastLoadedUrl = ""
+                            }
+                        )
+                    }
+
+                    // Draggable Modern M3 Floating Tactical Pill (strictly verified against fresh FEN)
+                    val isFreshLiveEval = live.evaluation != null && live.evaluation?.fen == live.detectedFen
+                    val topPv = if (isFreshLiveEval) live.evaluation?.pvLines?.firstOrNull() else null
+                    val livePremoveSan = if (isFreshLiveEval && settings.showPremoveArrow) live.evaluation?.premoveSan else null
+                    Surface(
+                        shape = CircleShape,
+                        color = cs.surfaceContainerHigh.copy(alpha = if (settings.ghostMode) 0.55f else 0.94f),
+                        border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.85f)),
+                        shadowElevation = 3.dp,
+                        modifier = Modifier
+                            .offset { IntOffset(pillOffsetX.roundToInt(), pillOffsetY.roundToInt()) }
+                            .onSizeChanged { pillSize = it }
+                            .pointerInput(viewportSize, pillSize) {
+                                detectDragGestures { change, dragAmount ->
+                                    change.consume()
+                                    val maxX = (viewportSize.width - pillSize.width).coerceAtLeast(0).toFloat()
+                                    val maxY = (viewportSize.height - pillSize.height).coerceAtLeast(0).toFloat()
+                                    pillOffsetX = (pillOffsetX + dragAmount.x).coerceIn(0f, maxX)
+                                    pillOffsetY = (pillOffsetY + dragAmount.y).coerceIn(0f, maxY)
+                                }
+                            }
+                            .testTag("live_floating_hud_pill")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(if (live.boardDetected && isFreshLiveEval) cs.primary else cs.tertiary)
+                            )
+                            Text(
+                                text = when {
+                                    !live.boardDetected -> "Waiting for board..."
+                                    live.isEvaluating || !isFreshLiveEval -> "Analyzing..."
+                                    settings.ghostMode -> "${locale.ghostMode} • ${topPv?.formattedScore ?: "+0.00"}"
+                                    else -> "${topPv?.formattedScore ?: "+0.00"} • ${topPv?.movesSan?.firstOrNull() ?: "—"}"
+                                },
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = cs.onSurface
+                            )
+                            if (!settings.ghostMode && !livePremoveSan.isNullOrBlank()) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = theme.premoveContainer,
+                                    border = BorderStroke(0.7.dp, theme.premoveAccent.copy(alpha = 0.70f))
+                                ) {
+                                    Text(
+                                        text = "⚡ $livePremoveSan",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = theme.onPremoveContainer,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Exit Fullscreen Floating Glass Button when in Fullscreen Mode
+                    if (isFullscreen) {
+                        NeumorphicIconButton(
+                            icon = Icons.Filled.FullscreenExit,
+                            contentDescription = "Exit Full Screen",
+                            tint = theme.textPrimary,
+                            size = 48.dp,
+                            onClick = { viewModel.setFullscreen(false) },
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(12.dp)
+                                .testTag("live_exit_fullscreen_button")
+                        )
+                    }
+                }
+                }
+            }
+        }
+
+        // Single stable Box prevents WebView destruction/reload when toggling Fullscreen Mode
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .then(
+                    if (isFullscreen) {
+                        Modifier
+                    } else {
+                        Modifier
+                            .background(cs.surfaceContainerLowest)
+                            .border(1.dp, cs.outlineVariant.copy(alpha = 0.65f))
+                            .padding(2.dp)
+                    }
+                )
+        ) {
+            viewportContent()
+        }
+
+        // Passive Post-Game Review Banner — appears ONLY after a live match finishes
+        AnimatedVisibility(visible = liveFinishedGame != null && !isFullscreen) {
+            val finished = liveFinishedGame
+            if (finished != null) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    tonalElevation = 2.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("live_post_game_review_banner")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Insights,
+                            contentDescription = "Game Finished",
+                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Game Finished (${finished.result})",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${finished.movesSan.size} plies captured • Ready for Game Review",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        FilledTonalButton(
+                            onClick = {
+                                viewModel.openLiveFinishedGameInReview()
+                                onOpenInStudio()
+                            },
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("live_review_finished_game_button")
+                        ) {
+                            Text("Review", style = MaterialTheme.typography.labelLarge)
+                        }
+                        IconButton(
+                            onClick = { viewModel.dismissLiveFinishedGameBanner() },
+                            modifier = Modifier.testTag("live_dismiss_review_banner")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "Dismiss post-game review",
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (!isFullscreen) {
+
+            // Collapsible Smoked Glass Tactical HUD & LFM3 Coach Drawer
+            GlassCard(
+                cornerRadius = 22.dp,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        val isFresh = live.evaluation != null && live.evaluation?.fen == live.detectedFen
+                        val top = if (isFresh) live.evaluation?.pvLines?.firstOrNull() else null
+                        Text(
+                            text = when {
+                                !live.boardDetected -> "Ad-Shielded • ${live.activeSite.displayName}"
+                                !isFresh -> "Syncing live position..."
+                                else -> "${locale.bestMove}: ${top?.movesSan?.firstOrNull() ?: "—"} (${top?.formattedScore ?: "+0.00"})"
+                            },
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (live.boardDetected && isFresh) theme.accentBright else theme.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val maiaSan = if (isFresh && settings.showOpponentMoveGuess) {
+                            live.evaluation?.opponentReplySan ?: live.evaluation?.maiaPredictionSan
+                        } else null
+                        val premoveSan = if (isFresh && settings.showPremoveArrow) live.evaluation?.premoveSan else null
+                        val premoveSafeTag = if (live.evaluation?.premoveIsSafe == true) "Safe" else "Spec"
+                        Text(
+                            text = when {
+                                !premoveSan.isNullOrBlank() && !maiaSan.isNullOrBlank() ->
+                                    "Opp: $maiaSan  •  ⚡ Premove: $premoveSan ($premoveSafeTag)"
+                                !premoveSan.isNullOrBlank() ->
+                                    "⚡ Premove: $premoveSan ($premoveSafeTag)  •  ${persona.name}"
+                                !maiaSan.isNullOrBlank() ->
+                                    "${locale.humanReply}: $maiaSan  •  ${persona.name} (${persona.titleBadge})"
+                                else ->
+                                    "${persona.name} (${persona.titleBadge} ${persona.rating})"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (!premoveSan.isNullOrBlank()) theme.premoveAccent else theme.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    NeumorphicIconButton(
+                        icon = if (settings.ghostMode) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                        contentDescription = locale.ghostMode,
+                        active = settings.ghostMode,
+                        activeAccent = theme.tertiary,
+                        tint = theme.textSecondary,
+                        size = 48.dp,
+                        onClick = { viewModel.toggleGhostMode() },
+                        modifier = Modifier.testTag("live_ghost_mode_button")
+                    )
+
+                    NeumorphicIconButton(
+                        icon = Icons.Filled.RecordVoiceOver,
+                        contentDescription = "Speak Coach Alert",
+                        tint = theme.accentBright,
+                        size = 48.dp,
+                        onClick = { viewModel.triggerCoachAlert(forceSpeak = true) },
+                        modifier = Modifier.testTag("live_speak_coach_button")
+                    )
+
+                    NeumorphicIconButton(
+                        icon = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                        contentDescription = "Mute Voice",
+                        active = isMuted,
+                        activeAccent = theme.danger,
+                        tint = theme.textSecondary,
+                        size = 48.dp,
+                        onClick = { viewModel.toggleVoiceMute() }
+                    )
+
+                    NeumorphicIconButton(
+                        icon = if (live.isHudExpanded) Icons.Filled.ExpandMore else Icons.Filled.ExpandLess,
+                        contentDescription = "Toggle HUD",
+                        tint = theme.textPrimary,
+                        size = 48.dp,
+                        onClick = { viewModel.setLiveHudExpanded(!live.isHudExpanded) },
+                        modifier = Modifier.testTag("live_hud_collapse_button")
+                    )
+                }
+
+                AnimatedVisibility(visible = live.isHudExpanded) {
+                    val isFreshDrawerEval = live.evaluation != null && live.evaluation?.fen == live.detectedFen
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        HorizontalEvalBar(
+                            scoreCpWhite = if (isFreshDrawerEval) (live.evaluation?.scoreCpWhite ?: 0) else 0,
+                            mateIn = if (isFreshDrawerEval) live.evaluation?.mateIn else null,
+                            isEvalFresh = isFreshDrawerEval,
+                            maxPawnsScale = settings.engineBoardTweaks.evalBarMaxPawns
+                        )
+
+                        NeumorphicWell(
+                            cornerRadius = 16.dp,
+                            contentPadding = PaddingValues(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Image(
+                                    painter = painterResource(id = persona.avatarRes),
+                                    contentDescription = persona.name,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .clip(CircleShape)
+                                        .border(1.dp, cs.outlineVariant, CircleShape)
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    text = coachAlert,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = theme.textPrimary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                NeumorphicPill(
+                                    label = "Studio",
+                                    selected = false,
+                                    leadingIcon = Icons.Filled.OpenInNew,
+                                    accent = theme.secondary,
+                                    onClick = {
+                                        viewModel.syncLiveBoardToStudio()
+                                        onOpenInStudio()
+                                    },
+                                    modifier = Modifier.testTag("live_open_in_studio_button")
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

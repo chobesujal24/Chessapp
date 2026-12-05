@@ -1,0 +1,11 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Crisp Chessboard 2x2 Checkered Icon (evenOdd negative-space cutouts for clean theme tinting) -->
+    <path
+        android:fillColor="#FF2563EB"
+        android:fillType="evenOdd"
+        android:pathData="M6.2,3.5H17.8C19.29,3.5 20.5,4.71 20.5,6.2V17.8C20.5,19.29 19.29,20.5 17.8,20.5H6.2C4.71,20.5 3.5,19.29 3.5,17.8V6.2C3.5,4.71 4.71,3.5 6.2,3.5ZM12,5.5H17.4C18.01,5.5 18.5,5.99 18.5,6.6V12H12V5.5ZM5.5,12H12V18.5H6.6C5.99,18.5 5.5,18.01 5.5,17.4V12Z" />
+</vector>

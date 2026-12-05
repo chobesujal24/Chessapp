@@ -1,0 +1,14 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="96dp"
+    android:height="96dp"
+    android:viewportWidth="96"
+    android:viewportHeight="96">
+    <!-- Komodo (2500+) - Sovereign Obsidian & Gold Grandmaster King Crest -->
+    <path android:fillColor="#11151E" android:pathData="M0,0h96v96h-96z" />
+    <path android:fillColor="#1C2333" android:pathData="M48,6 A42,42 0 1,0 48,90 A42,42 0 1,0 48,6 Z" />
+    <path android:fillColor="#00000000" android:strokeColor="#F0C866" android:strokeWidth="2.0" android:strokeAlpha="0.72" android:pathData="M48,11 A37,37 0 1,0 48,85 A37,37 0 1,0 48,11 Z" />
+    <!-- Sculpted Sovereign King Cross & Crown -->
+    <path android:fillColor="#F7D57E" android:pathData="M45.8,18 H50.2 V24 H56 V28.2 H50.2 V33.5 H45.8 V28.2 H40 V24 H45.8 Z" />
+    <path android:fillColor="#F8FAFC" android:pathData="M48,34.5 C36.5,34.5 28.5,41.2 31.2,52.2 L35.5,64.5 L31.2,68.8 V74.5 C31.2,75.6 32.1,76.5 33.2,76.5 H62.8 C63.9,76.5 64.8,75.6 64.8,74.5 V68.8 L60.5,64.5 L64.8,52.2 C67.5,41.2 59.5,34.5 48,34.5 Z" />
+    <path android:fillColor="#2B3752" android:pathData="M46.5,40.5 H49.5 V56.5 H46.5 Z M36,63 H60 V65.5 H36 Z M34,71.2 H62 V73.5 H34 Z" />
+</vector>

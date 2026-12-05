@@ -1,0 +1,23 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Clean geometric chessboard outline matching the dock icon family -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M6.2,3.8H17.8C19.13,3.8 20.2,4.87 20.2,6.2V17.8C20.2,19.13 19.13,20.2 17.8,20.2H6.2C4.87,20.2 3.8,19.13 3.8,17.8V6.2C3.8,4.87 4.87,3.8 6.2,3.8Z"
+        android:strokeWidth="1.85"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M12,4.0V20.0M4.0,12H20.0"
+        android:strokeWidth="1.75"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M6.2,6.2H10.0V10.0H6.2ZM14.0,14.0H17.8V17.8H14.0Z" />
+</vector>

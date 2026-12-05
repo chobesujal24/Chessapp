@@ -1,0 +1,1618 @@
+package com.example.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.FlipCameraAndroid
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.Insights
+import androidx.compose.material.icons.filled.Lightbulb
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.filled.SmartToy
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.R
+import com.example.chess.ChessBoardEngine
+import com.example.chess.ChessBotRoster
+import com.example.chess.ChessVariant
+import com.example.chess.Piece
+import com.example.chess.PieceColor
+import com.example.chess.PieceType
+import com.example.chess.StudioPlayMode
+import com.example.coach.CoachToolAction
+import com.example.ui.ChessPieceRenderer.drawChessComPiece
+import com.example.ui.components.PastelBentoCard
+import com.example.ui.components.PastelCardTone
+import com.example.ui.components.StatusDotPill
+import com.example.ui.components.ThemeModeQuickPill
+import com.example.ui.debug.recompositionDebugger
+import com.example.ui.theme.AcasLocaleBundle
+import com.example.ui.theme.LocalAcasTheme
+import com.example.ui.theme.PieceVisualStyle
+import com.example.viewmodel.AcasMainViewModel
+import com.example.viewmodel.BoardWorkspaceMode
+import com.example.viewmodel.PendingPromotion
+
+/**
+ * Pure Material 3 Dynamic Color Board & Game Review tab.
+ * Cleanly separates Analyze, Chess.com Game Review, and Bot/Coach Play with zero glassmorphism.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun AnalysisStudioScreen(
+    viewModel: AcasMainViewModel,
+    locale: AcasLocaleBundle
+) {
+    val cs = MaterialTheme.colorScheme
+    val studio by viewModel.studioState.collectAsStateWithLifecycle()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val workspaceMode by viewModel.boardWorkspaceMode.collectAsStateWithLifecycle()
+    val reviewState by viewModel.gameReviewState.collectAsStateWithLifecycle()
+    val puzzleState by viewModel.puzzleState.collectAsStateWithLifecycle()
+    val chessComSync by viewModel.chessComSyncState.collectAsStateWithLifecycle()
+    val isFullscreen by viewModel.isFullscreen.collectAsStateWithLifecycle()
+    val latestCoachAlert by viewModel.latestCoachAlert.collectAsStateWithLifecycle()
+    val coachMessages by viewModel.coachMessages.collectAsStateWithLifecycle()
+    val isMuted by viewModel.isVoiceMuted.collectAsStateWithLifecycle()
+
+    var showImportSheet by remember { mutableStateOf(false) }
+    var showOverlaysSheet by remember { mutableStateOf(false) }
+
+    val persona = viewModel.currentPersona()
+    val currentFen = remember(studio.position) { studio.position.toFen() }
+    val isEvalFresh = studio.evaluation != null && studio.evaluation?.fen == currentFen
+
+    BackHandler(enabled = isFullscreen) {
+        viewModel.setFullscreen(false)
+    }
+
+    BackHandler(enabled = !isFullscreen && workspaceMode == BoardWorkspaceMode.PUZZLES && puzzleState.pendingPromotion != null) {
+        viewModel.cancelPuzzlePromotion()
+    }
+
+    BackHandler(enabled = !isFullscreen && workspaceMode == BoardWorkspaceMode.REVIEW && reviewState.isActive) {
+        if (reviewState.selectedTabIndex == 0) {
+            viewModel.reviewSelectTab(1)
+        } else {
+            viewModel.exitGameReview()
+        }
+    }
+
+    val palette = LocalAcasTheme.current
+    // Transparent canvas so the 2026 airy pastel gradient backdrop flows smoothly behind Bento cards
+    Surface(
+        color = Color.Transparent,
+        contentColor = cs.onSurface,
+        modifier = Modifier
+            .fillMaxSize()
+            .recompositionDebugger("Studio")
+    ) {
+        if (isFullscreen) {
+            FullscreenStudioBoard(
+                viewModel = viewModel,
+                studio = studio,
+                settings = settings,
+                locale = locale,
+                isEvalFresh = isEvalFresh,
+                latestCoachAlert = latestCoachAlert,
+                persona = persona
+            )
+            PromotionPickerDialogIfNeeded(
+                pending = studio.pendingPromotion,
+                pieceStyleId = settings.selectedPieceStyleId,
+                onSelect = { viewModel.confirmStudioPromotion(it) },
+                onDismiss = { viewModel.cancelStudioPromotion() }
+            )
+            return@Surface
+        }
+
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.TopCenter
+        ) {
+            Column(
+                modifier = Modifier
+                    .widthIn(max = 680.dp)
+                    .fillMaxSize()
+            ) {
+                // Editorial 2026 Studio Header: Brand + Crisp Quick Actions on Row 1, Spacious Pill Mode Bar on Row 2
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                shadowElevation = if (palette.isDark) 0.dp else 2.dp,
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Image(
+                                    painter = painterResource(id = R.drawable.ic_acas_logo_1796383616155),
+                                    contentDescription = "Acas",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                            Text(
+                                text = stringResource(R.string.app_name),
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = cs.onBackground
+                            )
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Surface(
+                                onClick = { showImportSheet = true },
+                                shape = CircleShape,
+                                color = if (palette.isDark) palette.surfaceHigh else Color.White,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (palette.isDark) palette.outlineSubtle else Color(0x140F172A)
+                                ),
+                                shadowElevation = if (palette.isDark) 0.dp else 1.dp,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("studio_import_chesscom_button")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Filled.CloudDownload,
+                                        contentDescription = "Import Chess.com Game or PGN",
+                                        tint = cs.primary,
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                }
+                            }
+
+                            if (workspaceMode != BoardWorkspaceMode.REVIEW && workspaceMode != BoardWorkspaceMode.PUZZLES) {
+                                Surface(
+                                    onClick = { viewModel.setFullscreen(true) },
+                                    shape = CircleShape,
+                                    color = if (palette.isDark) palette.surfaceHigh else Color.White,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (palette.isDark) palette.outlineSubtle else Color(0x140F172A)
+                                    ),
+                                    shadowElevation = if (palette.isDark) 0.dp else 1.dp,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("studio_fullscreen_toggle")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Fullscreen,
+                                            contentDescription = "Full Screen Board",
+                                            tint = cs.onSurface,
+                                            modifier = Modifier.size(21.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            ThemeModeQuickPill(
+                                isDark = palette.isDark,
+                                onToggle = { viewModel.toggleLightDarkTheme() }
+                            )
+                        }
+                    }
+
+                    // Full-width tactile 2026 Pill Workspace Switcher (Analyze • Puzzles • Review • Play)
+                    Surface(
+                        shape = CircleShape,
+                        color = if (palette.isDark) palette.surfaceContainer else Color.White,
+                        border = BorderStroke(
+                            1.dp,
+                            if (palette.isDark) palette.outlineSubtle else Color(0x140F172A)
+                        ),
+                        shadowElevation = if (palette.isDark) 0.dp else 1.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            BoardWorkspaceMode.entries.forEach { mode ->
+                                val selected = workspaceMode == mode
+                                val tabBg by animateColorAsState(
+                                    targetValue = if (selected) cs.primary else Color.Transparent,
+                                    animationSpec = tween(180),
+                                    label = "studio_mode_bg_${mode.name}"
+                                )
+                                val tabFg by animateColorAsState(
+                                    targetValue = if (selected) cs.onPrimary else cs.onSurfaceVariant,
+                                    animationSpec = tween(180),
+                                    label = "studio_mode_fg_${mode.name}"
+                                )
+                                val shortLabel = when (mode) {
+                                    BoardWorkspaceMode.ANALYZE -> "Analyze"
+                                    BoardWorkspaceMode.PUZZLES -> "Puzzles"
+                                    BoardWorkspaceMode.REVIEW -> "Review"
+                                    BoardWorkspaceMode.PLAY -> "Play"
+                                }
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 44.dp)
+                                        .clip(CircleShape)
+                                        .background(tabBg)
+                                        .clickable { viewModel.setBoardWorkspaceMode(mode) }
+                                        .testTag("workspace_mode_${mode.name.lowercase()}")
+                                ) {
+                                    Text(
+                                        text = shortLabel,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = tabFg,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                AnimatedContent(
+                    targetState = workspaceMode,
+                    transitionSpec = {
+                        val forward = targetState.ordinal >= initialState.ordinal
+                        val enter = fadeIn(tween(180)) + slideInHorizontally(tween(200)) { width ->
+                            if (forward) width / 14 else -width / 14
+                        }
+                        val exit = fadeOut(tween(120)) + slideOutHorizontally(tween(140)) { width ->
+                            if (forward) -width / 18 else width / 18
+                        }
+                        enter togetherWith exit
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    label = "board_workspace_transition"
+                ) { activeWorkspace ->
+                    when (activeWorkspace) {
+                        BoardWorkspaceMode.PUZZLES -> {
+                            TacticalPuzzleWorkspace(
+                                puzzleState = puzzleState,
+                                settings = settings,
+                                spriteCache = viewModel.pieceSpriteCache,
+                                onSelectSource = { viewModel.selectPuzzleSource(it) },
+                                onForceRefresh = { viewModel.loadPuzzleForSource(puzzleState.selectedSource, forceRefresh = true) },
+                                onSquareTap = { viewModel.onPuzzleSquareTap(it) },
+                                onDragMove = { from, to -> viewModel.onPuzzleDragMove(from, to) },
+                                onRequestHint = { viewModel.requestPuzzleHint() },
+                                onRetry = { viewModel.retryCurrentPuzzle() },
+                                onRevealSolution = { viewModel.revealPuzzleSolution() },
+                                onNextPuzzle = { viewModel.nextTrainingPuzzle() },
+                                onFlipBoard = { viewModel.flipPuzzleBoard() },
+                                onAnalyzeInStudio = { viewModel.analyzePuzzleInStudio() },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+
+                        BoardWorkspaceMode.REVIEW -> {
+                            GameReviewWorkspace(
+                                reviewState = reviewState,
+                                settings = settings,
+                                persona = persona,
+                                hasCurrentBoardMoves = studio.moveHistory.isNotEmpty(),
+                                spriteCache = viewModel.pieceSpriteCache,
+                                onOpenImportSheet = { showImportSheet = true },
+                                onReviewCurrentBoard = { viewModel.reviewCurrentStudioGame() },
+                                onExitReview = { viewModel.exitGameReview() },
+                                onSelectTab = { viewModel.reviewSelectTab(it) },
+                                onFlipBoard = { viewModel.reviewFlipBoard() },
+                                onCancelAnalysis = { viewModel.cancelGameReviewAnalysis() },
+                                onJumpToPly = { viewModel.reviewJumpToPly(it) },
+                                onStepBack = { viewModel.reviewStepBack() },
+                                onStepForward = { viewModel.reviewStepForward() },
+                                onJumpStart = { viewModel.reviewJumpStart() },
+                                onJumpEnd = { viewModel.reviewJumpEnd() },
+                                onNextKeyMoment = { viewModel.reviewJumpToNextKeyMoment() },
+                                onToggleShow = { viewModel.reviewToggleShowLine() },
+                                onStepShowLine = { viewModel.reviewStepShowLine(it) },
+                                onToggleBest = { viewModel.reviewToggleShowBest() },
+                                onStartRetry = { viewModel.reviewStartRetry() },
+                                onExitSubMode = { viewModel.reviewExitSubMode() },
+                                onSubmitRetryMove = { from, to -> viewModel.reviewSubmitRetryMove(from, to) },
+                                onPlayExploreMove = { from, to -> viewModel.reviewPlayExploreMove(from, to) },
+                                onUndoExploreMove = { viewModel.reviewUndoExploreMove() },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+
+                        BoardWorkspaceMode.ANALYZE, BoardWorkspaceMode.PLAY -> {
+                            // ANALYZE & PLAY WORKSPACE (Pure Material 3)
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                // Play vs Bot / Coach Match Header (only shown in Play mode)
+                                if (activeWorkspace == BoardWorkspaceMode.PLAY) {
+                            PlayMatchControlCard(
+                                studio = studio,
+                                persona = persona,
+                                onSelectPlayMode = { viewModel.setStudioPlayMode(it) },
+                                onSelectBot = { viewModel.selectStudioBot(it) },
+                                onSelectColorWhite = { viewModel.setStudioPlayerColor(it) },
+                                onRequestHint = { viewModel.requestCoachHint() },
+                                onCancelPremove = { viewModel.clearQueuedPremove() },
+                                onDismissRetry = { viewModel.dismissCoachRetryAndContinue() },
+                                onRetryBlunder = { viewModel.retryLastBlunder() },
+                                onRematch = { viewModel.resetStudioBoard() },
+                                onReviewMatch = { viewModel.reviewCurrentStudioGame() }
+                            )
+                        }
+
+                        // Clean Material 3 Eval Bar + Compact Status
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            MaterialEvalBar(
+                                scoreCpWhite = studio.evaluation?.scoreCpWhite ?: 25,
+                                mateIn = studio.evaluation?.mateIn,
+                                isEvalFresh = isEvalFresh,
+                                maxPawnsScale = settings.engineBoardTweaks.evalBarMaxPawns
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(20.dp)
+                                    .padding(horizontal = 2.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                val delta = studio.capturedDelta
+                                val advStr = when {
+                                    delta.materialAdvantageWhite > 0 -> "White +${delta.materialAdvantageWhite}"
+                                    delta.materialAdvantageWhite < 0 -> "Black +${-delta.materialAdvantageWhite}"
+                                    else -> "Even"
+                                }
+                                Text(
+                                    text = "${studio.position.sideToMove.displayName()} to move · $advStr" +
+                                        if (studio.variant != ChessVariant.STANDARD) " · ${studio.variant.displayName}" else "",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = cs.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (studio.variant == ChessVariant.THREE_CHECK) {
+                                    Text(
+                                        text = "Checks W:${studio.position.whiteChecksGiven}/3 B:${studio.position.blackChecksGiven}/3",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = cs.tertiary,
+                                        maxLines = 1
+                                    )
+                                } else if (studio.isEvaluating) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        CircularProgressIndicator(
+                                            strokeWidth = 1.6.dp,
+                                            color = cs.primary,
+                                            modifier = Modifier.size(11.dp)
+                                        )
+                                        Text(
+                                            text = "Analyzing",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = cs.primary,
+                                            maxLines = 1
+                                        )
+                                    }
+                                } else if (isEvalFresh && studio.evaluation != null) {
+                                    Text(
+                                        text = "Depth ${studio.evaluation!!.depth}",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                        color = cs.primary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+
+                        // Crazyhouse Pocket Strip
+                        if (studio.variant == ChessVariant.CRAZYHOUSE) {
+                            val pocket = if (studio.position.sideToMove == PieceColor.WHITE) {
+                                studio.position.whitePocket
+                            } else {
+                                studio.position.blackPocket
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = cs.surfaceContainerLow,
+                                border = BorderStroke(1.dp, cs.outlineVariant),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                ) {
+                                    Text("Pocket:", style = MaterialTheme.typography.labelMedium, color = cs.primary)
+                                    if (pocket.isEmpty()) {
+                                        Text("Capture pieces to drop", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                                    } else {
+                                        pocket.distinct().forEach { pt ->
+                                            val isSel = studio.pendingDropPiece == pt
+                                            FilterChip(
+                                                selected = isSel,
+                                                onClick = { viewModel.selectCrazyhouseDrop(if (isSel) null else pt) },
+                                                label = { Text(Piece(studio.position.sideToMove, pt).unicodeGlyph()) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Chessboard Canvas
+                        ChessgroundBoardCanvas(
+                            position = studio.position,
+                            evaluation = studio.evaluation,
+                            selectedSquare = studio.selectedSquare,
+                            legalTargets = studio.legalTargetsForSelected,
+                            lastMove = studio.lastMove,
+                            highlightedThreatSquare = studio.highlightedThreatSquare,
+                            flipped = studio.boardFlipped,
+                            ghostMode = settings.ghostMode,
+                            showHeatmap = settings.showSquareHeatmap,
+                            showMaiaArrow = settings.showMaiaArrow,
+                            boardThemeId = settings.selectedBoardThemeId,
+                            arrowPaletteId = settings.selectedArrowPaletteId,
+                            arrowStyleId = settings.selectedArrowStyleId,
+                            pieceStyleId = settings.selectedPieceStyleId,
+                            motionSpeedId = settings.selectedMotionSpeedId,
+                            arrowOpacity = settings.arrowOpacity,
+                            arrowThicknessScale = settings.arrowThicknessScale,
+                            maxPvArrows = settings.maxPvArrows,
+                            curvedKnightArrows = settings.curvedKnightArrows,
+                            showArrowRankBadges = settings.showArrowRankBadges,
+                            showArrowEvalLabels = settings.showArrowEvalLabels,
+                            showPremoveArrow = settings.showPremoveArrow,
+                            showOpponentMoveGuess = settings.showOpponentMoveGuess,
+                            renderMoveAsSquare = settings.renderMoveAsSquare,
+                            queuedPremove = studio.queuedPremove,
+                            showBoardCoordinates = settings.showBoardCoordinates,
+                            showLegalMoveDots = settings.showLegalMoveDots,
+                            showLastMoveHighlight = settings.showLastMoveHighlight,
+                            showMoveQualityBadges = settings.showMoveQualityBadges,
+                            lastMoveQuality = studio.moveHistory.lastOrNull()?.quality,
+                            opponentThreatMove = studio.opponentThreatMove,
+                            showThreatArrow = settings.showThreatArrow,
+                            hapticFeedbackEnabled = settings.hapticFeedbackEnabled,
+                            moveHistoryCount = studio.moveHistory.size,
+                            canPremoveColor = if (studio.playMode != StudioPlayMode.ANALYZE) {
+                                if (studio.playerColorWhite) PieceColor.WHITE else PieceColor.BLACK
+                            } else null,
+                            spriteCache = viewModel.pieceSpriteCache,
+                            onlineSpritesEnabled = settings.engineBoardTweaks.enableOnlineSprites,
+                            onSquareTap = { viewModel.onStudioSquareTapped(it) },
+                            onDragMove = { from, to -> viewModel.tryMoveStudio(from, to) }
+                        )
+
+                        // Clean 4-Action Material 3 Quick Toolbar with spring tactile buttons
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = cs.surfaceContainerLow,
+                            border = BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.7f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 8.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                val undoInteraction = remember { MutableInteractionSource() }
+                                OutlinedButton(
+                                    onClick = { viewModel.undoStudioMove() },
+                                    interactionSource = undoInteraction,
+                                    shape = CircleShape,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .springPressScale(undoInteraction)
+                                        .testTag("studio_undo")
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Undo", maxLines = 1)
+                                }
+                                val flipInteraction = remember { MutableInteractionSource() }
+                                OutlinedButton(
+                                    onClick = { viewModel.flipStudioBoard() },
+                                    interactionSource = flipInteraction,
+                                    shape = CircleShape,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .springPressScale(flipInteraction)
+                                        .testTag("studio_flip")
+                                ) {
+                                    Icon(Icons.Filled.FlipCameraAndroid, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Flip", maxLines = 1)
+                                }
+                                val toolsInteraction = remember { MutableInteractionSource() }
+                                FilledTonalButton(
+                                    onClick = { showOverlaysSheet = true },
+                                    interactionSource = toolsInteraction,
+                                    shape = CircleShape,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .springPressScale(toolsInteraction)
+                                        .testTag("studio_overlays_button")
+                                ) {
+                                    Icon(Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Tools", maxLines = 1)
+                                }
+                                val reviewInteraction = remember { MutableInteractionSource() }
+                                Button(
+                                    onClick = {
+                                        if (studio.moveHistory.isNotEmpty()) {
+                                            viewModel.reviewCurrentStudioGame()
+                                        } else {
+                                            showImportSheet = true
+                                        }
+                                    },
+                                    interactionSource = reviewInteraction,
+                                    shape = CircleShape,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .springPressScale(reviewInteraction)
+                                        .testTag("studio_review_cta")
+                                ) {
+                                    Icon(Icons.Filled.Insights, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Review", maxLines = 1)
+                                }
+                            }
+                        }
+
+                        // Premove Intelligence Strip (only when active)
+                        val freshEval = if (isEvalFresh) studio.evaluation else null
+                        val premoveSan = freshEval?.premoveSan
+                        if (settings.showPremoveArrow && !premoveSan.isNullOrBlank()) {
+                            val bestSan = freshEval.pvLines.firstOrNull()?.movesSan?.firstOrNull()
+                            val oppSan = freshEval.opponentReplySan
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = cs.tertiaryContainer,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("studio_premove_card")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(Icons.Filled.Bolt, contentDescription = null, tint = cs.onTertiaryContainer, modifier = Modifier.size(18.dp))
+                                    Text(
+                                        text = buildString {
+                                            if (!bestSan.isNullOrBlank()) append("$bestSan → ")
+                                            if (!oppSan.isNullOrBlank()) append("Opp $oppSan → ")
+                                            append("Premove $premoveSan")
+                                        },
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = cs.onTertiaryContainer,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        text = if (freshEval.premoveIsSafe) "SAFE" else "SPEC",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = cs.onTertiaryContainer
+                                    )
+                                }
+                            }
+                        }
+
+                        // Multi-PV Engine Evaluation Bento Card
+                        PastelBentoCard(
+                            tone = PastelCardTone.CERAMIC,
+                            cornerRadius = 24.dp,
+                            contentPadding = PaddingValues(16.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Engine Lines",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = cs.onSurface
+                                    )
+                                    val oppSan = if (isEvalFresh && settings.showOpponentMoveGuess) {
+                                        studio.evaluation?.opponentReplySan ?: studio.evaluation?.maiaPredictionSan
+                                    } else null
+                                    if (!oppSan.isNullOrBlank()) {
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = cs.secondaryContainer
+                                        ) {
+                                            Text(
+                                                text = "Opp Guess: $oppSan",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = cs.onSecondaryContainer,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                val lines = if (isEvalFresh) studio.evaluation?.pvLines.orEmpty() else emptyList()
+                                if (lines.isEmpty()) {
+                                    Text(
+                                        text = "Calculating lines…",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = cs.onSurfaceVariant
+                                    )
+                                } else {
+                                    lines.forEach { pv ->
+                                        val firstUci = pv.movesUci.firstOrNull()
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = cs.surfaceContainerLow,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .clickable(enabled = !firstUci.isNullOrBlank()) {
+                                                    if (!firstUci.isNullOrBlank()) viewModel.playUciInStudio(firstUci)
+                                                }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = if (pv.rank == 1) cs.primary else cs.surfaceContainerHigh
+                                                ) {
+                                                    Text(
+                                                        text = pv.formattedScore,
+                                                        style = MaterialTheme.typography.labelSmall.copy(
+                                                            fontWeight = FontWeight.Bold,
+                                                            fontFeatureSettings = "tnum"
+                                                        ),
+                                                        color = if (pv.rank == 1) cs.onPrimary else cs.onSurface,
+                                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                                    )
+                                                }
+                                                Text(
+                                                    text = pv.movesSan.joinToString(" "),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = cs.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                // Move History Ticker
+                                if (studio.moveHistory.isNotEmpty()) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        studio.moveHistory.takeLast(14).forEach { rec ->
+                                            val qColor = qualityColor(rec.quality)
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = cs.surfaceContainerLow,
+                                                border = BorderStroke(1.dp, qColor.copy(alpha = 0.4f))
+                                            ) {
+                                                Text(
+                                                    text = "${rec.ply}. ${rec.san}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = cs.onSurface,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Opening Explorer Soft Periwinkle Bento Card
+                        val opening = studio.opening
+                        if (studio.variant == ChessVariant.STANDARD && opening != null) {
+                            PastelBentoCard(
+                                tone = PastelCardTone.PERIWINKLE,
+                                cornerRadius = 24.dp,
+                                contentPadding = PaddingValues(16.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(Icons.AutoMirrored.Filled.MenuBook, contentDescription = null, tint = cs.primary, modifier = Modifier.size(18.dp))
+                                        Text(
+                                            text = "${opening.eco} · ${opening.name}",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = cs.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    opening.continuations.forEach { cont ->
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = cs.surfaceContainerLow,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .clickable { viewModel.playUciInStudio(cont.uci) }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                Text(
+                                                    text = cont.san,
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = cs.primary,
+                                                    modifier = Modifier.width(40.dp)
+                                                )
+                                                Text(
+                                                    text = cont.name,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = cs.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                Row(
+                                                    modifier = Modifier
+                                                        .width(84.dp)
+                                                        .height(8.dp)
+                                                        .clip(RoundedCornerShape(4.dp))
+                                                ) {
+                                                    if (cont.whiteWinPct > 0) {
+                                                        Box(Modifier.weight(cont.whiteWinPct.toFloat()).fillMaxHeight().background(cs.primary))
+                                                    }
+                                                    if (cont.drawPct > 0) {
+                                                        Box(Modifier.weight(cont.drawPct.toFloat()).fillMaxHeight().background(cs.outlineVariant))
+                                                    }
+                                                    if (cont.blackWinPct > 0) {
+                                                        Box(Modifier.weight(cont.blackWinPct.toFloat()).fillMaxHeight().background(cs.onSurfaceVariant))
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        // Coach & Ask Soft Lavender Bento Card
+                        PastelBentoCard(
+                            tone = PastelCardTone.LAVENDER,
+                            cornerRadius = 24.dp,
+                            contentPadding = PaddingValues(16.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Image(
+                                        painter = painterResource(id = persona.avatarRes),
+                                        contentDescription = persona.name,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .clip(CircleShape)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "${persona.titleBadge} ${persona.name} (${persona.rating})",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = cs.onSurface
+                                        )
+                                        Text(
+                                            text = persona.playStyle,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = cs.onSurfaceVariant
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { viewModel.triggerCoachAlert(forceSpeak = true) },
+                                        modifier = Modifier.testTag("studio_speak_coach")
+                                    ) {
+                                        Icon(Icons.Filled.RecordVoiceOver, contentDescription = "Speak Coach Commentary", tint = cs.primary)
+                                    }
+                                    IconButton(onClick = { viewModel.toggleVoiceMute() }) {
+                                        Icon(
+                                            if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                                            contentDescription = "Toggle Coach Voice Mute",
+                                            tint = if (isMuted) cs.error else cs.onSurfaceVariant
+                                        )
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    viewModel.coachEngine.personas.forEach { npc ->
+                                        FilterChip(
+                                            selected = npc.id == persona.id,
+                                            onClick = { viewModel.selectPersona(npc.id) },
+                                            label = { Text(npc.name) },
+                                            modifier = Modifier.testTag("persona_chip_${npc.id}")
+                                        )
+                                    }
+                                }
+
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = cs.surfaceContainerLow,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = latestCoachAlert,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = cs.onSurface,
+                                        modifier = Modifier.padding(12.dp)
+                                    )
+                                }
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    CoachToolAction.entries.forEach { tool ->
+                                        FilterChip(
+                                            selected = false,
+                                            onClick = { viewModel.executeCoachTool(tool) },
+                                            label = { Text(tool.label) },
+                                            modifier = Modifier.testTag("coach_tool_${tool.id}")
+                                        )
+                                    }
+                                }
+
+                                StudioCoachQuestionBar(
+                                    personaName = persona.name,
+                                    onSend = { viewModel.askCoachQuestion(it) }
+                                )
+
+                                if (coachMessages.isNotEmpty()) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        coachMessages.takeLast(3).forEach { msg ->
+                                            Surface(
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = if (msg.isUserQuery) cs.secondaryContainer else cs.surfaceContainerLow,
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Column(modifier = Modifier.padding(10.dp)) {
+                                                    Text(
+                                                        text = if (msg.isUserQuery) "You" else msg.personaName.ifBlank { persona.name },
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = if (msg.isUserQuery) cs.onSecondaryContainer else cs.primary
+                                                    )
+                                                    Text(
+                                                        text = msg.text,
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = if (msg.isUserQuery) cs.onSecondaryContainer else cs.onSurface
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(Modifier.height(108.dp).navigationBarsPadding())
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showImportSheet) {
+        val currentPgn = remember(studio.moveHistory, studio.variant, studio.gameStatus.pgnResult) {
+            ChessBoardEngine.buildPgn(studio.moveHistory, studio.variant, studio.gameStatus.pgnResult)
+        }
+        ChessComImportSheet(
+            savedUsername = settings.chessComUsername,
+            syncState = chessComSync,
+            currentBoardPgn = currentPgn,
+            currentBoardFen = currentFen,
+            hasCurrentBoardMoves = studio.moveHistory.isNotEmpty(),
+            onDismiss = { showImportSheet = false },
+            onFetchGames = { viewModel.fetchChessComRecentGames(it) },
+            onSelectChessComGame = { viewModel.importChessComGameForReview(it) },
+            onReviewCurrentBoard = { viewModel.reviewCurrentStudioGame() },
+            onImportPgn = { viewModel.importRawPgnForReview(it) },
+            onLoadFen = { viewModel.loadFenIntoStudio(it) }
+        )
+    }
+
+    if (showOverlaysSheet) {
+        BoardOverlaysSheet(
+            settings = settings,
+            selectedVariant = studio.variant,
+            onDismiss = { showOverlaysSheet = false },
+            onSelectVariant = { viewModel.selectVariant(it) },
+            onTogglePremove = { viewModel.setShowPremoveArrow(!settings.showPremoveArrow) },
+            onToggleOppGuess = { viewModel.setShowOpponentMoveGuess(!settings.showOpponentMoveGuess) },
+            onToggleThreat = { viewModel.toggleShowThreatArrow() },
+            onToggleHeatmap = { viewModel.toggleShowHeatmap() },
+            onToggleSquares = { viewModel.setRenderMoveAsSquare(!settings.renderMoveAsSquare) },
+            onToggleGhostMode = { viewModel.toggleGhostMode() },
+            onToggleDynamicColor = { viewModel.setUseDynamicColor(it) },
+            onOpenImportPgnFen = { showImportSheet = true },
+            onSaveGame = { viewModel.saveStudioGameToArchive() },
+            onResetBoard = { viewModel.resetStudioBoard() }
+        )
+    }
+
+    PromotionPickerDialogIfNeeded(
+        pending = studio.pendingPromotion,
+        pieceStyleId = settings.selectedPieceStyleId,
+        onSelect = { viewModel.confirmStudioPromotion(it) },
+        onDismiss = { viewModel.cancelStudioPromotion() }
+    )
+
+    val puzzlePendingPromo = puzzleState.pendingPromotion?.let { (from, to) ->
+        PendingPromotion(from = from, to = to, color = puzzleState.position.sideToMove)
+    }
+    PromotionPickerDialogIfNeeded(
+        pending = puzzlePendingPromo,
+        pieceStyleId = settings.selectedPieceStyleId,
+        onSelect = { viewModel.confirmPuzzlePromotion(it) },
+        onDismiss = { viewModel.cancelPuzzlePromotion() }
+    )
+}
+
+@Composable
+private fun PlayMatchControlCard(
+    studio: com.example.viewmodel.StudioUiState,
+    persona: com.example.coach.NpcPersona,
+    onSelectPlayMode: (StudioPlayMode) -> Unit,
+    onSelectBot: (String) -> Unit,
+    onSelectColorWhite: (Boolean) -> Unit,
+    onRequestHint: () -> Unit,
+    onCancelPremove: () -> Unit,
+    onDismissRetry: () -> Unit,
+    onRetryBlunder: () -> Unit,
+    onRematch: () -> Unit,
+    onReviewMatch: () -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    val activeBot = remember(studio.selectedBotId) { ChessBotRoster.byId(studio.selectedBotId) }
+
+    PastelBentoCard(
+        tone = PastelCardTone.PEACH,
+        cornerRadius = 24.dp,
+        contentPadding = PaddingValues(16.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilterChip(
+                    selected = studio.playMode == StudioPlayMode.PLAY_BOT,
+                    onClick = { onSelectPlayMode(StudioPlayMode.PLAY_BOT) },
+                    label = { Text("Bot Match") },
+                    leadingIcon = { Icon(Icons.Filled.SmartToy, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    modifier = Modifier.testTag("studio_mode_bot")
+                )
+                FilterChip(
+                    selected = studio.playMode == StudioPlayMode.PLAY_COACH,
+                    onClick = { onSelectPlayMode(StudioPlayMode.PLAY_COACH) },
+                    label = { Text("Coach Match") },
+                    leadingIcon = { Icon(Icons.Filled.School, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                    modifier = Modifier.testTag("studio_mode_coach")
+                )
+                Spacer(Modifier.weight(1f))
+                FilledTonalButton(
+                    onClick = onRequestHint,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier.testTag("studio_coach_hint_button")
+                ) {
+                    Icon(Icons.Filled.Lightbulb, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Hint")
+                }
+            }
+
+            if (studio.playMode == StudioPlayMode.PLAY_BOT) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ChessBotRoster.bots.forEach { bot ->
+                        val isSel = bot.id == studio.selectedBotId
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isSel) cs.primaryContainer else cs.surfaceContainerLow,
+                            border = BorderStroke(1.dp, if (isSel) cs.primary else cs.outlineVariant),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onSelectBot(bot.id) }
+                                .testTag("studio_bot_${bot.id}")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Image(
+                                    painter = painterResource(id = bot.avatarRes),
+                                    contentDescription = bot.name,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(CircleShape)
+                                )
+                                Column {
+                                    Text(
+                                        text = "${bot.name} (${bot.rating})",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (isSel) cs.onPrimaryContainer else cs.onSurface
+                                    )
+                                    Text(
+                                        text = bot.tier,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isSel) cs.onPrimaryContainer.copy(alpha = 0.8f) else cs.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilterChip(
+                    selected = studio.playerColorWhite,
+                    onClick = { onSelectColorWhite(true) },
+                    label = { Text("Play White") },
+                    modifier = Modifier.testTag("studio_play_white")
+                )
+                FilterChip(
+                    selected = !studio.playerColorWhite,
+                    onClick = { onSelectColorWhite(false) },
+                    label = { Text("Play Black") },
+                    modifier = Modifier.testTag("studio_play_black")
+                )
+            }
+
+            if (studio.botStatusLine.isNotBlank() || studio.isBotThinking) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = cs.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = if (studio.isBotThinking) {
+                            val opp = if (studio.playMode == StudioPlayMode.PLAY_COACH) persona.name else activeBot.name
+                            "$opp is thinking…"
+                        } else studio.botStatusLine,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurface,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                    )
+                }
+            }
+
+            if (studio.queuedPremove != null) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = cs.tertiaryContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Premove Armed: ${studio.queuedPremove.uci.uppercase()}",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = cs.onTertiaryContainer
+                        )
+                        IconButton(onClick = onCancelPremove) {
+                            Icon(Icons.Filled.Close, contentDescription = "Cancel Premove", tint = cs.onTertiaryContainer)
+                        }
+                    }
+                }
+            }
+
+            if (!studio.coachRetryPrompt.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = cs.errorContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(studio.coachRetryPrompt, style = MaterialTheme.typography.bodySmall, color = cs.onErrorContainer)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
+                        ) {
+                            OutlinedButton(onClick = onDismissRetry) { Text("Continue") }
+                            Button(onClick = onRetryBlunder) {
+                                Icon(Icons.Filled.Replay, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Retry")
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (!studio.gameResultText.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = cs.primaryContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = studio.gameResultText,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = cs.onPrimaryContainer,
+                            modifier = Modifier.weight(1f)
+                        )
+                        FilledTonalButton(onClick = onReviewMatch) { Text("Review") }
+                        Button(onClick = onRematch, modifier = Modifier.testTag("studio_bot_rematch")) {
+                            Text("Rematch")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FullscreenStudioBoard(
+    viewModel: AcasMainViewModel,
+    studio: com.example.viewmodel.StudioUiState,
+    settings: com.example.data.AcasSettings,
+    locale: AcasLocaleBundle,
+    isEvalFresh: Boolean,
+    latestCoachAlert: String,
+    persona: com.example.coach.NpcPersona
+) {
+    val cs = MaterialTheme.colorScheme
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .navigationBarsPadding()
+            .padding(8.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .widthIn(max = 720.dp)
+                .fillMaxSize(),
+            verticalArrangement = Arrangement.SpaceBetween,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = cs.surfaceContainerLow,
+                border = BorderStroke(1.dp, cs.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        val topPv = if (isEvalFresh) studio.evaluation?.pvLines?.firstOrNull() else null
+                        Text(
+                            text = "${studio.opening?.name ?: studio.variant.displayName} · ${topPv?.formattedScore ?: "…"}",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${studio.position.sideToMove.displayName()} to move · Best ${topPv?.movesSan?.firstOrNull() ?: "—"}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = cs.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
+                    IconButton(onClick = { viewModel.playRecommendedTopMove() }) {
+                        Icon(Icons.Filled.PlayArrow, contentDescription = "Play Best Move", tint = cs.primary)
+                    }
+                    IconButton(onClick = { viewModel.undoStudioMove() }) {
+                        Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "Undo")
+                    }
+                    IconButton(onClick = { viewModel.flipStudioBoard() }) {
+                        Icon(Icons.Filled.FlipCameraAndroid, contentDescription = "Flip")
+                    }
+                    IconButton(onClick = { viewModel.toggleGhostMode() }) {
+                        Icon(
+                            if (settings.ghostMode) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                            contentDescription = locale.ghostMode
+                        )
+                    }
+                    IconButton(
+                        onClick = { viewModel.setFullscreen(false) },
+                        modifier = Modifier.testTag("studio_exit_fullscreen")
+                    ) {
+                        Icon(Icons.Filled.FullscreenExit, contentDescription = "Exit Fullscreen")
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                MaterialEvalBar(
+                    scoreCpWhite = studio.evaluation?.scoreCpWhite ?: 25,
+                    mateIn = studio.evaluation?.mateIn,
+                    isEvalFresh = isEvalFresh,
+                    maxPawnsScale = settings.engineBoardTweaks.evalBarMaxPawns
+                )
+                ChessgroundBoardCanvas(
+                    position = studio.position,
+                    evaluation = studio.evaluation,
+                    selectedSquare = studio.selectedSquare,
+                    legalTargets = studio.legalTargetsForSelected,
+                    lastMove = studio.lastMove,
+                    highlightedThreatSquare = studio.highlightedThreatSquare,
+                    flipped = studio.boardFlipped,
+                    ghostMode = settings.ghostMode,
+                    showHeatmap = settings.showSquareHeatmap,
+                    showMaiaArrow = settings.showMaiaArrow,
+                    boardThemeId = settings.selectedBoardThemeId,
+                    arrowPaletteId = settings.selectedArrowPaletteId,
+                    arrowStyleId = settings.selectedArrowStyleId,
+                    pieceStyleId = settings.selectedPieceStyleId,
+                    motionSpeedId = settings.selectedMotionSpeedId,
+                    arrowOpacity = settings.arrowOpacity,
+                    arrowThicknessScale = settings.arrowThicknessScale,
+                    maxPvArrows = settings.maxPvArrows,
+                    curvedKnightArrows = settings.curvedKnightArrows,
+                    showArrowRankBadges = settings.showArrowRankBadges,
+                    showArrowEvalLabels = settings.showArrowEvalLabels,
+                    showPremoveArrow = settings.showPremoveArrow,
+                    showOpponentMoveGuess = settings.showOpponentMoveGuess,
+                    renderMoveAsSquare = settings.renderMoveAsSquare,
+                    queuedPremove = studio.queuedPremove,
+                    showBoardCoordinates = settings.showBoardCoordinates,
+                    showLegalMoveDots = settings.showLegalMoveDots,
+                    showLastMoveHighlight = settings.showLastMoveHighlight,
+                    showMoveQualityBadges = settings.showMoveQualityBadges,
+                    lastMoveQuality = studio.moveHistory.lastOrNull()?.quality,
+                    opponentThreatMove = studio.opponentThreatMove,
+                    showThreatArrow = settings.showThreatArrow,
+                    hapticFeedbackEnabled = settings.hapticFeedbackEnabled,
+                    moveHistoryCount = studio.moveHistory.size,
+                    spriteCache = viewModel.pieceSpriteCache,
+                    onlineSpritesEnabled = settings.engineBoardTweaks.enableOnlineSprites,
+                    onSquareTap = { viewModel.onStudioSquareTapped(it) },
+                    onDragMove = { from, to -> viewModel.tryMoveStudio(from, to) }
+                )
+            }
+
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = cs.surfaceContainerLow,
+                border = BorderStroke(1.dp, cs.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Image(
+                        painter = painterResource(id = persona.avatarRes),
+                        contentDescription = persona.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                    )
+                    Text(
+                        text = latestCoachAlert,
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = { viewModel.triggerCoachAlert(forceSpeak = true) }) {
+                        Icon(Icons.Filled.RecordVoiceOver, contentDescription = "Speak", tint = cs.primary)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PromotionPickerDialogIfNeeded(
+    pending: com.example.viewmodel.PendingPromotion?,
+    pieceStyleId: String,
+    onSelect: (PieceType) -> Unit,
+    onDismiss: () -> Unit
+) {
+    if (pending == null) return
+    val cs = MaterialTheme.colorScheme
+    val style = remember(pieceStyleId) { PieceVisualStyle.fromId(pieceStyleId) }
+    val choices = listOf(
+        PieceType.QUEEN to "Queen",
+        PieceType.ROOK to "Rook",
+        PieceType.BISHOP to "Bishop",
+        PieceType.KNIGHT to "Knight"
+    )
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Promote Pawn") },
+        text = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                choices.forEach { (pt, label) ->
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = cs.surfaceContainerHigh,
+                        border = BorderStroke(1.dp, cs.outlineVariant),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onSelect(pt) }
+                            .testTag("promote_${pt.name.lowercase()}")
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.padding(10.dp)
+                        ) {
+                            Canvas(modifier = Modifier.size(42.dp)) {
+                                drawChessComPiece(
+                                    piece = Piece(pending.color, pt),
+                                    center = Offset(size.width / 2f, size.height / 2f),
+                                    sqSize = size.minDimension,
+                                    style = style
+                                )
+                            }
+                            Text(label, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+/**
+ * Isolated text input composable so typing questions for the AI Coach never triggers
+ * recompositions on the parent AnalysisStudioScreen or ChessgroundBoardCanvas.
+ */
+@Composable
+private fun StudioCoachQuestionBar(
+    personaName: String,
+    onSend: (String) -> Unit
+) {
+    var question by remember { mutableStateOf("") }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .recompositionDebugger("CoachInput", showBadge = false),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        OutlinedTextField(
+            value = question,
+            onValueChange = { question = it },
+            placeholder = { Text("Ask $personaName about this position…") },
+            singleLine = true,
+            modifier = Modifier
+                .weight(1f)
+                .testTag("coach_question_input")
+        )
+        FilledTonalIconButton(
+            onClick = {
+                val trimmed = question.trim()
+                if (trimmed.isNotEmpty()) {
+                    onSend(trimmed)
+                    question = ""
+                }
+            },
+            modifier = Modifier.testTag("coach_send_button")
+        ) {
+            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Ask Coach")
+        }
+    }
+}
+

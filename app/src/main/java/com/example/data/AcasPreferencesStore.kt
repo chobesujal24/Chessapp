@@ -1,0 +1,771 @@
+package com.example.data
+
+import android.content.Context
+import androidx.compose.runtime.Immutable
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.example.chess.EngineKind
+import com.example.chess.EngineProfile
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+
+private val Context.acasDataStore by preferencesDataStore(name = "acas_mobile_prefs")
+
+@Immutable
+data class LlmAdvancedConfig(
+    val coachBackendMode: String = "hybrid_auto", // "hybrid_auto", "local_lfm3", "gemini_cloud"
+    val geminiModelId: String = "gemini-4-hydrogen", // "gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite"
+    val geminiThinkingLevel: String = "LOW", // "MINIMAL" (only flash-lite), "LOW", "MEDIUM"
+    val hardwareBackend: String = "CPU", // "CPU", "GPU", "VULKAN", "NNAPI"
+    val threads: Int = 4,
+    val gpuLayers: Int = 0,
+    val contextSize: Int = 2048,
+    val batchSize: Int = 256,
+    val kvCacheQuant: String = "Q8_0", // "Q8_0", "Q4_0", "F16"
+    val useMmap: Boolean = true,
+    val useMlock: Boolean = false,
+    val temperature: Float = 0.65f,
+    val topP: Float = 0.90f,
+    val topK: Int = 40,
+    val minP: Float = 0.05f,
+    val repeatPenalty: Float = 1.10f,
+    val maxPredictTokens: Int = 512,
+    val customSystemPrompt: String = "",
+    val customApiEnabled: Boolean = false,
+    val customApiBaseUrl: String = "",
+    val customApiModelName: String = "",
+    val customApiKey: String = ""
+) {
+    fun validatedThinkingLevel(): String {
+        val upper = geminiThinkingLevel.uppercase()
+        return if (geminiModelId != "gemini-3.5-flash-lite" && upper == "MINIMAL") {
+            "LOW"
+        } else if (upper in setOf("MINIMAL", "LOW", "MEDIUM")) {
+            upper
+        } else {
+            "LOW"
+        }
+    }
+
+    fun estimatedRamMb(): Int {
+        val baseModelMb = 1050 // LFM3-1.7B Q4_K_M weights footprint
+        val kvBytesPerToken = when (kvCacheQuant.uppercase()) {
+            "F16" -> 160
+            "Q4_0" -> 48
+            else -> 88 // Q8_0
+        }
+        val kvCacheMb = ((contextSize.toLong() * kvBytesPerToken) / 1024L).toInt().coerceAtLeast(32)
+        val batchScratchMb = (batchSize / 4).coerceIn(16, 256)
+        val mlockOverheadMb = if (useMlock) 120 else 0
+        val gpuOffloadSavingMb = if (hardwareBackend != "CPU" && gpuLayers > 0) (gpuLayers * 8).coerceAtMost(240) else 0
+        return (baseModelMb + kvCacheMb + batchScratchMb + mlockOverheadMb - gpuOffloadSavingMb).coerceIn(640, 4096)
+    }
+
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("coachBackendMode", coachBackendMode)
+        put("geminiModelId", geminiModelId)
+        put("geminiThinkingLevel", geminiThinkingLevel)
+        put("hardwareBackend", hardwareBackend)
+        put("threads", threads)
+        put("gpuLayers", gpuLayers)
+        put("contextSize", contextSize)
+        put("batchSize", batchSize)
+        put("kvCacheQuant", kvCacheQuant)
+        put("useMmap", useMmap)
+        put("useMlock", useMlock)
+        put("temperature", temperature.toDouble())
+        put("topP", topP.toDouble())
+        put("topK", topK)
+        put("minP", minP.toDouble())
+        put("repeatPenalty", repeatPenalty.toDouble())
+        put("maxPredictTokens", maxPredictTokens)
+        put("customSystemPrompt", customSystemPrompt)
+        put("customApiEnabled", customApiEnabled)
+        put("customApiBaseUrl", customApiBaseUrl)
+        put("customApiModelName", customApiModelName)
+        put("customApiKey", customApiKey)
+    }
+
+    companion object {
+        fun fromJson(raw: String?): LlmAdvancedConfig {
+            if (raw.isNullOrBlank()) return LlmAdvancedConfig()
+            return try {
+                val o = JSONObject(raw)
+                LlmAdvancedConfig(
+                    coachBackendMode = o.optString("coachBackendMode", "hybrid_auto"),
+                    geminiModelId = o.optString("geminiModelId", "gemini-4-hydrogen"),
+                    geminiThinkingLevel = o.optString("geminiThinkingLevel", "LOW"),
+                    hardwareBackend = o.optString("hardwareBackend", "CPU"),
+                    threads = o.optInt("threads", 4).coerceIn(1, 12),
+                    gpuLayers = o.optInt("gpuLayers", 0).coerceIn(0, 40),
+                    contextSize = o.optInt("contextSize", 2048).coerceIn(512, 8192),
+                    batchSize = o.optInt("batchSize", 256).coerceIn(64, 1024),
+                    kvCacheQuant = o.optString("kvCacheQuant", "Q8_0"),
+                    useMmap = o.optBoolean("useMmap", true),
+                    useMlock = o.optBoolean("useMlock", false),
+                    temperature = o.optDouble("temperature", 0.65).toFloat().coerceIn(0.0f, 1.5f),
+                    topP = o.optDouble("topP", 0.90).toFloat().coerceIn(0.1f, 1.0f),
+                    topK = o.optInt("topK", 40).coerceIn(1, 100),
+                    minP = o.optDouble("minP", 0.05).toFloat().coerceIn(0.0f, 0.5f),
+                    repeatPenalty = o.optDouble("repeatPenalty", 1.10).toFloat().coerceIn(1.0f, 1.5f),
+                    maxPredictTokens = o.optInt("maxPredictTokens", 512).coerceIn(128, 2048),
+                    customSystemPrompt = o.optString("customSystemPrompt", ""),
+                    customApiEnabled = o.optBoolean("customApiEnabled", false),
+                    customApiBaseUrl = o.optString("customApiBaseUrl", ""),
+                    customApiModelName = o.optString("customApiModelName", ""),
+                    customApiKey = o.optString("customApiKey", "")
+                )
+            } catch (_: Exception) {
+                LlmAdvancedConfig()
+            }
+        }
+    }
+}
+
+@Immutable
+data class VoiceAdvancedConfig(
+    val voiceBackend: String = "auto", // "auto", "sherpa_onnx", "android_tts"
+    val selectedVoiceName: String = "",
+    val speechRate: Float = 1.0f,
+    val pitch: Float = 1.0f,
+    val audioFocusDucking: Boolean = true,
+    val autoSpeakMove: Boolean = true,
+    val autoSpeakBlunder: Boolean = true,
+    val autoSpeakPremove: Boolean = false
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("voiceBackend", voiceBackend)
+        put("selectedVoiceName", selectedVoiceName)
+        put("speechRate", speechRate.toDouble())
+        put("pitch", pitch.toDouble())
+        put("audioFocusDucking", audioFocusDucking)
+        put("autoSpeakMove", autoSpeakMove)
+        put("autoSpeakBlunder", autoSpeakBlunder)
+        put("autoSpeakPremove", autoSpeakPremove)
+    }
+
+    companion object {
+        fun fromJson(raw: String?): VoiceAdvancedConfig {
+            if (raw.isNullOrBlank()) return VoiceAdvancedConfig()
+            return try {
+                val o = JSONObject(raw)
+                VoiceAdvancedConfig(
+                    voiceBackend = o.optString("voiceBackend", "auto"),
+                    selectedVoiceName = o.optString("selectedVoiceName", ""),
+                    speechRate = o.optDouble("speechRate", 1.0).toFloat().coerceIn(0.6f, 1.8f),
+                    pitch = o.optDouble("pitch", 1.0).toFloat().coerceIn(0.6f, 1.6f),
+                    audioFocusDucking = o.optBoolean("audioFocusDucking", true),
+                    autoSpeakMove = o.optBoolean("autoSpeakMove", true),
+                    autoSpeakBlunder = o.optBoolean("autoSpeakBlunder", true),
+                    autoSpeakPremove = o.optBoolean("autoSpeakPremove", false)
+                )
+            } catch (_: Exception) {
+                VoiceAdvancedConfig()
+            }
+        }
+    }
+}
+
+@Immutable
+data class EngineBoardTweaksConfig(
+    val globalContemptCp: Int = 0,
+    val moveOverheadMs: Int = 40,
+    val premoveSafetyThresholdCp: Int = 80,
+    val evalBarMaxPawns: Int = 8,
+    val autoPromoteQueen: Boolean = false,
+    val enableOnlineSprites: Boolean = true
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("globalContemptCp", globalContemptCp)
+        put("moveOverheadMs", moveOverheadMs)
+        put("premoveSafetyThresholdCp", premoveSafetyThresholdCp)
+        put("evalBarMaxPawns", evalBarMaxPawns)
+        put("autoPromoteQueen", autoPromoteQueen)
+        put("enableOnlineSprites", enableOnlineSprites)
+    }
+
+    companion object {
+        fun fromJson(raw: String?): EngineBoardTweaksConfig {
+            if (raw.isNullOrBlank()) return EngineBoardTweaksConfig()
+            return try {
+                val o = JSONObject(raw)
+                EngineBoardTweaksConfig(
+                    globalContemptCp = o.optInt("globalContemptCp", 0).coerceIn(-100, 100),
+                    moveOverheadMs = o.optInt("moveOverheadMs", 40).coerceIn(0, 250),
+                    premoveSafetyThresholdCp = o.optInt("premoveSafetyThresholdCp", 80).coerceIn(20, 250),
+                    evalBarMaxPawns = o.optInt("evalBarMaxPawns", 8).coerceIn(4, 15),
+                    autoPromoteQueen = o.optBoolean("autoPromoteQueen", false),
+                    enableOnlineSprites = o.optBoolean("enableOnlineSprites", true)
+                )
+            } catch (_: Exception) {
+                EngineBoardTweaksConfig()
+            }
+        }
+    }
+}
+
+@Immutable
+data class UpdatePreferencesConfig(
+    val updateChannel: String = "stable", // "stable", "beta"
+    val autoCheckUpdates: Boolean = true,
+    val customManifestUrl: String = ""
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("updateChannel", updateChannel)
+        put("autoCheckUpdates", autoCheckUpdates)
+        put("customManifestUrl", customManifestUrl)
+    }
+
+    companion object {
+        fun fromJson(raw: String?): UpdatePreferencesConfig {
+            if (raw.isNullOrBlank()) return UpdatePreferencesConfig()
+            return try {
+                val o = JSONObject(raw)
+                UpdatePreferencesConfig(
+                    updateChannel = o.optString("updateChannel", "stable"),
+                    autoCheckUpdates = o.optBoolean("autoCheckUpdates", true),
+                    customManifestUrl = o.optString("customManifestUrl", "")
+                )
+            } catch (_: Exception) {
+                UpdatePreferencesConfig()
+            }
+        }
+    }
+}
+
+@Immutable
+data class AcasSettings(
+    val fairPlayAccepted: Boolean = false,
+    val defaultsSeeded: Boolean = false,
+    val ghostMode: Boolean = false,
+    val autoSpeakCoach: Boolean = true,
+    val showSquareHeatmap: Boolean = false,
+    val showMaiaArrow: Boolean = true,
+    val selectedPersonaId: String = "coach_danny",
+    val selectedAppThemeId: String = "soft_pastel_light",
+    val selectedBoardThemeId: String = "icy_sea",
+    val selectedArrowPaletteId: String = "acas_classic",
+    val selectedArrowStyleId: String = "acas_gradient",
+    val selectedPieceStyleId: String = "neo",
+    val selectedMotionSpeedId: String = "smooth",
+    val arrowOpacity: Float = 0.90f,
+    val arrowThicknessScale: Float = 1.0f,
+    val maxPvArrows: Int = 2,
+    val curvedKnightArrows: Boolean = true,
+    val showArrowRankBadges: Boolean = true,
+    val showArrowEvalLabels: Boolean = true,
+    val showPremoveArrow: Boolean = true,
+    val showOpponentMoveGuess: Boolean = true,
+    val renderMoveAsSquare: Boolean = false,
+    val onlyCalculateOwnTurn: Boolean = false,
+    val moveDisplayDelayMs: Int = 0,
+    val ttsAnnouncePremove: Boolean = false,
+    val reverseSideMode: Boolean = false,
+    val showBoardCoordinates: Boolean = true,
+    val showLegalMoveDots: Boolean = true,
+    val showLastMoveHighlight: Boolean = true,
+    val showMoveQualityBadges: Boolean = true,
+    val showThreatArrow: Boolean = false,
+    val selectedSoundPackId: String = "wood_classic",
+    val hapticFeedbackEnabled: Boolean = true,
+    val coachDetailLevelId: String = "balanced",
+    val coachVoiceSpeedMultiplier: Float = 1.0f,
+    val selectedFontId: String = "plus_jakarta_sans",
+    val selectedLocaleCode: String = "en",
+    val selectedSiteId: String = "lichess",
+    val selectedVoiceEngine: String = "auto_fallback",
+    val activeLfm3ModelPath: String = "",
+    val activeSherpaVoicePath: String = "",
+    val engineProfiles: List<EngineProfile> = defaultEngineProfiles(),
+    val llmAdvanced: LlmAdvancedConfig = LlmAdvancedConfig(),
+    val voiceAdvanced: VoiceAdvancedConfig = VoiceAdvancedConfig(),
+    val engineBoardTweaks: EngineBoardTweaksConfig = EngineBoardTweaksConfig(),
+    val updatePrefs: UpdatePreferencesConfig = UpdatePreferencesConfig(),
+    val chessComUsername: String = "",
+    val useDynamicColor: Boolean = false,
+    val showRecompositionOverlay: Boolean = false,
+    val puzzleRating: Int = 1400,
+    val puzzleBestStreak: Int = 0
+) {
+    companion object {
+        fun defaultEngineProfiles(): List<EngineProfile> = listOf(
+            EngineProfile(
+                id = "stockfish_arm64",
+                name = "Stockfish 19 Max (Local UCI)",
+                kind = EngineKind.NATIVE_STOCKFISH_UCI,
+                enabled = true,
+                multiPv = 3,
+                depth = 12,
+                skillLevel = 20,
+                limitStrength = false,
+                uciElo = 3600,
+                threads = 4,
+                hashMb = 256,
+                moveTimeMs = 1800
+            ),
+            EngineProfile(
+                id = "maia_human",
+                name = "Maia Human Predictor (1100–1900)",
+                kind = EngineKind.MAIA_HUMAN,
+                enabled = true,
+                multiPv = 1,
+                depth = 2,
+                skillLevel = 15,
+                limitStrength = true,
+                uciElo = 1500,
+                threads = 2,
+                hashMb = 32,
+                moveTimeMs = 200
+            ),
+            EngineProfile(
+                id = "fairy_stockfish",
+                name = "Fairy-Stockfish Variants",
+                kind = EngineKind.FAIRY_VARIANT,
+                enabled = true,
+                multiPv = 3,
+                depth = 3,
+                skillLevel = 20,
+                limitStrength = false,
+                uciElo = 2200,
+                threads = 2,
+                hashMb = 64,
+                moveTimeMs = 450
+            ),
+            EngineProfile(
+                id = "acas_ws_server",
+                name = "External A.C.A.S Server (ws://)",
+                kind = EngineKind.EXTERNAL_WS,
+                enabled = false,
+                multiPv = 3,
+                depth = 16,
+                skillLevel = 20,
+                limitStrength = false,
+                uciElo = 2800,
+                threads = 4,
+                hashMb = 256,
+                moveTimeMs = 600,
+                wsUrl = "ws://127.0.0.1:8080"
+            ),
+            EngineProfile(
+                id = "wasm_lozza",
+                name = "WASM Fallback (ZeroFish/Lozza)",
+                kind = EngineKind.WASM_FALLBACK,
+                enabled = false,
+                multiPv = 2,
+                depth = 3,
+                skillLevel = 18,
+                limitStrength = false,
+                uciElo = 1900,
+                threads = 1,
+                hashMb = 32,
+                moveTimeMs = 350
+            )
+        )
+    }
+}
+
+class AcasPreferencesStore(private val context: Context) {
+    private object Keys {
+        val FAIR_PLAY = booleanPreferencesKey("fair_play_accepted")
+        val DEFAULTS_SEEDED = booleanPreferencesKey("defaults_seeded")
+        val GHOST_MODE = booleanPreferencesKey("ghost_mode")
+        val AUTO_SPEAK = booleanPreferencesKey("auto_speak_coach")
+        val SHOW_HEATMAP = booleanPreferencesKey("show_square_heatmap")
+        val SHOW_MAIA = booleanPreferencesKey("show_maia_arrow")
+        val PERSONA_ID = stringPreferencesKey("persona_id")
+        val APP_THEME = stringPreferencesKey("app_theme_id")
+        val BOARD_THEME = stringPreferencesKey("board_theme")
+        val ARROW_PALETTE = stringPreferencesKey("arrow_palette")
+        val ARROW_STYLE = stringPreferencesKey("arrow_style_id")
+        val PIECE_STYLE = stringPreferencesKey("piece_style_id")
+        val MOTION_SPEED = stringPreferencesKey("motion_speed_id")
+        val ARROW_OPACITY = floatPreferencesKey("arrow_opacity")
+        val ARROW_THICKNESS = floatPreferencesKey("arrow_thickness_scale")
+        val MAX_PV_ARROWS = intPreferencesKey("max_pv_arrows")
+        val CURVED_KNIGHT = booleanPreferencesKey("curved_knight_arrows")
+        val ARROW_BADGES = booleanPreferencesKey("show_arrow_rank_badges")
+        val ARROW_EVAL_LABELS = booleanPreferencesKey("show_arrow_eval_labels")
+        val SHOW_PREMOVE = booleanPreferencesKey("show_premove_arrow")
+        val SHOW_OPP_GUESS = booleanPreferencesKey("show_opponent_move_guess")
+        val RENDER_AS_SQUARE = booleanPreferencesKey("render_move_as_square")
+        val ONLY_OWN_TURN = booleanPreferencesKey("only_calculate_own_turn")
+        val MOVE_DISPLAY_DELAY = intPreferencesKey("move_display_delay_ms")
+        val TTS_PREMOVE = booleanPreferencesKey("tts_announce_premove")
+        val REVERSE_SIDE = booleanPreferencesKey("reverse_side_mode")
+        val BOARD_COORDS = booleanPreferencesKey("show_board_coordinates")
+        val LEGAL_DOTS = booleanPreferencesKey("show_legal_move_dots")
+        val LAST_MOVE_HL = booleanPreferencesKey("show_last_move_highlight")
+        val QUALITY_BADGES = booleanPreferencesKey("show_move_quality_badges")
+        val THREAT_ARROW = booleanPreferencesKey("show_threat_arrow")
+        val SOUND_PACK = stringPreferencesKey("sound_pack_id")
+        val HAPTICS = booleanPreferencesKey("haptic_feedback_enabled")
+        val COACH_DETAIL = stringPreferencesKey("coach_detail_level")
+        val COACH_SPEED = floatPreferencesKey("coach_voice_speed")
+        val FONT_ID = stringPreferencesKey("font_id")
+        val LOCALE = stringPreferencesKey("locale_code")
+        val SITE_ID = stringPreferencesKey("site_id")
+        val VOICE_ENGINE = stringPreferencesKey("voice_engine")
+        val LFM3_PATH = stringPreferencesKey("lfm3_model_path")
+        val SHERPA_PATH = stringPreferencesKey("sherpa_voice_path")
+        val ENGINE_PROFILES_JSON = stringPreferencesKey("engine_profiles_json")
+        val LLM_ADVANCED_JSON = stringPreferencesKey("llm_advanced_json")
+        val VOICE_ADVANCED_JSON = stringPreferencesKey("voice_advanced_json")
+        val ENGINE_BOARD_TWEAKS_JSON = stringPreferencesKey("engine_board_tweaks_json")
+        val UPDATE_PREFS_JSON = stringPreferencesKey("update_prefs_json")
+        val CHESSCOM_USERNAME = stringPreferencesKey("chesscom_username")
+        val USE_DYNAMIC_COLOR = booleanPreferencesKey("use_dynamic_color")
+        val SHOW_RECOMPOSITION_OVERLAY = booleanPreferencesKey("show_recomposition_overlay")
+        val PUZZLE_RATING = intPreferencesKey("puzzle_rating")
+        val PUZZLE_BEST_STREAK = intPreferencesKey("puzzle_best_streak")
+    }
+
+    val settingsFlow: Flow<AcasSettings> = context.acasDataStore.data
+        .catch { err ->
+            if (err is IOException) emit(emptyPreferences()) else throw err
+        }
+        .map { p ->
+        AcasSettings(
+            fairPlayAccepted = p[Keys.FAIR_PLAY] ?: false,
+            defaultsSeeded = p[Keys.DEFAULTS_SEEDED] ?: false,
+            ghostMode = p[Keys.GHOST_MODE] ?: false,
+            autoSpeakCoach = p[Keys.AUTO_SPEAK] ?: true,
+            showSquareHeatmap = p[Keys.SHOW_HEATMAP] ?: false,
+            showMaiaArrow = p[Keys.SHOW_MAIA] ?: true,
+            selectedPersonaId = p[Keys.PERSONA_ID] ?: "coach_danny",
+            selectedAppThemeId = p[Keys.APP_THEME] ?: "soft_pastel_light",
+            selectedBoardThemeId = (p[Keys.BOARD_THEME] ?: "icy_sea").let {
+                if (it == "chesscom_green") "icy_sea" else it
+            },
+            selectedArrowPaletteId = p[Keys.ARROW_PALETTE] ?: "acas_classic",
+            selectedArrowStyleId = p[Keys.ARROW_STYLE] ?: "acas_gradient",
+            selectedPieceStyleId = p[Keys.PIECE_STYLE] ?: "neo",
+            selectedMotionSpeedId = p[Keys.MOTION_SPEED] ?: "smooth",
+            arrowOpacity = (p[Keys.ARROW_OPACITY] ?: 0.90f).coerceIn(0.35f, 1.0f),
+            arrowThicknessScale = (p[Keys.ARROW_THICKNESS] ?: 1.0f).coerceIn(0.65f, 1.45f),
+            maxPvArrows = (p[Keys.MAX_PV_ARROWS] ?: 2).coerceIn(1, 3),
+            curvedKnightArrows = p[Keys.CURVED_KNIGHT] ?: true,
+            showArrowRankBadges = p[Keys.ARROW_BADGES] ?: true,
+            showArrowEvalLabels = p[Keys.ARROW_EVAL_LABELS] ?: true,
+            showPremoveArrow = p[Keys.SHOW_PREMOVE] ?: true,
+            showOpponentMoveGuess = p[Keys.SHOW_OPP_GUESS] ?: true,
+            renderMoveAsSquare = p[Keys.RENDER_AS_SQUARE] ?: false,
+            onlyCalculateOwnTurn = p[Keys.ONLY_OWN_TURN] ?: false,
+            moveDisplayDelayMs = (p[Keys.MOVE_DISPLAY_DELAY] ?: 0).coerceIn(0, 1500),
+            ttsAnnouncePremove = p[Keys.TTS_PREMOVE] ?: false,
+            reverseSideMode = p[Keys.REVERSE_SIDE] ?: false,
+            showBoardCoordinates = p[Keys.BOARD_COORDS] ?: true,
+            showLegalMoveDots = p[Keys.LEGAL_DOTS] ?: true,
+            showLastMoveHighlight = p[Keys.LAST_MOVE_HL] ?: true,
+            showMoveQualityBadges = p[Keys.QUALITY_BADGES] ?: true,
+            showThreatArrow = p[Keys.THREAT_ARROW] ?: false,
+            selectedSoundPackId = p[Keys.SOUND_PACK] ?: "wood_classic",
+            hapticFeedbackEnabled = p[Keys.HAPTICS] ?: true,
+            coachDetailLevelId = p[Keys.COACH_DETAIL] ?: "balanced",
+            coachVoiceSpeedMultiplier = (p[Keys.COACH_SPEED] ?: 1.0f).coerceIn(0.75f, 1.45f),
+            selectedFontId = p[Keys.FONT_ID] ?: "plus_jakarta_sans",
+            selectedLocaleCode = p[Keys.LOCALE] ?: "en",
+            selectedSiteId = p[Keys.SITE_ID] ?: "lichess",
+            selectedVoiceEngine = p[Keys.VOICE_ENGINE] ?: "auto_fallback",
+            activeLfm3ModelPath = p[Keys.LFM3_PATH] ?: "",
+            activeSherpaVoicePath = p[Keys.SHERPA_PATH] ?: "",
+            engineProfiles = parseEngineProfiles(p[Keys.ENGINE_PROFILES_JSON]),
+            llmAdvanced = LlmAdvancedConfig.fromJson(p[Keys.LLM_ADVANCED_JSON]),
+            voiceAdvanced = VoiceAdvancedConfig.fromJson(p[Keys.VOICE_ADVANCED_JSON]),
+            engineBoardTweaks = EngineBoardTweaksConfig.fromJson(p[Keys.ENGINE_BOARD_TWEAKS_JSON]),
+            updatePrefs = UpdatePreferencesConfig.fromJson(p[Keys.UPDATE_PREFS_JSON]),
+            chessComUsername = p[Keys.CHESSCOM_USERNAME] ?: "",
+            useDynamicColor = p[Keys.USE_DYNAMIC_COLOR] ?: false,
+            showRecompositionOverlay = p[Keys.SHOW_RECOMPOSITION_OVERLAY] ?: false,
+            puzzleRating = (p[Keys.PUZZLE_RATING] ?: 1400).coerceIn(400, 3200),
+            puzzleBestStreak = (p[Keys.PUZZLE_BEST_STREAK] ?: 0).coerceAtLeast(0)
+        )
+    }
+
+    suspend fun acceptFairPlay() { context.acasDataStore.edit { it[Keys.FAIR_PLAY] = true } }
+    suspend fun markDefaultsSeeded() { context.acasDataStore.edit { it[Keys.DEFAULTS_SEEDED] = true } }
+    suspend fun setGhostMode(enabled: Boolean) { context.acasDataStore.edit { it[Keys.GHOST_MODE] = enabled } }
+    suspend fun setAutoSpeak(enabled: Boolean) { context.acasDataStore.edit { it[Keys.AUTO_SPEAK] = enabled } }
+    suspend fun setShowHeatmap(enabled: Boolean) { context.acasDataStore.edit { it[Keys.SHOW_HEATMAP] = enabled } }
+    suspend fun setShowMaiaArrow(enabled: Boolean) { context.acasDataStore.edit { it[Keys.SHOW_MAIA] = enabled } }
+    suspend fun setPersona(id: String) { context.acasDataStore.edit { it[Keys.PERSONA_ID] = id } }
+    suspend fun setAppTheme(id: String) { context.acasDataStore.edit { it[Keys.APP_THEME] = id } }
+    suspend fun setBoardTheme(id: String) { context.acasDataStore.edit { it[Keys.BOARD_THEME] = id } }
+    suspend fun setArrowPalette(id: String) { context.acasDataStore.edit { it[Keys.ARROW_PALETTE] = id } }
+    suspend fun setArrowStyle(id: String) { context.acasDataStore.edit { it[Keys.ARROW_STYLE] = id } }
+    suspend fun setPieceStyle(id: String) { context.acasDataStore.edit { it[Keys.PIECE_STYLE] = id } }
+    suspend fun setMotionSpeed(id: String) { context.acasDataStore.edit { it[Keys.MOTION_SPEED] = id } }
+    suspend fun setArrowOpacity(v: Float) { context.acasDataStore.edit { it[Keys.ARROW_OPACITY] = v.coerceIn(0.35f, 1f) } }
+    suspend fun setArrowThickness(v: Float) { context.acasDataStore.edit { it[Keys.ARROW_THICKNESS] = v.coerceIn(0.65f, 1.45f) } }
+    suspend fun setMaxPvArrows(count: Int) { context.acasDataStore.edit { it[Keys.MAX_PV_ARROWS] = count.coerceIn(1, 3) } }
+    suspend fun setCurvedKnightArrows(enabled: Boolean) { context.acasDataStore.edit { it[Keys.CURVED_KNIGHT] = enabled } }
+    suspend fun setShowArrowRankBadges(enabled: Boolean) { context.acasDataStore.edit { it[Keys.ARROW_BADGES] = enabled } }
+    suspend fun setShowArrowEvalLabels(enabled: Boolean) { context.acasDataStore.edit { it[Keys.ARROW_EVAL_LABELS] = enabled } }
+    suspend fun setShowPremoveArrow(enabled: Boolean) { context.acasDataStore.edit { it[Keys.SHOW_PREMOVE] = enabled } }
+    suspend fun setShowOpponentMoveGuess(enabled: Boolean) { context.acasDataStore.edit { it[Keys.SHOW_OPP_GUESS] = enabled } }
+    suspend fun setRenderMoveAsSquare(enabled: Boolean) { context.acasDataStore.edit { it[Keys.RENDER_AS_SQUARE] = enabled } }
+    suspend fun setOnlyCalculateOwnTurn(enabled: Boolean) { context.acasDataStore.edit { it[Keys.ONLY_OWN_TURN] = enabled } }
+    suspend fun setMoveDisplayDelayMs(delayMs: Int) { context.acasDataStore.edit { it[Keys.MOVE_DISPLAY_DELAY] = delayMs.coerceIn(0, 1500) } }
+    suspend fun setTtsAnnouncePremove(enabled: Boolean) { context.acasDataStore.edit { it[Keys.TTS_PREMOVE] = enabled } }
+    suspend fun setReverseSideMode(enabled: Boolean) { context.acasDataStore.edit { it[Keys.REVERSE_SIDE] = enabled } }
+    suspend fun setShowBoardCoordinates(enabled: Boolean) { context.acasDataStore.edit { it[Keys.BOARD_COORDS] = enabled } }
+    suspend fun setShowLegalMoveDots(enabled: Boolean) { context.acasDataStore.edit { it[Keys.LEGAL_DOTS] = enabled } }
+    suspend fun setShowLastMoveHighlight(enabled: Boolean) { context.acasDataStore.edit { it[Keys.LAST_MOVE_HL] = enabled } }
+    suspend fun setShowMoveQualityBadges(enabled: Boolean) { context.acasDataStore.edit { it[Keys.QUALITY_BADGES] = enabled } }
+    suspend fun setShowThreatArrow(enabled: Boolean) { context.acasDataStore.edit { it[Keys.THREAT_ARROW] = enabled } }
+    suspend fun setSoundPack(id: String) { context.acasDataStore.edit { it[Keys.SOUND_PACK] = id } }
+    suspend fun setHapticFeedback(enabled: Boolean) { context.acasDataStore.edit { it[Keys.HAPTICS] = enabled } }
+    suspend fun setCoachDetailLevel(id: String) { context.acasDataStore.edit { it[Keys.COACH_DETAIL] = id } }
+    suspend fun setCoachVoiceSpeed(speed: Float) { context.acasDataStore.edit { it[Keys.COACH_SPEED] = speed.coerceIn(0.75f, 1.45f) } }
+    suspend fun setFont(id: String) { context.acasDataStore.edit { it[Keys.FONT_ID] = id } }
+    suspend fun setLocale(code: String) { context.acasDataStore.edit { it[Keys.LOCALE] = code } }
+    suspend fun setSite(siteId: String) { context.acasDataStore.edit { it[Keys.SITE_ID] = siteId } }
+    suspend fun setLfm3ModelPath(path: String) { context.acasDataStore.edit { it[Keys.LFM3_PATH] = path } }
+    suspend fun setSherpaVoicePath(path: String) { context.acasDataStore.edit { it[Keys.SHERPA_PATH] = path } }
+    suspend fun saveEngineProfiles(profiles: List<EngineProfile>) {
+        context.acasDataStore.edit { it[Keys.ENGINE_PROFILES_JSON] = serializeEngineProfiles(profiles) }
+    }
+
+    suspend fun setLlmAdvancedConfig(config: LlmAdvancedConfig) {
+        context.acasDataStore.edit { it[Keys.LLM_ADVANCED_JSON] = config.toJson().toString() }
+    }
+
+    suspend fun setVoiceAdvancedConfig(config: VoiceAdvancedConfig) {
+        context.acasDataStore.edit { it[Keys.VOICE_ADVANCED_JSON] = config.toJson().toString() }
+    }
+
+    suspend fun setEngineBoardTweaksConfig(config: EngineBoardTweaksConfig) {
+        context.acasDataStore.edit { it[Keys.ENGINE_BOARD_TWEAKS_JSON] = config.toJson().toString() }
+    }
+
+    suspend fun setUpdatePreferencesConfig(config: UpdatePreferencesConfig) {
+        context.acasDataStore.edit { it[Keys.UPDATE_PREFS_JSON] = config.toJson().toString() }
+    }
+
+    suspend fun setChessComUsername(username: String) {
+        context.acasDataStore.edit { it[Keys.CHESSCOM_USERNAME] = username.trim() }
+    }
+
+    suspend fun setUseDynamicColor(enabled: Boolean) {
+        context.acasDataStore.edit { it[Keys.USE_DYNAMIC_COLOR] = enabled }
+    }
+
+    suspend fun setShowRecompositionOverlay(enabled: Boolean) {
+        context.acasDataStore.edit { it[Keys.SHOW_RECOMPOSITION_OVERLAY] = enabled }
+    }
+
+    suspend fun resetAdvancedDefaults() {
+        context.acasDataStore.edit { prefs ->
+            prefs[Keys.LLM_ADVANCED_JSON] = LlmAdvancedConfig().toJson().toString()
+            prefs[Keys.VOICE_ADVANCED_JSON] = VoiceAdvancedConfig().toJson().toString()
+            prefs[Keys.ENGINE_BOARD_TWEAKS_JSON] = EngineBoardTweaksConfig().toJson().toString()
+            prefs[Keys.UPDATE_PREFS_JSON] = UpdatePreferencesConfig().toJson().toString()
+        }
+    }
+
+    suspend fun setPuzzleRatingAndStreak(rating: Int, bestStreak: Int) {
+        context.acasDataStore.edit { prefs ->
+            prefs[Keys.PUZZLE_RATING] = rating.coerceIn(400, 3200)
+            prefs[Keys.PUZZLE_BEST_STREAK] = bestStreak.coerceAtLeast(0)
+        }
+    }
+
+    suspend fun exportConfigJson(): String {
+        val s = settingsFlow.first()
+        val obj = JSONObject()
+        obj.put("ghostMode", s.ghostMode)
+        obj.put("autoSpeakCoach", s.autoSpeakCoach)
+        obj.put("showSquareHeatmap", s.showSquareHeatmap)
+        obj.put("showMaiaArrow", s.showMaiaArrow)
+        obj.put("showOpponentMoveGuess", s.showOpponentMoveGuess)
+        obj.put("selectedPersonaId", s.selectedPersonaId)
+        obj.put("selectedAppThemeId", s.selectedAppThemeId)
+        obj.put("selectedBoardThemeId", s.selectedBoardThemeId)
+        obj.put("selectedArrowPaletteId", s.selectedArrowPaletteId)
+        obj.put("selectedArrowStyleId", s.selectedArrowStyleId)
+        obj.put("selectedPieceStyleId", s.selectedPieceStyleId)
+        obj.put("selectedMotionSpeedId", s.selectedMotionSpeedId)
+        obj.put("arrowOpacity", s.arrowOpacity.toDouble())
+        obj.put("arrowThicknessScale", s.arrowThicknessScale.toDouble())
+        obj.put("maxPvArrows", s.maxPvArrows)
+        obj.put("curvedKnightArrows", s.curvedKnightArrows)
+        obj.put("showArrowRankBadges", s.showArrowRankBadges)
+        obj.put("showArrowEvalLabels", s.showArrowEvalLabels)
+        obj.put("showPremoveArrow", s.showPremoveArrow)
+        obj.put("renderMoveAsSquare", s.renderMoveAsSquare)
+        obj.put("onlyCalculateOwnTurn", s.onlyCalculateOwnTurn)
+        obj.put("moveDisplayDelayMs", s.moveDisplayDelayMs)
+        obj.put("ttsAnnouncePremove", s.ttsAnnouncePremove)
+        obj.put("reverseSideMode", s.reverseSideMode)
+        obj.put("showBoardCoordinates", s.showBoardCoordinates)
+        obj.put("showLegalMoveDots", s.showLegalMoveDots)
+        obj.put("showLastMoveHighlight", s.showLastMoveHighlight)
+        obj.put("showMoveQualityBadges", s.showMoveQualityBadges)
+        obj.put("showThreatArrow", s.showThreatArrow)
+        obj.put("selectedSoundPackId", s.selectedSoundPackId)
+        obj.put("hapticFeedbackEnabled", s.hapticFeedbackEnabled)
+        obj.put("coachDetailLevelId", s.coachDetailLevelId)
+        obj.put("coachVoiceSpeedMultiplier", s.coachVoiceSpeedMultiplier.toDouble())
+        obj.put("selectedFontId", s.selectedFontId)
+        obj.put("selectedLocaleCode", s.selectedLocaleCode)
+        obj.put("selectedSiteId", s.selectedSiteId)
+        obj.put("selectedVoiceEngine", s.selectedVoiceEngine)
+        obj.put("chessComUsername", s.chessComUsername)
+        obj.put("useDynamicColor", s.useDynamicColor)
+        obj.put("showRecompositionOverlay", s.showRecompositionOverlay)
+        obj.put("puzzleRating", s.puzzleRating)
+        obj.put("puzzleBestStreak", s.puzzleBestStreak)
+        obj.put("engineProfiles", JSONArray(serializeEngineProfiles(s.engineProfiles)))
+        obj.put("llmAdvanced", s.llmAdvanced.toJson())
+        obj.put("voiceAdvanced", s.voiceAdvanced.toJson())
+        obj.put("engineBoardTweaks", s.engineBoardTweaks.toJson())
+        obj.put("updatePrefs", s.updatePrefs.toJson())
+        return obj.toString(2)
+    }
+
+    suspend fun importConfigJson(jsonText: String): Boolean {
+        return try {
+            val obj = JSONObject(jsonText)
+            context.acasDataStore.edit { prefs ->
+                if (obj.has("ghostMode")) prefs[Keys.GHOST_MODE] = obj.optBoolean("ghostMode", false)
+                if (obj.has("autoSpeakCoach")) prefs[Keys.AUTO_SPEAK] = obj.optBoolean("autoSpeakCoach", true)
+                if (obj.has("showSquareHeatmap")) prefs[Keys.SHOW_HEATMAP] = obj.optBoolean("showSquareHeatmap", false)
+                if (obj.has("showMaiaArrow")) prefs[Keys.SHOW_MAIA] = obj.optBoolean("showMaiaArrow", true)
+                if (obj.has("showOpponentMoveGuess")) prefs[Keys.SHOW_OPP_GUESS] = obj.optBoolean("showOpponentMoveGuess", true)
+                if (obj.has("selectedPersonaId")) prefs[Keys.PERSONA_ID] = obj.optString("selectedPersonaId", "coach_danny")
+                if (obj.has("selectedAppThemeId")) prefs[Keys.APP_THEME] = obj.optString("selectedAppThemeId", "soft_pastel_light")
+                if (obj.has("selectedBoardThemeId")) prefs[Keys.BOARD_THEME] = obj.optString("selectedBoardThemeId", "icy_sea")
+                if (obj.has("selectedArrowPaletteId")) prefs[Keys.ARROW_PALETTE] = obj.optString("selectedArrowPaletteId", "acas_classic")
+                if (obj.has("selectedArrowStyleId")) prefs[Keys.ARROW_STYLE] = obj.optString("selectedArrowStyleId", "acas_gradient")
+                if (obj.has("selectedPieceStyleId")) prefs[Keys.PIECE_STYLE] = obj.optString("selectedPieceStyleId", "neo")
+                if (obj.has("selectedMotionSpeedId")) prefs[Keys.MOTION_SPEED] = obj.optString("selectedMotionSpeedId", "smooth")
+                if (obj.has("arrowOpacity")) prefs[Keys.ARROW_OPACITY] = obj.optDouble("arrowOpacity", 0.90).toFloat().coerceIn(0.35f, 1.0f)
+                if (obj.has("arrowThicknessScale")) prefs[Keys.ARROW_THICKNESS] = obj.optDouble("arrowThicknessScale", 1.0).toFloat().coerceIn(0.65f, 1.45f)
+                if (obj.has("maxPvArrows")) prefs[Keys.MAX_PV_ARROWS] = obj.optInt("maxPvArrows", 2).coerceIn(1, 3)
+                if (obj.has("curvedKnightArrows")) prefs[Keys.CURVED_KNIGHT] = obj.optBoolean("curvedKnightArrows", true)
+                if (obj.has("showArrowRankBadges")) prefs[Keys.ARROW_BADGES] = obj.optBoolean("showArrowRankBadges", true)
+                if (obj.has("showArrowEvalLabels")) prefs[Keys.ARROW_EVAL_LABELS] = obj.optBoolean("showArrowEvalLabels", true)
+                if (obj.has("showPremoveArrow")) prefs[Keys.SHOW_PREMOVE] = obj.optBoolean("showPremoveArrow", true)
+                if (obj.has("renderMoveAsSquare")) prefs[Keys.RENDER_AS_SQUARE] = obj.optBoolean("renderMoveAsSquare", false)
+                if (obj.has("onlyCalculateOwnTurn")) prefs[Keys.ONLY_OWN_TURN] = obj.optBoolean("onlyCalculateOwnTurn", false)
+                if (obj.has("moveDisplayDelayMs")) prefs[Keys.MOVE_DISPLAY_DELAY] = obj.optInt("moveDisplayDelayMs", 0).coerceIn(0, 1500)
+                if (obj.has("ttsAnnouncePremove")) prefs[Keys.TTS_PREMOVE] = obj.optBoolean("ttsAnnouncePremove", false)
+                if (obj.has("reverseSideMode")) prefs[Keys.REVERSE_SIDE] = obj.optBoolean("reverseSideMode", false)
+                if (obj.has("showBoardCoordinates")) prefs[Keys.BOARD_COORDS] = obj.optBoolean("showBoardCoordinates", true)
+                if (obj.has("showLegalMoveDots")) prefs[Keys.LEGAL_DOTS] = obj.optBoolean("showLegalMoveDots", true)
+                if (obj.has("showLastMoveHighlight")) prefs[Keys.LAST_MOVE_HL] = obj.optBoolean("showLastMoveHighlight", true)
+                if (obj.has("showMoveQualityBadges")) prefs[Keys.QUALITY_BADGES] = obj.optBoolean("showMoveQualityBadges", true)
+                if (obj.has("showThreatArrow")) prefs[Keys.THREAT_ARROW] = obj.optBoolean("showThreatArrow", false)
+                if (obj.has("selectedSoundPackId")) prefs[Keys.SOUND_PACK] = obj.optString("selectedSoundPackId", "wood_classic")
+                if (obj.has("hapticFeedbackEnabled")) prefs[Keys.HAPTICS] = obj.optBoolean("hapticFeedbackEnabled", true)
+                if (obj.has("coachDetailLevelId")) prefs[Keys.COACH_DETAIL] = obj.optString("coachDetailLevelId", "balanced")
+                if (obj.has("coachVoiceSpeedMultiplier")) prefs[Keys.COACH_SPEED] = obj.optDouble("coachVoiceSpeedMultiplier", 1.0).toFloat().coerceIn(0.75f, 1.45f)
+                if (obj.has("selectedFontId")) prefs[Keys.FONT_ID] = obj.optString("selectedFontId", "plus_jakarta_sans")
+                if (obj.has("selectedLocaleCode")) prefs[Keys.LOCALE] = obj.optString("selectedLocaleCode", "en")
+                if (obj.has("selectedSiteId")) prefs[Keys.SITE_ID] = obj.optString("selectedSiteId", "lichess")
+                if (obj.has("selectedVoiceEngine")) prefs[Keys.VOICE_ENGINE] = obj.optString("selectedVoiceEngine", "auto_fallback")
+                if (obj.has("chessComUsername")) prefs[Keys.CHESSCOM_USERNAME] = obj.optString("chessComUsername", "")
+                if (obj.has("useDynamicColor")) prefs[Keys.USE_DYNAMIC_COLOR] = obj.optBoolean("useDynamicColor", false)
+                if (obj.has("showRecompositionOverlay")) prefs[Keys.SHOW_RECOMPOSITION_OVERLAY] = obj.optBoolean("showRecompositionOverlay", false)
+                if (obj.has("puzzleRating")) prefs[Keys.PUZZLE_RATING] = obj.optInt("puzzleRating", 1400).coerceIn(400, 3200)
+                if (obj.has("puzzleBestStreak")) prefs[Keys.PUZZLE_BEST_STREAK] = obj.optInt("puzzleBestStreak", 0).coerceAtLeast(0)
+                obj.optJSONArray("engineProfiles")?.let { arr ->
+                    val validated = parseEngineProfiles(arr.toString())
+                    prefs[Keys.ENGINE_PROFILES_JSON] = serializeEngineProfiles(validated)
+                }
+                obj.optJSONObject("llmAdvanced")?.let { nested ->
+                    prefs[Keys.LLM_ADVANCED_JSON] = LlmAdvancedConfig.fromJson(nested.toString()).toJson().toString()
+                }
+                obj.optJSONObject("voiceAdvanced")?.let { nested ->
+                    prefs[Keys.VOICE_ADVANCED_JSON] = VoiceAdvancedConfig.fromJson(nested.toString()).toJson().toString()
+                }
+                obj.optJSONObject("engineBoardTweaks")?.let { nested ->
+                    prefs[Keys.ENGINE_BOARD_TWEAKS_JSON] = EngineBoardTweaksConfig.fromJson(nested.toString()).toJson().toString()
+                }
+                obj.optJSONObject("updatePrefs")?.let { nested ->
+                    prefs[Keys.UPDATE_PREFS_JSON] = UpdatePreferencesConfig.fromJson(nested.toString()).toJson().toString()
+                }
+            }
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun serializeEngineProfiles(profiles: List<EngineProfile>): String {
+        val arr = JSONArray()
+        for (p in profiles) {
+            val o = JSONObject()
+            o.put("id", p.id)
+            o.put("name", p.name)
+            o.put("kind", p.kind.name)
+            o.put("enabled", p.enabled)
+            o.put("multiPv", p.multiPv)
+            o.put("depth", p.depth)
+            o.put("skillLevel", p.skillLevel)
+            o.put("limitStrength", p.limitStrength)
+            o.put("uciElo", p.uciElo)
+            o.put("threads", p.threads)
+            o.put("hashMb", p.hashMb)
+            o.put("moveTimeMs", p.moveTimeMs)
+            o.put("wsUrl", p.wsUrl)
+            val custom = JSONObject()
+            p.customUciOptions.forEach { (k, v) -> custom.put(k, v) }
+            o.put("customUciOptions", custom)
+            arr.put(o)
+        }
+        return arr.toString()
+    }
+
+    private fun parseEngineProfiles(json: String?): List<EngineProfile> {
+        if (json.isNullOrBlank()) return AcasSettings.defaultEngineProfiles()
+        return try {
+            val arr = JSONArray(json)
+            val list = mutableListOf<EngineProfile>()
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val kind = runCatching { EngineKind.valueOf(o.getString("kind")) }
+                    .getOrDefault(EngineKind.NATIVE_STOCKFISH_UCI)
+                val customMap = mutableMapOf<String, String>()
+                if (o.has("customUciOptions")) {
+                    val co = o.getJSONObject("customUciOptions")
+                    val keys = co.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        customMap[k] = co.optString(k)
+                    }
+                }
+                list.add(
+                    EngineProfile(
+                        id = o.getString("id"),
+                        name = o.getString("name"),
+                        kind = kind,
+                        enabled = o.optBoolean("enabled", true),
+                        multiPv = o.optInt("multiPv", 3),
+                        depth = o.optInt("depth", 4),
+                        skillLevel = o.optInt("skillLevel", 20),
+                        limitStrength = o.optBoolean("limitStrength", false),
+                        uciElo = o.optInt("uciElo", 1800),
+                        threads = o.optInt("threads", 2),
+                        hashMb = o.optInt("hashMb", 64),
+                        moveTimeMs = o.optInt("moveTimeMs", 550),
+                        wsUrl = o.optString("wsUrl", "ws://127.0.0.1:8080"),
+                        customUciOptions = customMap
+                    )
+                )
+            }
+            list.ifEmpty { AcasSettings.defaultEngineProfiles() }
+        } catch (_: Exception) {
+            AcasSettings.defaultEngineProfiles()
+        }
+    }
+}
