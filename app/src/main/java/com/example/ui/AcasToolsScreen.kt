@@ -6,6 +6,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,6 +17,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -48,6 +51,7 @@ import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -71,6 +75,7 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -91,6 +96,7 @@ import com.example.ui.components.NeumorphicPill
 import com.example.ui.components.NeumorphicSliderRow
 import com.example.ui.components.NeumorphicToggle
 import com.example.ui.components.NeumorphicWell
+import com.example.ui.components.StudioActionButton
 import com.example.ui.components.ThemeModeQuickPill
 import com.example.ui.debug.recompositionDebugger
 import com.example.ui.theme.AcasAppThemePalette
@@ -204,23 +210,25 @@ fun AcasToolsScreen(
                 }
             }
 
-            // Recessed Neumorphic Segmented Sub-Tab Tray
-            NeumorphicWell(
-                cornerRadius = 22.dp,
-                contentPadding = PaddingValues(6.dp),
-                modifier = Modifier.fillMaxWidth()
+            // A quiet segmented tray: the active tab is raised, inactive tabs remain flat.
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        .horizontalScroll(rememberScrollState())
+                        .selectableGroup()
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     AcasToolTab.entries.forEach { tab ->
-                        NeumorphicPill(
+                        ToolsSegment(
                             label = tab.label,
                             selected = selectedTab == tab,
-                            accent = theme.accentBright,
                             onClick = { selectedTab = tab },
                             modifier = Modifier.testTag("tool_subtab_${tab.id}")
                         )
@@ -251,6 +259,30 @@ fun AcasToolsScreen(
     }
 }
 
+@Composable
+private fun ToolsSegment(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(12.dp)
+    Surface(
+        modifier = modifier.heightIn(min = 48.dp)
+            .selectable(selected = selected, onClick = onClick, role = Role.Tab),
+        shape = shape,
+        color = if (selected) colors.surfaceContainerHigh else Color.Transparent,
+        shadowElevation = if (selected) 1.dp else 0.dp,
+        tonalElevation = 0.dp
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = 17.dp, vertical = 11.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(label, style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (selected) colors.onSurface else colors.onSurfaceVariant,
+                maxLines = 1)
+        }
+    }
+}
+
 // =========================================================================
 // 1. FULL APP THEMES, CHESS.COM BOARDS, PRO ARROWS, MOTION & SOUND SETTINGS
 // =========================================================================
@@ -272,14 +304,15 @@ private fun ThemesAndCustomizationModule(viewModel: AcasMainViewModel) {
             Icon(Icons.Filled.Palette, contentDescription = null, tint = theme.accentBright, modifier = Modifier.size(20.dp))
             Column {
                 Text("App Theme", style = MaterialTheme.typography.titleMedium, color = theme.textPrimary)
-                Text("Changes glass surfaces, neumorphic depth & light/dark mode app-wide", style = MaterialTheme.typography.bodySmall, color = theme.textSecondary)
+                Text("Adjust color and light or dark appearance across the app", style = MaterialTheme.typography.bodySmall, color = theme.textSecondary)
             }
         }
 
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
+                .horizontalScroll(rememberScrollState())
+                .selectableGroup(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             AcasAppThemes.forEach { appTheme ->
@@ -309,7 +342,8 @@ private fun ThemesAndCustomizationModule(viewModel: AcasMainViewModel) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
+                .horizontalScroll(rememberScrollState())
+                .selectableGroup(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             AcasBoardThemes.forEach { bt ->
@@ -540,7 +574,7 @@ private fun ThemesAndCustomizationModule(viewModel: AcasMainViewModel) {
     ) {
         Text("JSON Config Backup & Restore", style = MaterialTheme.typography.titleSmall, color = theme.textPrimary)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            NeumorphicButton(
+            StudioActionButton(
                 onClick = {
                     scope.launch {
                         val json = viewModel.exportConfigJson()
@@ -548,22 +582,22 @@ private fun ThemesAndCustomizationModule(viewModel: AcasMainViewModel) {
                         restoreJsonInput = json
                     }
                 },
-                isPrimary = true,
+                primary = true,
                 modifier = Modifier.weight(1f)
             ) {
-                Icon(Icons.Filled.SaveAlt, contentDescription = null, tint = theme.onAccent, modifier = Modifier.size(16.dp))
+                Icon(Icons.Filled.SaveAlt, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Export JSON", color = theme.onAccent, fontWeight = FontWeight.SemiBold)
+                Text("Export JSON", color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             val restoreColor = if (restoreJsonInput.isNotBlank()) theme.secondary else theme.textMuted
-            NeumorphicButton(
+            StudioActionButton(
                 onClick = { viewModel.importConfigJson(restoreJsonInput) },
                 enabled = restoreJsonInput.isNotBlank(),
                 modifier = Modifier.weight(1f)
             ) {
                 Icon(Icons.Filled.Restore, contentDescription = null, tint = restoreColor, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Restore JSON", color = restoreColor)
+                Text("Restore JSON", color = restoreColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         GlassTextField(
@@ -595,7 +629,7 @@ private fun AppThemeSwatchCard(
                 color = if (selected) activeTheme.accentBright else palette.outline,
                 shape = shape
             )
-            .clickable(onClick = onClick)
+            .selectable(selected = selected, onClick = onClick, role = Role.RadioButton)
             .padding(12.dp)
             .testTag("app_theme_card_${palette.id}"),
         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -653,7 +687,7 @@ private fun BoardThemeSwatchCard(
                 color = if (selected) activeTheme.accentBright else activeTheme.outline,
                 shape = shape
             )
-            .clickable(onClick = onClick)
+            .selectable(selected = selected, onClick = onClick, role = Role.RadioButton)
             .padding(8.dp)
             .testTag("board_theme_swatch_${boardTheme.id}")
     ) {
@@ -669,8 +703,6 @@ private fun BoardThemeSwatchCard(
             drawRect(boardTheme.darkSquare, Offset(half, 0f), Size(half, half))
             drawRect(boardTheme.darkSquare, Offset(0f, half), Size(half, half))
             drawRect(boardTheme.lightSquare, Offset(half, half), Size(half, half))
-            // Highlight accent preview dot on bottom-right
-            drawRect(boardTheme.highlightTo, Offset(half, half), Size(half, half))
         }
         Text(
             text = boardTheme.displayName,
@@ -955,25 +987,25 @@ private fun CoachProfilesGalleryModule(viewModel: AcasMainViewModel) {
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                NeumorphicButton(
+                StudioActionButton(
                     onClick = { viewModel.previewCoachVoice(npc) },
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null, tint = theme.secondary, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Test Voice", color = theme.secondary, style = MaterialTheme.typography.labelMedium)
+                    Text("Test Voice", color = theme.secondary, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                NeumorphicButton(
+                StudioActionButton(
                     onClick = { viewModel.selectPersona(npc.id) },
-                    isPrimary = !isActive,
+                    primary = !isActive,
                     modifier = Modifier.weight(1.2f)
                 ) {
                     if (isActive) {
                         Icon(Icons.Filled.Check, contentDescription = null, tint = theme.accentBright, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Active Coach", color = theme.accentBright, fontWeight = FontWeight.SemiBold)
+                        Text("Active Coach", color = theme.accentBright, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     } else {
-                        Text("Select Coach", color = theme.onAccent, fontWeight = FontWeight.Bold)
+                        Text("Select Coach", color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }

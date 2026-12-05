@@ -1932,7 +1932,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
 
     fun toggleLightDarkTheme() {
         val current = com.example.ui.theme.appThemeById(settings.value.selectedAppThemeId)
-        val nextId = if (current.isDark) "soft_pastel_light" else "midnight_velvet"
+        val nextId = if (current.isDark) "soft_pastel_light" else "deep_tide"
         viewModelScope.launch {
             prefsStore.setUseDynamicColor(false)
             prefsStore.setAppTheme(nextId)

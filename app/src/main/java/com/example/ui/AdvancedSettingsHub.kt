@@ -64,6 +64,7 @@ import com.example.ui.components.NeumorphicPill
 import com.example.ui.components.NeumorphicSliderRow
 import com.example.ui.components.NeumorphicToggle
 import com.example.ui.components.NeumorphicWell
+import com.example.ui.components.StudioActionButton
 import com.example.ui.theme.LocalAcasTheme
 import com.example.viewmodel.AcasMainViewModel
 import kotlin.math.roundToInt
@@ -570,16 +571,16 @@ fun AdvancedSettingsHub(
                 }
             )
 
-            NeumorphicButton(
+            StudioActionButton(
                 onClick = { viewModel.testVoiceStudioSample() },
-                isPrimary = true,
+                primary = true,
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("adv_test_voice_button")
             ) {
-                Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = theme.onAccent, modifier = Modifier.size(18.dp))
+                Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Test Voice Sample", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = theme.onAccent)
+                Text("Test Voice Sample", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimary)
             }
             NeumorphicButton(onClick = { viewModel.testSystemVoice() }, modifier = Modifier.fillMaxWidth()) {
                 Text("Test Android voice separately", color = theme.textPrimary, style = MaterialTheme.typography.labelMedium)
