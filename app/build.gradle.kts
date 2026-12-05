@@ -16,13 +16,14 @@ android {
     applicationId = "com.aistudio.acasmobile.pkcamw"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    // CI supplies a monotonically increasing code for published releases.
+    versionCode = providers.gradleProperty("releaseVersionCode").orNull?.toInt() ?: 1
+    versionName = providers.gradleProperty("releaseVersionName").orNull ?: "1.0"
 
     buildConfigField(
       "String",
       "UPDATE_MANIFEST_URL",
-      "\"https://raw.githubusercontent.com/acas-mobile/updates/main/manifest.json\""
+      "\"https://github.com/chobesujal24/Chessapp/releases/latest/download/manifest.json\""
     )
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

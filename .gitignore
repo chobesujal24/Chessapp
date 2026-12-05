@@ -16,3 +16,11 @@
 local.properties
 .env
 debug.keystore
+
+# Never commit signing keys
+*.jks
+*.keystore
+
+# Python test caches
+__pycache__/
+*.pyc

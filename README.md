@@ -1,0 +1,28 @@
+# Chessapp: automatic APK releases
+
+The permanent address for this repository's update manifest is:
+
+```text
+https://github.com/chobesujal24/Chessapp/releases/latest/download/manifest.json
+```
+
+This address redirects to the latest published GitHub Release. The repository must remain public for an unauthenticated phone to download it. It is also the default update URL in newly built versions of this app. If you rename, transfer, or make the repository private, this address may no longer work; update the app configuration accordingly.
+
+## One-time setup
+
+1. Obtain the **same signing keystore and signing key used for the APK already installed on your phone**. The configured key alias is `upload`. The key must use the `STORE_PASSWORD` and `KEY_PASSWORD` values below. A newly generated key, a debug key, or a different app ID will not upgrade that installation; uninstalling to change signing keys removes local app data. Do not commit the keystore or share its contents or passwords in chat.
+2. Encode the keystore locally as a single line. For example, on Linux use `base64 -w 0 path/to/your-keystore.jks`; on macOS use `base64 -i path/to/your-keystore.jks | tr -d '\n'`. Keep the output secret.
+3. On GitHub, open **Settings → Secrets and variables → Actions → Secrets**, and add these repository secrets:
+   - `KEYSTORE_BASE64`: the complete base64-encoded keystore.
+   - `STORE_PASSWORD`: its store password.
+   - `KEY_PASSWORD`: the password for the `upload` key.
+4. Ensure Actions are enabled and the repository allows GitHub Actions to create releases. The workflow requests `contents: write` for its `GITHUB_TOKEN`.
+5. Merge this workflow into `main`. Pushes to `main` build a signed APK and publish a release automatically. Alternatively, after merging, use **Actions → Build and publish APK → Run workflow** on `main`. Feature branch pushes do not publish.
+
+The workflow assigns `versionCode = 1 + GitHub Actions run number` and `versionName = 1.0.<versionCode>`. If the installed APK already has a version code greater than or equal to the first generated code, set the repository Actions **variable** `RELEASE_VERSION_CODE_OFFSET` to at least the installed version code before running the workflow. Keep that offset fixed afterwards; decreasing it can prevent upgrades. The workflow checks that a new code is greater than the code in the latest release's manifest, but cannot inspect the version installed on your phone. A re-run of an already published run will not produce a new version; start a new workflow run instead.
+
+Each release contains `app-release.apk` and `manifest.json`. The manifest is generated from the APK's Gradle output metadata and actual bytes; the changelog uses the latest commit subject. The APK URL is tied to that release's unique tag. Publication starts as a draft, and the release becomes latest only after both assets are uploaded. If publication fails after creating the draft, inspect or delete the incomplete draft and start a new workflow run. If an existing latest release lacks `manifest.json`, the workflow stops for manual review instead of guessing its version.
+
+## Updating the phone
+
+In the currently installed app, open **Settings → Advanced → Custom Update Manifest URL** and paste the permanent URL above. Check for updates and choose **Download & Install**, allowing Android's install permission if requested. After updating, new versions use this URL by default (an existing custom URL may still override it). An in-place upgrade preserves app data when the application ID and signing certificate match and the new version code is higher; keep a backup of important data where possible.
