@@ -24,6 +24,28 @@ class ManifestTests(unittest.TestCase):
             self.assertEqual(manifest["apkSizeBytes"], len(apk.read_bytes()))
             self.assertEqual(manifest["changelog"], ["Update chess", "Fix bugs"])
 
+    def test_split_apks_include_verified_variants_and_universal_fallback(self):
+        with tempfile.TemporaryDirectory() as directory:
+            directory = Path(directory)
+            apk = directory / "app-universal-release.apk"
+            apk.write_bytes(b"universal")
+            elements = [{"outputFile": apk.name, "filters": [], "versionCode": 42, "versionName": "1.0.42"}]
+            for abi in ("arm64-v8a", "armeabi-v7a", "x86_64", "x86"):
+                path = directory / f"app-{abi}-release.apk"
+                path.write_bytes(abi.encode())
+                elements.append({"outputFile": path.name, "filters": [{"filterType": "ABI", "value": abi}],
+                                 "versionCode": 42, "versionName": "1.0.42"})
+            metadata = directory / "output-metadata.json"
+            metadata.write_text(json.dumps({"elements": elements}))
+            manifest = create_manifest(metadata, apk, "owner/repo", "build-42", "Notes")
+            self.assertEqual(manifest["apkSha256"], hashlib.sha256(b"universal").hexdigest())
+            self.assertEqual(manifest["apkVariants"]["arm64-v8a"]["apkSha256"], hashlib.sha256(b"arm64-v8a").hexdigest())
+            self.assertEqual(manifest["apkVariants"]["arm64-v8a"]["apkSizeBytes"], len(b"arm64-v8a"))
+            elements[-1]["versionCode"] = 41
+            metadata.write_text(json.dumps({"elements": elements}))
+            with self.assertRaises(ValueError):
+                create_manifest(metadata, apk, "owner/repo", "build-42", "Notes")
+
     def test_rejects_multiple_or_mismatched_apks(self):
         with tempfile.TemporaryDirectory() as directory:
             directory = Path(directory)

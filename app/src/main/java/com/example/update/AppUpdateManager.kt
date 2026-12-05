@@ -509,12 +509,13 @@ class AppUpdateManager(
                 }
             }
         }
+        val apk = selectApkVariant(obj, Build.SUPPORTED_ABIS) ?: obj
         return RemoteUpdateManifest(
             appVersionCode = obj.optInt("appVersionCode", BuildConfig.VERSION_CODE),
             appVersionName = obj.optString("appVersionName", BuildConfig.VERSION_NAME),
-            apkUrl = obj.optString("apkUrl", ""),
-            apkSha256 = obj.optString("apkSha256", ""),
-            apkSizeBytes = obj.optLong("apkSizeBytes", 0L),
+            apkUrl = apk.optString("apkUrl", ""),
+            apkSha256 = apk.optString("apkSha256", ""),
+            apkSizeBytes = apk.optLong("apkSizeBytes", 0L),
             mandatory = obj.optBoolean("mandatory", false),
             changelog = changelog,
             hotPatchVersion = obj.optInt("hotPatchVersion", 0),
