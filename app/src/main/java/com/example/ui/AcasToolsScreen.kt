@@ -1,5 +1,7 @@
 package com.example.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -71,6 +73,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -82,6 +85,9 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.chess.GameStyleLearner
+import com.example.chess.LearnedGameStyle
+import com.example.chess.StylePlayerSide
 import com.example.chess.Piece
 import com.example.chess.PieceColor
 import com.example.chess.PieceType
@@ -111,6 +117,12 @@ import com.example.ui.theme.LocalAcasTheme
 import com.example.ui.theme.MotionSpeedPreset
 import com.example.ui.theme.PieceVisualStyle
 import com.example.viewmodel.AcasMainViewModel
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -1154,6 +1166,12 @@ private fun DoppelMaiaModule(viewModel: AcasMainViewModel) {
     var openingStyle by remember { mutableStateOf("Balanced") }
     val openingStyles = listOf("Balanced", "Gambit", "Solid", "Hypermodern")
 
+    GameStyleImportCard { learned ->
+        learned.aggression?.let { aggression = it }
+        learned.sharpness?.let { sharpness = it }
+        if (name.isBlank()) name = "Learned game style"
+    }
+
     GlassCard(
         cornerRadius = 24.dp,
         accentGlow = theme.tertiary,
@@ -1165,7 +1183,7 @@ private fun DoppelMaiaModule(viewModel: AcasMainViewModel) {
             Spacer(Modifier.width(10.dp))
             Column {
                 Text("DoppelMaia Style Personalizer", style = MaterialTheme.typography.titleMedium, color = theme.textPrimary)
-                Text("Shape human-like opponent prediction weights", style = MaterialTheme.typography.bodySmall, color = theme.textSecondary)
+                Text("Heuristic prediction, not a Maia neural model. Enable Human-style predictor in AI Lab and the Human prediction overlay to see it. Ratings are not calibrated.", style = MaterialTheme.typography.bodySmall, color = theme.textSecondary)
             }
         }
 
@@ -1262,6 +1280,130 @@ private fun DoppelMaiaModule(viewModel: AcasMainViewModel) {
                     size = 48.dp,
                     onClick = { viewModel.deleteDoppelMaia(p.id) }
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GameStyleImportCard(onApply: (LearnedGameStyle) -> Unit) {
+    val theme = LocalAcasTheme.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var pgn by remember { mutableStateOf("") }
+    var pasted by remember { mutableStateOf("") }
+    var sourceLabel by remember { mutableStateOf("") }
+    var player by remember { mutableStateOf("") }
+    var side by remember { mutableStateOf(StylePlayerSide.AUTO) }
+    var report by remember { mutableStateOf<LearnedGameStyle?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var working by remember { mutableStateOf(false) }
+    var job by remember { mutableStateOf<Job?>(null) }
+    var generation by remember { mutableIntStateOf(0) }
+
+    fun invalidate() {
+        generation++
+        job?.cancel()
+        job = null
+        working = false
+        report = null
+        error = null
+    }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            invalidate()
+            pgn = ""
+            pasted = ""
+            sourceLabel = ""
+            working = true
+            val ticket = generation
+            job = scope.launch {
+                try {
+                    val text = withContext(Dispatchers.IO) {
+                        val input = context.contentResolver.openInputStream(uri) ?: throw IllegalStateException("Could not open file.")
+                        input.use {
+                            val output = java.io.ByteArrayOutputStream()
+                            val buffer = ByteArray(8192)
+                            while (true) {
+                                currentCoroutineContext().ensureActive()
+                                val n = it.read(buffer)
+                                if (n < 0) break
+                                require(output.size() + n <= GameStyleLearner.MAX_PGN_CHARS) { "PGN file must be under 2 MB." }
+                                output.write(buffer, 0, n)
+                            }
+                            output.toString("UTF-8").removePrefix("\uFEFF")
+                        }
+                    }
+                    pgn = text
+                    pasted = ""
+                    sourceLabel = "PGN file selected"
+                } catch (cancelled: CancellationException) { throw cancelled
+                } catch (e: Exception) { error = e.message ?: "Could not read the PGN file."
+                } finally { if (ticket == generation) working = false }
+            }
+        }
+    }
+    GlassCard(cornerRadius = 24.dp, accentGlow = theme.accentPrimary,
+        contentPadding = PaddingValues(18.dp), modifier = Modifier.fillMaxWidth()) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Learn from your games", style = MaterialTheme.typography.titleMedium, color = theme.textPrimary, fontWeight = FontWeight.Bold)
+            Text("Build a local heuristic style profile from standard-chess PGN. This does not train or export a Maia neural network.", style = MaterialTheme.typography.bodySmall, color = theme.textSecondary)
+            NeumorphicButton(onClick = { picker.launch(arrayOf("*/*")) }, enabled = !working,
+                modifier = Modifier.fillMaxWidth().testTag("style_choose_pgn")) {
+                Text("Choose PGN file", color = theme.textPrimary, fontWeight = FontWeight.SemiBold)
+            }
+            if (sourceLabel.isNotEmpty()) Text(sourceLabel, color = theme.accentBright, style = MaterialTheme.typography.labelSmall)
+            GlassTextField(value = pasted, onValueChange = {
+                invalidate(); pasted = it.take(GameStyleLearner.MAX_PGN_CHARS); pgn = pasted; sourceLabel = if (pasted.isBlank()) "" else "Pasted PGN"
+            }, placeholder = "Or paste PGN here", singleLine = false, maxLines = 4, modifier = Modifier.fillMaxWidth().testTag("style_paste_pgn"))
+            GlassTextField(value = player, onValueChange = { invalidate(); player = it }, placeholder = "Player name (required for Auto)", modifier = Modifier.fillMaxWidth().testTag("style_player_name"))
+            Text("Moves to learn", style = MaterialTheme.typography.labelMedium, color = theme.textSecondary)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                StylePlayerSide.entries.forEach { option ->
+                    NeumorphicPill(label = when (option) { StylePlayerSide.AUTO -> "Auto"; StylePlayerSide.WHITE -> "White"; StylePlayerSide.BLACK -> "Black" },
+                        selected = side == option, accent = theme.accentBright,
+                        onClick = { invalidate(); side = option })
+                }
+            }
+            Text("Auto matches player names in PGN headers. White/Black can be used for unnamed games. Two distinct games and 20 player moves minimum; up to 200 games.", style = MaterialTheme.typography.bodySmall, color = theme.textSecondary)
+            NeumorphicButton(onClick = {
+                invalidate()
+                working = true
+                val input = pgn
+                val name = player
+                val playerSide = side
+                val ticket = generation
+                job = scope.launch {
+                    try {
+                        report = withContext(Dispatchers.Default) {
+                            val coroutine = currentCoroutineContext()
+                            GameStyleLearner.learn(input, name, playerSide) { coroutine.ensureActive() }
+                        }
+                    } catch (cancelled: CancellationException) { throw cancelled
+                    } catch (e: Exception) { error = e.message ?: "Could not analyze those games."
+                    } finally { if (ticket == generation) working = false }
+                }
+            }, enabled = !working && pgn.isNotBlank(), isPrimary = true, accentColor = theme.accentPrimary,
+                modifier = Modifier.fillMaxWidth().testTag("style_analyze_games")) {
+                Text(if (working) "Processing…" else "Analyze games", color = theme.onAccent, fontWeight = FontWeight.Bold)
+            }
+            if (working) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = theme.accentBright)
+                NeumorphicButton(onClick = { invalidate() }, modifier = Modifier.fillMaxWidth()) { Text("Cancel", color = theme.textPrimary) }
+            }
+            error?.let { Text(it, color = theme.danger, style = MaterialTheme.typography.bodySmall) }
+            report?.let { result ->
+                NeumorphicWell(modifier = Modifier.fillMaxWidth(), cornerRadius = 16.dp, contentPadding = PaddingValues(12.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("${result.games} games  ·  ${result.moves} player moves", color = theme.textPrimary, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        Text("Captures ${result.captures} / ${result.captureOpportunities} opportunities  ·  Checks ${result.checks} / ${result.checkOpportunities} opportunities", color = theme.textSecondary, style = MaterialTheme.typography.bodySmall)
+                        Text("Castled in ${result.castledGames} of ${result.games} games  ·  Skipped ${result.skippedGames}  ·  Duplicates ${result.duplicates}", color = theme.textSecondary, style = MaterialTheme.typography.bodySmall)
+                        Text("Applies smoothed capture and check preferences only. Other controls stay unchanged; no prediction accuracy is claimed.", color = theme.textSecondary, style = MaterialTheme.typography.bodySmall)
+                        NeumorphicButton(onClick = { onApply(result) }, modifier = Modifier.fillMaxWidth().testTag("style_apply_profile")) {
+                            Text("Apply to profile below", color = theme.textPrimary, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
             }
         }
     }

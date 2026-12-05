@@ -160,6 +160,11 @@ fun AdvancedSettingsHub(
                 }
             }
 
+            Text(
+                "In Hybrid Auto, coach chat tries an installed GGUF first, then cloud if needed. An enabled custom API takes priority; choose On-device GGUF to avoid cloud chat.",
+                style = MaterialTheme.typography.bodySmall, color = theme.textSecondary
+            )
+
             Text("Gemini Cloud Model", style = MaterialTheme.typography.labelMedium, color = theme.textSecondary)
             Row(
                 modifier = Modifier

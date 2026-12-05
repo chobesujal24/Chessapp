@@ -75,6 +75,7 @@ import com.example.chess.EngineEvaluation
 import com.example.chess.MoveQuality
 import com.example.chess.Piece
 import com.example.chess.PieceColor
+import com.example.chess.predictionArrows
 import com.example.chess.Square
 import com.example.chess.SquareControlStatus
 import com.example.ui.components.NeumorphicWell
@@ -526,7 +527,8 @@ fun ChessgroundBoardCanvas(
                                 p.color == currentPremoveColor &&
                                 currentPosition.sideToMove != currentPremoveColor
 
-                            if (isOwnTurnPiece || isPremoveDragPiece) {
+                            if ((isOwnTurnPiece || isPremoveDragPiece) &&
+                                canDragBoardPiece(p?.color, currentPosition.sideToMove, currentPremoveColor)) {
                                 draggingFrom = sq
                                 dragFingerOffset = startOffset
                                 dragHoverSquare = sq
@@ -579,7 +581,11 @@ fun ChessgroundBoardCanvas(
                             dragLegalTargets = emptySet()
                             dragOutOfBounds = false
                             if (from != null && to != null && from != to) {
-                                lastDraggedPair = from.index to to.index
+                                // A premove only queues the move. Do not suppress the eventual
+                                // animation when the bot reply and premove are applied together.
+                                lastDraggedPair = if (suppressSlideAfterDrag(currentPosition.sideToMove, currentPremoveColor)) {
+                                    from.index to to.index
+                                } else null
                                 val moved = currentOnDragMove?.invoke(from, to) ?: false
                                 if (!moved) {
                                     lastDraggedPair = null
@@ -933,9 +939,9 @@ fun ChessgroundBoardCanvas(
             var pv1DestSqIndex = -1
             if (!ghostMode && isEvalFresh && evaluation != null && arrowProgress > 0.02f) {
                 // Draw Opponent Reply, Premove, Threat, Secondary PVs first -> PV #1 last so it sits on top!
-                val oppUci = evaluation.opponentReplyUci ?: evaluation.maiaPredictionUci
-                val oppMove = oppUci?.let { ChessMove.fromUci(it) }
-                if (showOpponentMoveGuess && oppMove != null && oppMove.dropPiece == null) {
+                val predictions = predictionArrows(evaluation, showOpponentMoveGuess, showMaiaArrow)
+                val oppMove = predictions.opponent?.let { ChessMove.fromUci(it) }
+                if (oppMove != null && oppMove.dropPiece == null) {
                     val mColor = arrowPalette.maiaPrediction.copy(
                         alpha = (arrowPalette.maiaPrediction.alpha * arrowOpacity).coerceIn(0.32f, 0.94f)
                     )
@@ -953,6 +959,20 @@ fun ChessgroundBoardCanvas(
                         badgeText = if (showArrowRankBadges) "OPP" else null,
                         path = reusablePath,
                         badgePaint = badgePaint
+                    )
+                }
+
+                val humanMove = predictions.humanStyle?.let { ChessMove.fromUci(it) }
+                if (humanMove != null && humanMove.dropPiece == null) {
+                    val humanColor = arrowPalette.maiaPrediction.copy(
+                        alpha = (arrowPalette.maiaPrediction.alpha * arrowOpacity).coerceIn(0.32f, 0.94f)
+                    )
+                    drawAcasBoardArrow(
+                        from = humanMove.from, to = humanMove.to, flipped = flipped, sqSize = sqSize,
+                        color = humanColor, strokeWidth = sqSize * 0.13f * arrowThicknessScale,
+                        style = arrowStyle, progress = arrowProgress, curvedKnight = curvedKnightArrows,
+                        dashed = true, badgeText = if (showArrowRankBadges) "HUM" else null,
+                        path = reusablePath, badgePaint = badgePaint
                     )
                 }
 

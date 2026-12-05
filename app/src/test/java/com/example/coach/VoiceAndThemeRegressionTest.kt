@@ -30,6 +30,7 @@ class VoiceAndThemeRegressionTest {
     @Test fun themeIdsAreStableAndPrimaryButtonsAreReadable() {
         assertEquals(AcasAppThemes.size, AcasAppThemes.map { it.id }.distinct().size)
         assertTrue(appThemeById("deep_tide").isDark)
+        assertEquals("Matte Midnight", appThemeById("deep_tide").displayName)
         assertTrue(appThemeById("midnight_velvet").isDark)
         listOf("soft_pastel_light", "deep_tide").forEach { id ->
             val palette = appThemeById(id)

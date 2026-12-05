@@ -1,22 +1,20 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="24dp"
-    android:height="24dp"
-    android:viewportWidth="24"
-    android:viewportHeight="24">
-    <!-- Crisp Live Broadcast Signal Icon matching the Live Arena tab -->
-    <path
-        android:fillColor="#FF2563EB"
-        android:pathData="M12,9.2A2.8,2.8 0 1,0 12,14.8A2.8,2.8 0 1,0 12,9.2Z" />
-    <path
-        android:fillColor="#00000000"
-        android:pathData="M8.45,8.45A5.02,5.02 0 0,0 8.45,15.55M15.55,8.45A5.02,5.02 0 0,1 15.55,15.55"
-        android:strokeWidth="2.15"
-        android:strokeColor="#FF2563EB"
-        android:strokeLineCap="round" />
-    <path
-        android:fillColor="#00000000"
-        android:pathData="M5.6,5.6A9.05,9.05 0 0,0 5.6,18.4M18.4,5.6A9.05,9.05 0 0,1 18.4,18.4"
-        android:strokeWidth="2.15"
-        android:strokeColor="#FF2563EB"
-        android:strokeLineCap="round" />
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <!-- Knight silhouette and pedestal traced from the supplied reference. -->
+    <path android:pathData="M 13.20,1.50 C 9.20,1.36 6.36,3.29 5.36,5.56 C 4.20,7.91 5.36,10.22 6.24,11.90 C 6.96,13.30 6.80,14.28 5.32,15.15 L 7.52,15.92 L 8.16,16.23 L 16.40,16.23 C 17.56,14.00 16.32,12.49 14.60,10.95 C 13.40,9.94 12.52,9.10 12.28,8.08 C 13.12,8.99 14.12,9.13 15.00,8.85 C 15.60,8.68 15.84,8.75 16.36,9.13 C 16.92,9.55 17.44,9.83 17.88,9.45 C 18.56,9.48 18.92,9.06 19.08,8.50 C 19.32,7.84 18.96,7.42 18.28,6.86 L 16.72,5.56 C 16.24,5.11 16.08,4.34 15.24,3.88 C 14.76,3.53 14.24,3.43 13.56,3.21 L 13.40,2.76 L 13.40,1.96 C 13.36,1.75 13.36,1.60 13.20,1.50 Z"
+        android:strokeColor="#FF4777A6" android:strokeWidth="0.55" android:strokeLineJoin="round">
+        <aapt:attr name="android:fillColor"><gradient android:type="linear"
+            android:startX="8" android:startY="2" android:endX="15" android:endY="18">
+            <item android:offset="0" android:color="#FFE4F3FF" />
+            <item android:offset="0.55" android:color="#FFC3E1FC" />
+            <item android:offset="1" android:color="#FF9BC8F2" />
+        </gradient></aapt:attr>
+    </path>
+    <path android:pathData="M 7.52,16.69 L 16.36,16.69 C 16.92,16.69 17.00,16.94 17.04,17.36 C 17.88,17.85 18.36,18.48 18.36,19.21 L 18.36,19.53 L 5.56,19.53 L 5.56,19.18 C 5.56,18.44 6.08,17.78 6.84,17.32 C 6.88,16.90 7.04,16.69 7.52,16.69 Z M 6.00,19.91 L 18.08,19.91 C 18.84,19.91 19.36,20.37 19.36,21.00 L 19.36,21.87 L 4.72,21.87 L 4.72,21.00 C 4.72,20.37 5.24,19.91 6.00,19.91 Z" android:fillColor="#FFAED3F6"
+        android:strokeColor="#FF4777A6" android:strokeWidth="0.50" android:strokeLineJoin="round" />
+    <path android:pathData="M 10.88,3.50 C 7.76,4.05 6.48,6.40 6.80,8.75 C 7.04,10.92 8.08,12.35 8.40,14.21 C 8.60,15.01 8.44,15.61 8.16,15.96" android:fillColor="#00000000"
+        android:strokeColor="#FF79AADD" android:strokeWidth="0.46" android:strokeLineCap="round" />
+    <path android:pathData="M 14.60,5.04 C 14.60,5.28 14.40,5.46 14.12,5.46 C 13.84,5.46 13.64,5.28 13.64,5.04 C 13.64,4.79 13.84,4.62 14.12,4.62 C 14.40,4.62 14.60,4.79 14.60,5.04 Z" android:fillColor="#FF6998C4" />
 </vector>

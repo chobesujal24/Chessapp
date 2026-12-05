@@ -91,7 +91,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          git log -1 --format=%s > "$RUNNER_TEMP/changelog.txt"
+          # Release notes are intentionally authored, never derived from Git subjects.
+          if [ -f release-notes.txt ]; then cp release-notes.txt "$RUNNER_TEMP/changelog.txt"; else : > "$RUNNER_TEMP/changelog.txt"; fi
           python3 scripts/create_update_manifest.py \
             --metadata app/build/outputs/apk/release/output-metadata.json \
             --apk app/build/outputs/apk/release/app-universal-release.apk \
