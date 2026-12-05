@@ -10,7 +10,6 @@ import { baselineAccuracy, validationPhase } from './files.js';
 const send = data => postMessage(data);
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 const fenOf = sample => sample.fen || sample.history[0];
-const root = new URL('../../app/assets/engines/Maia3/', import.meta.url);
 let running = false;
 
 async function train(data) {

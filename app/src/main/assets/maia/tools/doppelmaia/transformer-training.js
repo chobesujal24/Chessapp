@@ -6,7 +6,6 @@ import { baselineAccuracy, validationPhase } from './files.js';
 
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 const fenOf = sample => sample.fen || sample.history?.[0];
-const sourceUrl = new URL('../../app/assets/engines/Maia3/model/maia3_simplified.onnx', import.meta.url);
 const digest = async bytes => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
     byte => byte.toString(16).padStart(2, '0')).join('');
 
