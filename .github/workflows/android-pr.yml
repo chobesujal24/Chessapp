@@ -28,6 +28,23 @@ jobs:
       - name: Create ephemeral debug signing key
         run: keytool -genkeypair -keystore app/debug.keystore -storepass android -keypass android -alias androiddebugkey -dname "CN=Android Debug,O=Android,C=US" -keyalg RSA -keysize 2048 -validity 2
       - name: Compile and run unit tests
-        run: ./gradlew --no-daemon :app:assembleDebug :app:testDebugUnitTest
+        shell: bash
+        run: |
+          set -o pipefail
+          ./gradlew --no-daemon :app:assembleDebug :app:testDebugUnitTest 2>&1 | tee "$RUNNER_TEMP/android-build.log"
+          result=${PIPESTATUS[0]}
+          if (( result != 0 )); then
+            # Surface compiler and Gradle errors as annotations as well as in the log.
+            python3 - <<'PYCODE'
+          import os
+          from pathlib import Path
+          lines = Path(os.environ['RUNNER_TEMP'], 'android-build.log').read_text(errors='replace').splitlines()
+          markers = ('e: ', 'error:', 'FAILURE:', 'What went wrong:', 'Execution failed', 'Could not ', ' FAILED', 'Exception:', '> Task')
+          selected = [line for line in lines if any(marker in line for marker in markers)][-30:]
+          for line in selected:
+              print('::error::' + line.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'))
+          PYCODE
+          fi
+          exit "$result"
       - name: Release script tests
         run: python3 -m unittest discover -s tests -v
