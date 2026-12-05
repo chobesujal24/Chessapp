@@ -136,6 +136,7 @@ data class LlmAdvancedConfig(
 data class VoiceAdvancedConfig(
     val voiceBackend: String = "auto", // "auto", "sherpa_onnx", "android_tts"
     val selectedVoiceName: String = "",
+    val neuralSpeakerId: Int = -1,
     val speechRate: Float = 1.0f,
     val pitch: Float = 1.0f,
     val audioFocusDucking: Boolean = true,
@@ -146,6 +147,7 @@ data class VoiceAdvancedConfig(
     fun toJson(): JSONObject = JSONObject().apply {
         put("voiceBackend", voiceBackend)
         put("selectedVoiceName", selectedVoiceName)
+        put("neuralSpeakerId", neuralSpeakerId)
         put("speechRate", speechRate.toDouble())
         put("pitch", pitch.toDouble())
         put("audioFocusDucking", audioFocusDucking)
@@ -162,6 +164,7 @@ data class VoiceAdvancedConfig(
                 VoiceAdvancedConfig(
                     voiceBackend = o.optString("voiceBackend", "auto"),
                     selectedVoiceName = o.optString("selectedVoiceName", ""),
+                    neuralSpeakerId = o.optInt("neuralSpeakerId", -1).coerceIn(-1, 10),
                     speechRate = o.optDouble("speechRate", 1.0).toFloat().coerceIn(0.6f, 1.8f),
                     pitch = o.optDouble("pitch", 1.0).toFloat().coerceIn(0.6f, 1.6f),
                     audioFocusDucking = o.optBoolean("audioFocusDucking", true),

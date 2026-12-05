@@ -6,6 +6,8 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import com.example.data.VoiceAdvancedConfig
@@ -32,6 +34,11 @@ class StreamingVoiceEngine(context: Context) {
     private var sherpaPackFileName: String? = null
     private var sherpaPackPath: String? = null
     private val neuralVoice = EmbeddedNeuralVoice(appContext)
+    private val mainHandler = Handler(Looper.getMainLooper())
+    // Calls and completion handlers run on the main thread; epoch invalidates stale callbacks.
+    private var voiceEpoch = 0L
+    private var neuralPending = 0
+    private val systemUtterances = mutableSetOf<String>()
     private var currentConfig: VoiceAdvancedConfig = VoiceAdvancedConfig()
     private var currentLocaleCode: String = "en"
 
@@ -51,30 +58,28 @@ class StreamingVoiceEngine(context: Context) {
         tts = TextToSpeech(appContext) { status ->
             isReady = status == TextToSpeech.SUCCESS
             if (isReady) {
+                tts?.setAudioAttributes(AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
                 tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {
-                        _isSpeaking.value = true
+                        mainHandler.post { if (utteranceId in systemUtterances) _isSpeaking.value = true }
                     }
 
-                    override fun onDone(utteranceId: String?) {
-                        _isSpeaking.value = false
-                        abandonDuckFocus()
-                    }
+                    override fun onDone(utteranceId: String?) = finishSystemUtterance(utteranceId, false)
 
                     @Deprecated("Deprecated in Java")
-                    override fun onError(utteranceId: String?) {
-                        _isSpeaking.value = false
-                        abandonDuckFocus()
-                    }
+                    override fun onError(utteranceId: String?) = finishSystemUtterance(utteranceId, true)
                 })
                 refreshVoices()
                 applyConfig(currentConfig, currentLocaleCode)
+            } else {
+                _activeVoiceBackend.value = "Android TTS failed to initialize · check device speech settings"
             }
         }
     }
 
     fun updateSherpaPackStatus(localVoicePackPath: String?) {
-        if (localVoicePackPath != sherpaPackPath) neuralVoice.stop()
+        if (localVoicePackPath != sherpaPackPath && sherpaPackPath != null) stop()
         val valid = !localVoicePackPath.isNullOrBlank() && File(localVoicePackPath).exists()
         sherpaPackPath = localVoicePackPath?.takeIf { valid && it.endsWith(".tar.bz2", ignoreCase = true) }
         sherpaPackFileName = sherpaPackPath?.let { File(it).name }
@@ -123,6 +128,7 @@ class StreamingVoiceEngine(context: Context) {
     }
 
     fun applyConfig(config: VoiceAdvancedConfig, localeCode: String) {
+        if (config.voiceBackend != currentConfig.voiceBackend) stop()
         currentConfig = config
         currentLocaleCode = localeCode.ifBlank { "en" }
         updateBackendLabel()
@@ -151,59 +157,108 @@ class StreamingVoiceEngine(context: Context) {
         if (muted) stop()
     }
 
-    fun testVoice(sampleText: String, pitch: Float = 1.0f, rate: Float = 1.0f) {
+    fun testVoice(sampleText: String, pitch: Float = 1.0f, rate: Float = 1.0f, speakerId: Int = 0) {
         if (sampleText.isBlank()) return
-        speakInternal(sampleText, flushPrevious = true, pitch = pitch, rate = rate)
+        speakInternal(sampleText, flushPrevious = true, pitch = pitch, rate = rate, speakerId = speakerId, allowWhenMuted = true)
+    }
+
+    fun testSystemVoice(sampleText: String) {
+        if (sampleText.isBlank()) return
+        stop()
+        _activeVoiceBackend.value = "Testing Android system voice · check media volume"
+        speakSystem(sampleText, true, 1f, 1f)
+    }
+
+    private fun finishSystemUtterance(id: String?, failed: Boolean) {
+        mainHandler.post {
+            if (id != null && systemUtterances.remove(id)) {
+                if (failed) _activeVoiceBackend.value = "Android TTS failed · check device speech settings"
+                if (systemUtterances.isEmpty() && neuralPending == 0) {
+                    _isSpeaking.value = false
+                    abandonDuckFocus()
+                }
+            }
+        }
     }
 
     fun speakStreamChunk(
         sentence: String,
         flushPrevious: Boolean,
         pitch: Float = 1.0f,
-        rate: Float = 1.05f
+        rate: Float = 1.05f,
+        speakerId: Int = 0
     ) {
         if (_isMuted.value || sentence.isBlank()) return
-        speakInternal(sentence, flushPrevious, pitch, rate)
+        speakInternal(sentence, flushPrevious, pitch, rate, speakerId)
     }
 
     private fun speakInternal(
         sentence: String,
         flushPrevious: Boolean,
         pitch: Float,
-        rate: Float
+        rate: Float,
+        speakerId: Int,
+        allowWhenMuted: Boolean = false
     ) {
         val pack = sherpaPackPath
+        if (flushPrevious) {
+            voiceEpoch++
+            neuralPending = 0
+            systemUtterances.clear()
+            tts?.stop()
+            neuralVoice.stop()
+        }
+        val epoch = voiceEpoch
         if (currentConfig.voiceBackend != "android_tts" && pack != null) {
-            if (flushPrevious) tts?.stop()
             if (currentConfig.audioFocusDucking) requestDuckFocus()
+            neuralPending++
             _isSpeaking.value = true
-            neuralVoice.speak(pack, sentence, rate, flushPrevious) { success ->
-                _isSpeaking.value = false
-                abandonDuckFocus()
-                if (!success && !_isMuted.value) {
-                    _activeVoiceBackend.value = "Neural voice unavailable · using Android TTS"
-                    speakSystem(sentence, flushPrevious, pitch, rate)
-                }
-            }
+            neuralVoice.speak(pack, sentence, rate,
+                currentConfig.neuralSpeakerId.takeIf { it >= 0 } ?: speakerId, flushPrevious,
+                onStatus = { status -> mainHandler.post {
+                    if (epoch == voiceEpoch) _activeVoiceBackend.value = status
+                } },
+                onResult = { error -> mainHandler.post {
+                    if (epoch == voiceEpoch) {
+                        neuralPending = (neuralPending - 1).coerceAtLeast(0)
+                        if (neuralPending == 0 && systemUtterances.isEmpty()) {
+                            _isSpeaking.value = false
+                            abandonDuckFocus()
+                        }
+                        if (error != null && (!_isMuted.value || allowWhenMuted)) {
+                            _activeVoiceBackend.value = "Neural voice: $error · trying Android TTS"
+                            speakSystem(sentence, flushPrevious, pitch, rate, "Neural voice: $error")
+                        } else if (error == null && neuralPending == 0) {
+                            _activeVoiceBackend.value = "Neural voice ready · ${sherpaPackFileName}"
+                        }
+                    }
+                } })
             return
         }
         speakSystem(sentence, flushPrevious, pitch, rate)
     }
 
-    private fun speakSystem(sentence: String, flushPrevious: Boolean, pitch: Float, rate: Float) {
-        val engine = tts ?: return
-        if (!isReady) return
-        if (currentConfig.audioFocusDucking) {
-            requestDuckFocus()
+    private fun speakSystem(sentence: String, flushPrevious: Boolean, pitch: Float, rate: Float, failurePrefix: String? = null) {
+        val engine = tts
+        if (engine == null || !isReady) {
+            _activeVoiceBackend.value = listOfNotNull(failurePrefix, "Android TTS is not ready · check device speech settings and media volume").joinToString(" · ")
+            _isSpeaking.value = false
+            return
         }
+        if (currentConfig.audioFocusDucking) requestDuckFocus()
         engine.setPitch(pitch.coerceIn(0.6f, 1.6f))
         engine.setSpeechRate(rate.coerceIn(0.65f, 1.8f))
         val mode = if (flushPrevious) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
         val utteranceId = UUID.randomUUID().toString()
-        val params = Bundle().apply {
-            putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, utteranceId)
+        val params = Bundle().apply { putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, utteranceId) }
+        if (flushPrevious) systemUtterances.clear()
+        systemUtterances.add(utteranceId)
+        if (engine.speak(sentence, mode, params, utteranceId) == TextToSpeech.ERROR) {
+            systemUtterances.remove(utteranceId)
+            _activeVoiceBackend.value = listOfNotNull(failurePrefix, "Android TTS could not play · check device speech settings").joinToString(" · ")
+            _isSpeaking.value = false
+            abandonDuckFocus()
         }
-        engine.speak(sentence, mode, params, utteranceId)
     }
 
     private fun requestDuckFocus() {
@@ -213,7 +268,7 @@ class StreamingVoiceEngine(context: Context) {
                 val req = focusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
                     .setAudioAttributes(
                         AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
                             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                             .build()
                     )
@@ -244,6 +299,9 @@ class StreamingVoiceEngine(context: Context) {
     }
 
     fun stop() {
+        voiceEpoch++
+        neuralPending = 0
+        systemUtterances.clear()
         neuralVoice.stop()
         tts?.stop()
         _isSpeaking.value = false
@@ -251,6 +309,9 @@ class StreamingVoiceEngine(context: Context) {
     }
 
     fun shutdown() {
+        voiceEpoch++
+        neuralPending = 0
+        systemUtterances.clear()
         neuralVoice.close()
         abandonDuckFocus()
         tts?.stop()

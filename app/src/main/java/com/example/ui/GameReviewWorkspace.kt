@@ -472,7 +472,7 @@ fun GameReviewWorkspace(
                                         )
                                         Text(
                                             text = when {
-                                                reviewState.isEvaluatingVariation -> "Calculating Stockfish-19 line…"
+                                                reviewState.isEvaluatingVariation -> "Calculating engine line…"
                                                 !bestReply.isNullOrBlank() -> "Best reply: $bestReply (Depth ${reviewState.variationEvaluation?.depth ?: 0})"
                                                 else -> "Tap or drag pieces freely to test ideas"
                                             },

@@ -60,7 +60,6 @@ import com.example.ui.AcasToolsScreen
 import com.example.ui.AnalysisStudioScreen
 import com.example.ui.EnginesModelsScreen
 import com.example.ui.LiveArenaScreen
-import com.example.ui.OnboardingScreen
 import com.example.ui.components.AmbientObsidianBackdrop
 import com.example.ui.components.FloatingPillBottomDock
 import com.example.ui.components.FloatingSvgDockItem
@@ -126,17 +125,10 @@ class MainActivity : ComponentActivity() {
                     LocalRecompositionDebugEnabled provides settings.showRecompositionOverlay
                 ) {
                     AmbientObsidianBackdrop {
-                        if (!settings.fairPlayAccepted) {
-                            OnboardingScreen(
-                                onAcceptAndEnter = { viewModel.acceptFairPlay() },
-                                onToggleTheme = { viewModel.toggleLightDarkTheme() }
-                            )
-                        } else {
-                            AcasMainShell(
-                                viewModel = viewModel,
-                                settings = settings
-                            )
-                        }
+                        AcasMainShell(
+                            viewModel = viewModel,
+                            settings = settings
+                        )
                     }
                 }
             }
