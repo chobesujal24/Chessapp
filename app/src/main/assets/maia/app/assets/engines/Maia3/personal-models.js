@@ -20,12 +20,12 @@ async function access(mode, action) {
     } finally { db.close(); }
 }
 
-export async function savePersonalModel(file, elo = 1500) {
+export async function savePersonalModel(file, elo = 1500, summary = null) {
     if(!(file instanceof File) || !file.size || file.size > 128 * 1024 * 1024 || !/\.onnx$/i.test(file.name))
         throw new Error('Choose a nonempty Maia 3 ONNX file under 128 MB.');
     if(!Number.isInteger(elo) || elo < 600 || elo > 2600) throw new Error('Invalid Maia 3 base Elo.');
     const id = `maia3-${crypto.randomUUID()}`;
-    await access('readwrite', store => store.put({ id, name: file.name, file, elo }));
+    await access('readwrite', store => store.put({ id, name: file.name, file, elo, summary, createdAt: Date.now() }));
     return id;
 }
 
@@ -38,3 +38,8 @@ export async function getPersonalModel(id) {
 }
 
 export const listPersonalModels = () => access('readonly', store => store.getAll());
+
+export async function deletePersonalModel(id) {
+    if(typeof id !== 'string' || !/^maia3-[a-f0-9-]{36}$/.test(id)) throw new Error('Invalid personalized Maia 3 model ID.');
+    await access('readwrite', store => store.delete(id));
+}

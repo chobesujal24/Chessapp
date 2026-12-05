@@ -1,6 +1,6 @@
 import { saveBase, loadBase } from './base-model.js';
 import { workerClient, detectImport } from './files.js';
-import { savePersonalModel, listPersonalModels } from '../../app/assets/engines/Maia3/personal-models.js';
+import { savePersonalModel, listPersonalModels, deletePersonalModel } from '../../app/assets/engines/Maia3/personal-models.js';
 const $ = id => document.getElementById(id);
 let baseReady = false, busy = false, dataset, prepared, worker, output;
 const request = workerClient(new URL('./data-worker.js', import.meta.url));
@@ -41,6 +41,7 @@ $('start').onclick = async () => {
         if (!dataset.train.samples.length || !dataset.validation.samples.length) throw new Error('At least two distinct games with training and validation moves are needed.');
         $('data-status').textContent = `${dataset.train.gameIds.length} training games · ${dataset.validation.gameIds.length} validation games · ${dataset.train.samples.length + dataset.validation.samples.length} positions`;
         worker = new Worker(new URL('./maia3-trainer-worker.js', import.meta.url), {type:'module'}); controls();
+        worker.onmessageerror = () => { status('Training worker returned an unreadable message.', true); worker?.terminate(); worker = null; busy = false; controls(); };
         worker.onerror = e => { status(e.message || 'Training worker failed.', true); worker?.terminate(); worker = null; busy = false; controls(); };
         worker.onmessage = ({data}) => {
             if (data.type === 'stage') status(data.stage);
@@ -53,7 +54,7 @@ $('start').onclick = async () => {
     } catch(e) { status(e.message, true); busy = false; controls(); }
 };
 $('stop').onclick = () => { worker?.terminate(); worker = null; busy = false; output = undefined; status('Stopped. No incomplete model was saved.'); controls(); };
-$('use').onclick = async () => { if (!output) return; busy=true; controls(); try { const file = new File([output.bytes], 'personal-maia3.onnx', {type:'application/octet-stream'}); const id = await savePersonalModel(file, output.elo); MaiaAndroid.useModel(id, output.elo); await refreshModels(); status('Saved and selected. Open Board or Live to see the Maia prediction.'); output = undefined; } catch(e) { status(e.message, true); } finally { busy=false; controls(); } };
+$('use').onclick = async () => { if (!output) return; busy=true; controls(); try { const file = new File([output.bytes], 'personal-maia3.onnx', {type:'application/octet-stream'}); const r = output.report; const id = await savePersonalModel(file, output.elo, { method:r.method, baselineAccuracy:r.baselineAccuracy, accuracy:r.exportedMetrics.accuracy, validationPositions:r.validationPositions, bestEpoch:r.bestEpoch }); MaiaAndroid.useModel(id, output.elo); await refreshModels(); status('Saved and selected. Open Board or Live to see the Maia prediction.'); output = undefined; } catch(e) { status(e.message, true); } finally { busy=false; controls(); } };
 $('method').onchange = () => { if ($('method').value === 'full') $('provider').value='webgpu'; };
 checkBase(); controls();
 
@@ -62,8 +63,15 @@ async function refreshModels() {
     $('models').replaceChildren(new Option('Choose a model', ''), ...models.map((model, i) => new Option(`Model ${i + 1} · Elo ${model.elo}`, model.id)));
     $('models').value = MaiaAndroid.selectedModel();
     $('selected').textContent = $('models').value ? 'A trained neural model is selected.' : 'Neural predictions are disabled.';
-    $('models').onchange = () => { $('selected').textContent = 'Press Use selected model to activate it.'; };
+    $('models').onchange = () => { const m = models.find(x => x.id === $('models').value), r = m?.summary; $('selected').textContent = r ? `${r.method} · ${r.validationPositions} held-out positions · base ${(100*r.baselineAccuracy).toFixed(1)}% → model ${(100*r.accuracy).toFixed(1)}% move match. Press Use to activate.` : 'Press Use selected model to activate it.'; };
     $('select').onclick = () => { const model = models.find(m => m.id === $('models').value); if (model) { MaiaAndroid.useModel(model.id, model.elo); $('selected').textContent = 'Neural model selected.'; } };
 }
-$('disable').onclick = () => { MaiaAndroid.clearModel(); $('models').value=''; $('selected').textContent = 'Neural predictions disabled.'; };
+$('disable').onclick = () => { MaiaAndroid.clearModel(); $('models').value=''; $('selected').textContent = 'Neural predictions disabled. If enabled, the separate heuristic predictor may be used.'; };
 refreshModels().catch(e => status(e.message, true));
+
+$('delete').onclick = async () => {
+    const id = $('models').value;
+    if (!id || !confirm('Delete the chosen trained model? This cannot be undone.')) return;
+    try { await deletePersonalModel(id); if (MaiaAndroid.selectedModel() === id) MaiaAndroid.clearModel(); await refreshModels(); }
+    catch(e) { status(e.message, true); }
+};

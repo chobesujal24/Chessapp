@@ -1165,7 +1165,7 @@ private fun DoppelMaiaModule(viewModel: AcasMainViewModel) {
     val neuralTrainer = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
         viewModel.refreshNeuralMaiaSelection()
     }
-    Button(onClick = { neuralTrainer.launch(Intent(context, MaiaTrainerActivity::class.java)) }, modifier = Modifier.fillMaxWidth()) {
+    Button(onClick = { viewModel.prepareNeuralMaiaTraining(); neuralTrainer.launch(Intent(context, MaiaTrainerActivity::class.java)) }, modifier = Modifier.fillMaxWidth()) {
         Text("Train and select a neural Maia 3 model")
     }
     val profiles by viewModel.doppelMaiaProfiles.collectAsStateWithLifecycle()

@@ -441,6 +441,12 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
 
     fun currentPersona(): NpcPersona = coachEngine.personaById(settings.value.selectedPersonaId)
 
+    fun prepareNeuralMaiaTraining() {
+        neuralStudioJob?.cancel()
+        neuralLiveJob?.cancel()
+        neuralMaia.close()
+    }
+
     fun refreshNeuralMaiaSelection() {
         neuralStudioJob?.cancel()
         neuralLiveJob?.cancel()
@@ -465,8 +471,10 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         }
         val target = if (pos.sideToMove == perspective && best != null) ChessBoardEngine.applyMoveUnchecked(pos, best) else pos
         val targetFen = target.toFen()
-        val frames = (listOf(targetFen) + (if (targetFen != pos.toFen()) listOf(pos.toFen()) else emptyList()) +
-            history.asReversed().map { it.toFen() }.filter { it != targetFen && it != pos.toFen() }).take(8)
+        val previous = history.asReversed().map { it.toFen() }.let { frames ->
+            if (frames.firstOrNull() == pos.toFen()) frames.drop(1) else frames
+        }
+        val frames = (listOf(targetFen) + (if (targetFen != pos.toFen()) listOf(pos.toFen()) else emptyList()) + previous).take(8)
         return try {
             val (uci, confidence) = neuralMaia.predict(targetFen, frames)
             val move = ChessBoardEngine.generateLegalMoves(target).firstOrNull { it.uci == uci }
@@ -615,7 +623,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             val eval = finalEval ?: return@launch
             if (_liveState.value.detectedFen != fen) return@launch
             neuralLiveJob?.cancel()
-            if (neuralMaia.selected() && s.showMaiaArrow) {
+            if (neuralMaia.selected()) {
                 neuralLiveJob = viewModelScope.launch {
                     val predicted = neuralPrediction(pos, eval, perspective, historySnapshot) ?: return@launch
                     _liveState.update { current ->
@@ -1383,7 +1391,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             }
 
             neuralStudioJob?.cancel()
-            if (neuralMaia.selected() && s.showMaiaArrow) {
+            if (neuralMaia.selected()) {
                 neuralStudioJob = viewModelScope.launch {
                     val predicted = neuralPrediction(pos, eval, perspective, stSnapshot.positionHistory) ?: return@launch
                     _studioState.update { current ->
