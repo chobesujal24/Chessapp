@@ -3,6 +3,9 @@ package com.example.coach
 import com.example.data.VoiceAdvancedConfig
 import com.example.ui.theme.AcasBoardThemes
 import com.example.ui.theme.appThemeById
+import com.example.ui.theme.AcasAppThemes
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -14,7 +17,7 @@ class VoiceAndThemeRegressionTest {
     @Test fun neuralSpeakerChoiceRoundTripsAndOldSettingsUseCoachVoice() {
         assertEquals(7, VoiceAdvancedConfig.fromJson(VoiceAdvancedConfig(neuralSpeakerId = 7).toJson().toString()).neuralSpeakerId)
         assertEquals(-1, VoiceAdvancedConfig.fromJson("{}").neuralSpeakerId)
-        assertEquals(10, VoiceAdvancedConfig.fromJson("{\"neuralSpeakerId\":99}").neuralSpeakerId)
+        assertEquals(10, VoiceAdvancedConfig.fromJson("""{"neuralSpeakerId":99}""").neuralSpeakerId)
     }
 
     @Test fun boardThemeIdsRemainUniqueAndExistingIcySeaSelectionSurvives() {
@@ -22,6 +25,23 @@ class VoiceAndThemeRegressionTest {
         assertEquals("Icy Sea", AcasBoardThemes.single { it.id == "icy_sea" }.displayName)
         assertTrue(AcasBoardThemes.any { it.id == "tournament_green" })
         assertTrue(appThemeById("midnight_velvet").isDark)
+    }
+
+    @Test fun themeIdsAreStableAndPrimaryButtonsAreReadable() {
+        assertEquals(AcasAppThemes.size, AcasAppThemes.map { it.id }.distinct().size)
+        assertTrue(appThemeById("deep_tide").isDark)
+        assertTrue(appThemeById("midnight_velvet").isDark)
+        listOf("soft_pastel_light", "deep_tide").forEach { id ->
+            val palette = appThemeById(id)
+            assertTrue("$id primary contrast", contrast(palette.accentPrimary, palette.onAccent) >= 4.5f)
+            assertTrue("$id text contrast", contrast(palette.surface, palette.textPrimary) >= 4.5f)
+        }
+    }
+
+    private fun contrast(a: Color, b: Color): Float {
+        val first = a.luminance()
+        val second = b.luminance()
+        return (maxOf(first, second) + 0.05f) / (minOf(first, second) + 0.05f)
     }
 
     @Test fun fictionalCoachIdsAreStableAndSpeakersAreValid() {
