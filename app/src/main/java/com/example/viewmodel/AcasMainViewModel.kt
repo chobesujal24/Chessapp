@@ -1,5 +1,6 @@
 package com.example.viewmodel
 
+import com.example.maia.NeuralMaia
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
@@ -204,6 +205,9 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     private val prefsStore = AcasPreferencesStore(application)
     private val repository = AcasLocalRepository(AcasDatabase.getInstance(application).acasDao())
     private val engineCoordinator = MultiEngineCoordinator()
+    private val neuralMaia = NeuralMaia(application)
+    private var neuralStudioJob: kotlinx.coroutines.Job? = null
+    private var neuralLiveJob: kotlinx.coroutines.Job? = null
     private val chessComApi = ChessComPubApiClient()
     private val puzzleClient = TacticalPuzzleClient()
     private val soundEngine = ChessSoundEngine(application)
@@ -413,6 +417,9 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         chessComFetchJob?.cancel()
         puzzleEvalJob?.cancel()
         puzzleTransitionJob?.cancel()
+        neuralStudioJob?.cancel()
+        neuralLiveJob?.cancel()
+        neuralMaia.close()
         engineCoordinator.close()
         localGgufCoach.close()
         voiceEngine.shutdown()
@@ -433,6 +440,41 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun currentPersona(): NpcPersona = coachEngine.personaById(settings.value.selectedPersonaId)
+
+    fun refreshNeuralMaiaSelection() {
+        neuralStudioJob?.cancel()
+        neuralLiveJob?.cancel()
+        viewModelScope.launch {
+            if (neuralMaia.selected()) prefsStore.setShowMaiaArrow(true)
+            evaluateStudioPosition(speakAlert = false)
+            val live = _liveState.value
+            if (live.boardDetected && live.detectedFen.isNotBlank())
+                evaluateLiveFen(live.detectedFen, live.orientationWhite, live.detectedHost, speakAlert = false)
+        }
+    }
+
+    private suspend fun neuralPrediction(
+        pos: ChessPosition, evaluation: EngineEvaluation, perspective: PieceColor, history: List<ChessPosition>
+    ): Triple<ChessMove, String, Float>? {
+        if (pos.variant != ChessVariant.STANDARD) {
+            _statusBanner.value = "Neural Maia supports standard chess only."
+            return null
+        }
+        val best = evaluation.pvLines.firstOrNull()?.movesUci?.firstOrNull()?.let { uci ->
+            ChessBoardEngine.generateLegalMoves(pos).firstOrNull { it.uci == uci }
+        }
+        val target = if (pos.sideToMove == perspective && best != null) ChessBoardEngine.applyMoveUnchecked(pos, best) else pos
+        val targetFen = target.toFen()
+        val frames = (listOf(targetFen) + (if (targetFen != pos.toFen()) listOf(pos.toFen()) else emptyList()) +
+            history.asReversed().map { it.toFen() }.filter { it != targetFen && it != pos.toFen() }).take(8)
+        return try {
+            val (uci, confidence) = neuralMaia.predict(targetFen, frames)
+            val move = ChessBoardEngine.generateLegalMoves(target).firstOrNull { it.uci == uci }
+                ?: error("Maia returned an illegal move.")
+            Triple(move, ChessBoardEngine.moveToSan(target, move), confidence.coerceIn(0f, 1f))
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { _statusBanner.value = "Neural Maia failed: ${e.message ?: "unknown error"}"; null }
+    }
 
     private fun activeMaiaConfig(): MaiaPersonalityConfig {
         val active = doppelMaiaProfiles.value.firstOrNull { it.isActive }
@@ -455,6 +497,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     // =========================================================================
 
     fun selectLiveSite(site: LiveChessSite, botPractice: Boolean = false) {
+        neuralLiveJob?.cancel()
         liveEvalJob?.cancel()
         val targetUrl = if (botPractice) site.botPracticeUrl else site.playUrl
         _liveState.update {
@@ -516,6 +559,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         }
 
         liveEvalJob?.cancel()
+        neuralLiveJob?.cancel()
         liveEvalJob = viewModelScope.launch {
             val s = settings.value
             val pos = ChessBoardEngine.fromFen(fen, ChessVariant.STANDARD)
@@ -548,7 +592,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             var finalEval: EngineEvaluation? = null
             engineCoordinator.evaluatePositionStream(
                 pos = pos,
-                profiles = s.engineProfiles,
+                profiles = if (neuralMaia.selected()) s.engineProfiles.filterNot { it.kind == EngineKind.MAIA_HUMAN } else s.engineProfiles,
                 maiaConfig = activeMaiaConfig(),
                 bookHitUci = bookHit,
                 perspective = perspective,
@@ -570,6 +614,18 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
 
             val eval = finalEval ?: return@launch
             if (_liveState.value.detectedFen != fen) return@launch
+            neuralLiveJob?.cancel()
+            if (neuralMaia.selected() && s.showMaiaArrow) {
+                neuralLiveJob = viewModelScope.launch {
+                    val predicted = neuralPrediction(pos, eval, perspective, historySnapshot) ?: return@launch
+                    _liveState.update { current ->
+                        if (current.detectedFen != fen || current.evaluation?.fen != fen) current
+                        else current.copy(evaluation = current.evaluation?.copy(
+                            maiaPredictionUci = predicted.first.uci, maiaPredictionSan = predicted.second,
+                            maiaPredictionSpoken = ChessBoardEngine.sanToSpoken(predicted.second), maiaConfidence = predicted.third))
+                    }
+                }
+            }
 
             val payload = buildCoachPayload(
                 pos = pos,
@@ -1249,6 +1305,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         triggerBotAfterEvalIfClean: Boolean = false
     ) {
         studioEvalJob?.cancel()
+        neuralStudioJob?.cancel()
         _studioState.update { it.copy(isEvaluating = true) }
 
         studioEvalJob = viewModelScope.launch {
@@ -1265,7 +1322,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             var finalEval: EngineEvaluation? = null
             engineCoordinator.evaluatePositionStream(
                 pos = pos,
-                profiles = s.engineProfiles,
+                profiles = if (neuralMaia.selected()) s.engineProfiles.filterNot { it.kind == EngineKind.MAIA_HUMAN } else s.engineProfiles,
                 maiaConfig = activeMaiaConfig(),
                 bookHitUci = bookHit,
                 perspective = perspective,
@@ -1323,6 +1380,19 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                     isEvaluating = false,
                     coachRetryPrompt = retryMsg ?: current.coachRetryPrompt
                 )
+            }
+
+            neuralStudioJob?.cancel()
+            if (neuralMaia.selected() && s.showMaiaArrow) {
+                neuralStudioJob = viewModelScope.launch {
+                    val predicted = neuralPrediction(pos, eval, perspective, stSnapshot.positionHistory) ?: return@launch
+                    _studioState.update { current ->
+                        if (current.position.toFen() != targetFen || current.evaluation?.fen != targetFen) current
+                        else current.copy(evaluation = current.evaluation?.copy(
+                            maiaPredictionUci = predicted.first.uci, maiaPredictionSan = predicted.second,
+                            maiaPredictionSpoken = ChessBoardEngine.sanToSpoken(predicted.second), maiaConfidence = predicted.third))
+                    }
+                }
             }
 
             // In Coach Match, hold the bot turn if we flagged a blunder/mistake so the user can tap Retry!
