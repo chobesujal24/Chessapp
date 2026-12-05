@@ -1,0 +1,51 @@
+name: Android PR checks
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install Android SDK packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager="${ANDROID_HOME:?Android SDK is not available}/cmdline-tools/latest/bin/sdkmanager"
+          (yes || true) | "$sdkmanager" --licenses > /dev/null
+          "$sdkmanager" --install "platforms;android-36.1" "build-tools;36.0.0" "ndk;29.0.13113456" "cmake;3.22.1"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Create ephemeral debug signing key
+        run: keytool -genkeypair -keystore debug.keystore -storepass android -keypass android -alias androiddebugkey -dname "CN=Android Debug,O=Android,C=US" -keyalg RSA -keysize 2048 -validity 2
+      - name: Compile and run unit tests
+        shell: bash
+        run: |
+          set +e
+          set -o pipefail
+          ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8" -Dorg.gradle.parallel=false :app:assembleDebug :app:testDebugUnitTest 2>&1 | tee "$RUNNER_TEMP/android-build.log"
+          result=${PIPESTATUS[0]}
+          if (( result != 0 )); then
+            echo "::error::Gradle process exited with status $result"
+            # Surface compiler and Gradle errors as annotations as well as in the log.
+            python3 - <<'PYCODE'
+          import os
+          from pathlib import Path
+          lines = Path(os.environ['RUNNER_TEMP'], 'android-build.log').read_text(errors='replace').splitlines()
+          filtered = [line for line in lines if not line.startswith('w: ')]
+          output = "\n".join(filtered[-35:])[-7000:]
+          print('::error::' + output.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'))
+          PYCODE
+          fi
+          exit "$result"
+      - name: Release script tests
+        run: python3 -m unittest discover -s tests -v

@@ -545,6 +545,17 @@ class AcasPreferencesStore(private val context: Context) {
         context.acasDataStore.edit { it[Keys.ENGINE_PROFILES_JSON] = serializeEngineProfiles(profiles) }
     }
 
+    // Update one profile inside a single DataStore transaction so rapid slider or
+    // switch changes to different engines cannot overwrite one another.
+    suspend fun updateEngineProfile(profile: EngineProfile) {
+        context.acasDataStore.edit { prefs ->
+            val current = parseEngineProfiles(prefs[Keys.ENGINE_PROFILES_JSON])
+            prefs[Keys.ENGINE_PROFILES_JSON] = serializeEngineProfiles(
+                current.map { if (it.id == profile.id) profile else it }
+            )
+        }
+    }
+
     suspend fun setLlmAdvancedConfig(config: LlmAdvancedConfig) {
         context.acasDataStore.edit { it[Keys.LLM_ADVANCED_JSON] = config.toJson().toString() }
     }

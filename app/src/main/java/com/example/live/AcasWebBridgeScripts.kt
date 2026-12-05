@@ -1,5 +1,6 @@
 package com.example.live
 
+import com.example.chess.predictionArrows
 import com.example.chess.EngineEvaluation
 import com.example.chess.Square
 import com.example.chess.SquareControlStatus
@@ -946,8 +947,9 @@ object AcasWebBridgeScripts {
                 }
             }
 
-            val oppUci = evaluation.opponentReplyUci ?: evaluation.maiaPredictionUci
-            if (showOpponentMoveGuess && !oppUci.isNullOrBlank() && oppUci.length >= 4 && oppUci[1] != '@') {
+            val predictions = predictionArrows(evaluation, showOpponentMoveGuess, showMaiaArrow)
+            val oppUci = predictions.opponent
+            if (!oppUci.isNullOrBlank() && oppUci.length >= 4 && oppUci[1] != '@') {
                 val col = palette.maiaPrediction.copy(alpha = (palette.maiaPrediction.alpha * arrowOpacity).coerceIn(0.32f, 0.94f))
                 val obj = JSONObject()
                 obj.put("from", oppUci.substring(0, 2))
@@ -957,6 +959,20 @@ object AcasWebBridgeScripts {
                 obj.put("width", (13f * arrowThicknessScale).toInt().coerceIn(8, 22))
                 obj.put("dashed", true)
                 obj.put("badge", if (showArrowRankBadges) "OPP" else "")
+                arrowsArr.put(obj)
+            }
+
+            val humanUci = predictions.humanStyle
+            if (!humanUci.isNullOrBlank() && humanUci.length >= 4 && humanUci[1] != '@') {
+                val col = palette.maiaPrediction.copy(alpha = (palette.maiaPrediction.alpha * arrowOpacity).coerceIn(0.32f, 0.94f))
+                val obj = JSONObject()
+                obj.put("from", humanUci.substring(0, 2))
+                obj.put("to", humanUci.substring(2, 4))
+                obj.put("color", colorToRgbaCss(col))
+                obj.put("tailColor", colorToRgbaCss(col.copy(alpha = col.alpha * 0.65f)))
+                obj.put("width", (13f * arrowThicknessScale).toInt().coerceIn(8, 22))
+                obj.put("dashed", true)
+                obj.put("badge", if (showArrowRankBadges) "HUM" else "")
                 arrowsArr.put(obj)
             }
 

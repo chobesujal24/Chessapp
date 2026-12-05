@@ -37,6 +37,8 @@ import com.example.chess.PieceType
 import com.example.chess.PuzzleSolveStatus
 import com.example.chess.PuzzleSource
 import com.example.chess.PvLine
+import com.example.chess.resolveQueuedPremove
+import com.example.chess.shouldQueuePremoveOnTap
 import com.example.chess.Square
 import com.example.chess.StudioPlayMode
 import com.example.chess.TacticalPuzzle
@@ -50,6 +52,8 @@ import com.example.coach.CustomLlmEndpointClient
 import com.example.coach.GeminiChessCoach
 import com.example.coach.Lfm3ChessCoach
 import com.example.coach.LocalGgufCoach
+import com.example.coach.LocalGgufPhase
+import com.example.coach.shouldUseLocalForCoachQuestion
 import com.example.coach.localCoachContext
 import com.example.coach.ModelAssetManager
 import com.example.coach.ModelCategory
@@ -93,6 +97,10 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -253,6 +261,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
 
     private val _coachMessages = MutableStateFlow<List<CoachMessage>>(emptyList())
     val coachMessages: StateFlow<List<CoachMessage>> = _coachMessages.asStateFlow()
+    private val _coachQuestionStatus = MutableStateFlow<String?>(null)
+    val coachQuestionStatus: StateFlow<String?> = _coachQuestionStatus.asStateFlow()
 
     private val _latestPayload = MutableStateFlow<CoachPayload?>(null)
     val latestPayload: StateFlow<CoachPayload?> = _latestPayload.asStateFlow()
@@ -326,6 +336,30 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 PieceVisualStyle.fromId(initialSettings.selectedPieceStyleId),
                 initialSettings.engineBoardTweaks.enableOnlineSprites
             )
+        }
+
+        // Re-evaluate the current boards after persisted engine or active style
+        // changes. Delay coalesces slider updates; do not interrupt a coach-match
+        // evaluation that is responsible for starting the bot's turn.
+        viewModelScope.launch {
+            combine(settings.map { it.engineProfiles }, doppelMaiaProfiles.map { profiles ->
+                profiles.firstOrNull { it.isActive }?.toMaiaConfig()
+            }) { engines, humanStyle -> engines to humanStyle }
+                .distinctUntilChanged()
+                .drop(1)
+                .collectLatest {
+                    delay(350)
+                    val studio = _studioState.value
+                    if (isPlayersTurnInStudio(studio)) {
+                        _studioState.update { it.copy(evaluation = null) }
+                        evaluateStudioPosition(speakAlert = false)
+                    }
+                    val live = _liveState.value
+                    if (live.boardDetected && live.detectedFen.isNotBlank()) {
+                        _liveState.update { it.copy(evaluation = null) }
+                        evaluateLiveFen(live.detectedFen, live.orientationWhite, live.detectedHost, speakAlert = false)
+                    }
+                }
         }
 
         // Keep voice engine & sprite cache synced with live settings changes
@@ -834,7 +868,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         if (!isPlayersTurnInStudio(st)) {
             val playerColor = if (st.playerColorWhite) PieceColor.WHITE else PieceColor.BLACK
             val sel = st.selectedSquare
-            if (sel != null && sel != square) {
+            val tapped = pos.pieceAt(square)
+            if (sel != null && shouldQueuePremoveOnTap(pos, sel, square, playerColor)) {
                 _studioState.update {
                     it.copy(
                         queuedPremove = ChessMove(sel, square),
@@ -844,9 +879,10 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 }
                 return
             }
-            val p = pos.pieceAt(square)
-            if (p != null && p.color == playerColor) {
-                _studioState.update { it.copy(selectedSquare = square, legalTargetsForSelected = emptyList()) }
+            if (tapped != null && tapped.color == playerColor) {
+                _studioState.update {
+                    it.copy(selectedSquare = if (sel == square) null else square, legalTargetsForSelected = emptyList())
+                }
             } else {
                 _studioState.update { it.copy(selectedSquare = null, queuedPremove = null) }
             }
@@ -1094,7 +1130,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 botStatusLine = botLine,
                 coachRetryPrompt = if (fromBot) it.coachRetryPrompt else null,
                 gameStatus = gameStatus,
-                gameResultText = gameResult
+                gameResultText = gameResult,
+                queuedPremove = if (fromBot && gameResult != null) null else it.queuedPremove
             )
         }
         updateThreatAsync(nextPos)
@@ -1104,17 +1141,13 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             val queued = _studioState.value.queuedPremove
             if (queued != null) {
                 val nextLegal = ChessBoardEngine.generateLegalMoves(nextPos)
-                val matchedPm = nextLegal.firstOrNull {
-                    it.from == queued.from &&
-                        it.to == queued.to &&
-                        it.dropPiece == queued.dropPiece &&
-                        (it.promotion == null || it.promotion == PieceType.QUEEN)
-                }
+                val matchedPm = resolveQueuedPremove(queued, nextLegal)
                 _studioState.update { it.copy(queuedPremove = null) }
                 if (matchedPm != null) {
                     executeStudioMove(matchedPm, fromBot = false)
                     return
                 }
+                _statusBanner.value = "Premove canceled: the position changed."
             }
         }
 
@@ -1543,8 +1576,11 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             )).takeLast(16)
         }
 
+        if (_coachQuestionStatus.value == null) _coachQuestionStatus.value = "Waiting for coach…"
         viewModelScope.launch {
           coachQuestionMutex.withLock {
+           try {
+            _coachQuestionStatus.value = "Thinking…"
             val installedLlm = modelManager.findBestInstalledLlmPath(s.activeLfm3ModelPath)
             val useCustomApi = llmConfig.coachBackendMode != "local_lfm3" && llmConfig.customApiEnabled &&
                 llmConfig.customApiBaseUrl.isNotBlank() &&
@@ -1559,6 +1595,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             var suggestedTools: List<CoachToolAction> = listOf(CoachToolAction.HIGHLIGHT_BEST_ARROW)
 
             if (useCustomApi) {
+                _coachQuestionStatus.value = "Contacting custom coach…"
                 val customResult = customLlmClient.answerUserQuestion(clean, payload, persona, detail, llmConfig)
                 if (customResult.isSuccess) {
                     val (apiText, apiLabel) = customResult.getOrThrow()
@@ -1568,26 +1605,34 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 }
             }
 
+            if (replyText.isNullOrBlank() && shouldUseLocalForCoachQuestion(llmConfig.coachBackendMode, useCustomApi, installedLlm != null) && installedLlm != null) {
+                try {
+                    _coachQuestionStatus.value = "Waiting for on-device model…"
+                    replyText = localGgufCoach.answer(installedLlm, persona,
+                        localCoachContext(payload) + "User question: $clean", llmConfig) { phase ->
+                        _coachQuestionStatus.value = when (phase) {
+                            LocalGgufPhase.LOADING -> "Loading on-device model…"
+                            LocalGgufPhase.GENERATING -> "Coach is thinking on-device…"
+                        }
+                    }
+                    runtimeSource = "On-device GGUF (${java.io.File(installedLlm).name})"
+                    suggestedTools = inferToolsForQuestion(clean)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (e: Exception) {
+                    val fallback = if (useCloudGemini) "Trying cloud coach." else "Using rule-based coach."
+                    _statusBanner.value = "Local model unavailable: ${e.message}. $fallback"
+                }
+            }
+
             if (replyText.isNullOrBlank() && useCloudGemini) {
+                _coachQuestionStatus.value = "Contacting cloud coach…"
                 val cloudResult = geminiCoach.answerUserQuestion(clean, payload, persona, detail, llmConfig)
                 if (cloudResult.isSuccess) {
                     val (cloudText, cloudLabel) = cloudResult.getOrThrow()
                     replyText = cloudText
                     runtimeSource = cloudLabel
                     suggestedTools = inferToolsForQuestion(clean)
-                }
-            }
-
-            if (replyText.isNullOrBlank() && !useCustomApi && llmConfig.coachBackendMode != "gemini_cloud" && installedLlm != null) {
-                try {
-                    replyText = localGgufCoach.answer(installedLlm, persona,
-                        localCoachContext(payload) + "User question: $clean", llmConfig)
-                    runtimeSource = "On-device GGUF (${java.io.File(installedLlm).name})"
-                    suggestedTools = inferToolsForQuestion(clean)
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (e: Exception) {
-                    _statusBanner.value = "Local model unavailable: ${e.message}. Using rule-based coach."
                 }
             }
 
@@ -1632,6 +1677,9 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 )
             }
             suggestedTools.firstOrNull()?.let { executeCoachTool(it, silent = true) }
+           } finally {
+            _coachQuestionStatus.value = null
+           }
           }
         }
     }
@@ -1731,11 +1779,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     // =========================================================================
 
     fun updateEngineProfile(updated: EngineProfile) {
-        val list = settings.value.engineProfiles.map { if (it.id == updated.id) updated else it }
-        viewModelScope.launch {
-            prefsStore.saveEngineProfiles(list)
-            evaluateStudioPosition(speakAlert = false)
-        }
+        viewModelScope.launch { prefsStore.updateEngineProfile(updated) }
     }
 
     fun updateLlmAdvancedConfig(config: LlmAdvancedConfig) {

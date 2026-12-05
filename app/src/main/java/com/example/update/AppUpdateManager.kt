@@ -81,6 +81,7 @@ data class UpdateUiState(
     val isChecking: Boolean = false,
     val isDownloading: Boolean = false,
     val downloadProgress: Float = 0f,
+    val downloadProgressKnown: Boolean = false,
     val hasOtaUpdate: Boolean = false,
     val hasApkUpdate: Boolean = false,
     val isVerifiedReady: Boolean = false,
@@ -186,6 +187,9 @@ class AppUpdateManager(
 
                     val raw = response.body?.string().orEmpty()
                     val manifest = parseManifest(raw)
+                    // A ready file belongs to the previous manifest. Do not display or
+                    // install it as if it were the newly checked release.
+                    _state.update { it.copy(isVerifiedReady = false, downloadedApkFile = null) }
                     val installedOta = _state.value.installedOtaVersion
 
                     val hasNewApk = manifest.appVersionCode > BuildConfig.VERSION_CODE &&
@@ -371,13 +375,16 @@ class AppUpdateManager(
             val partFile = File(updatesDir, "acas-${manifest.appVersionCode}.apk.part")
             val apkFile = File(updatesDir, "acas-${manifest.appVersionCode}.apk")
             try {
+                require(manifest.apkSha256.matches(Regex("[0-9a-fA-F]{64}"))) {
+                    "Update manifest is missing a valid APK SHA-256 checksum."
+                }
                 downloadFileWithProgress(
                     url = manifest.apkUrl,
                     dest = partFile,
                     label = "Downloading A.C.A.S ${manifest.appVersionName}..."
                 )
                 if (manifest.apkSha256.isNotBlank()) {
-                    val verifyLabel = "Verifying APK SHA-256 signature..."
+                    val verifyLabel = "Verifying APK SHA-256 checksum..."
                     _state.update { it.copy(status = AppUpdateState.Verifying(verifyLabel), statusMessage = verifyLabel) }
                     val actual = sha256Of(partFile)
                     if (!actual.equals(manifest.apkSha256, ignoreCase = true)) {
@@ -454,6 +461,7 @@ class AppUpdateManager(
                 status = AppUpdateState.Downloading(0f, label),
                 isDownloading = true,
                 downloadProgress = 0f,
+                downloadProgressKnown = false,
                 errorMessage = null,
                 statusMessage = label
             )
@@ -483,11 +491,12 @@ class AppUpdateManager(
                         val now = System.currentTimeMillis()
                         if (now - lastReport > 140L) {
                             lastReport = now
-                            val p = if (total > 0L) (copied.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0.5f
+                            val p = if (total > 0L) (copied.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
                             _state.update {
                                 it.copy(
                                     status = AppUpdateState.Downloading(p, label),
                                     downloadProgress = p,
+                                    downloadProgressKnown = total > 0L,
                                     statusMessage = label
                                 )
                             }
@@ -505,7 +514,7 @@ class AppUpdateManager(
         val changelog = buildList {
             if (clArr != null) {
                 for (i in 0 until clArr.length()) {
-                    clArr.optString(i).takeIf { it.isNotBlank() }?.let { add(it) }
+                    clArr.optString(i).takeIf { isUserFacingReleaseNote(it) }?.let { add(it.trim()) }
                 }
             }
         }
@@ -519,7 +528,7 @@ class AppUpdateManager(
             mandatory = obj.optBoolean("mandatory", false),
             changelog = changelog,
             hotPatchVersion = obj.optInt("hotPatchVersion", 0),
-            hotPatchNotes = obj.optString("hotPatchNotes", ""),
+            hotPatchNotes = obj.optString("hotPatchNotes", "").takeIf { isUserFacingReleaseNote(it) }?.trim().orEmpty(),
             bridgeScriptUrl = obj.optString("bridgeScriptUrl", ""),
             bridgeScriptSha256 = obj.optString("bridgeScriptSha256", ""),
             openingBookUrl = obj.optString("openingBookUrl", ""),

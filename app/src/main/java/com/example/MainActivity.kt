@@ -177,7 +177,8 @@ private fun AcasMainShell(
                 label = locale.liveTab,
                 selectedSvgRes = R.drawable.ic_svg_nav_arena_filled,
                 unselectedSvgRes = R.drawable.ic_svg_nav_arena_outline,
-                testTag = "nav_tab_live"
+                testTag = "nav_tab_live",
+                preserveSelectedColors = true
             )
         )
     }

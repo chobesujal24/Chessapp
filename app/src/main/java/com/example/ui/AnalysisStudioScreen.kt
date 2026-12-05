@@ -99,6 +99,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -146,6 +149,7 @@ fun AnalysisStudioScreen(
     val isFullscreen by viewModel.isFullscreen.collectAsStateWithLifecycle()
     val latestCoachAlert by viewModel.latestCoachAlert.collectAsStateWithLifecycle()
     val coachMessages by viewModel.coachMessages.collectAsStateWithLifecycle()
+    val coachQuestionStatus by viewModel.coachQuestionStatus.collectAsStateWithLifecycle()
     val isMuted by viewModel.isVoiceMuted.collectAsStateWithLifecycle()
 
     var showImportSheet by remember { mutableStateOf(false) }
@@ -1054,6 +1058,18 @@ fun AnalysisStudioScreen(
                                     onSend = { viewModel.askCoachQuestion(it) }
                                 )
 
+                                coachQuestionStatus?.let { status ->
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                                            .testTag("coach_question_status")
+                                    ) {
+                                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                                        Text(status, style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
+                                    }
+                                }
+
                                 if (coachMessages.isNotEmpty()) {
                                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                         coachMessages.takeLast(3).forEach { msg ->
@@ -1074,6 +1090,10 @@ fun AnalysisStudioScreen(
                                                         style = MaterialTheme.typography.bodySmall,
                                                         color = if (msg.isUserQuery) cs.onSecondaryContainer else cs.onSurface
                                                     )
+                                                    if (!msg.isUserQuery && msg.runtimeSource.isNotBlank()) {
+                                                        Text(msg.runtimeSource, style = MaterialTheme.typography.labelSmall,
+                                                            color = cs.onSurfaceVariant)
+                                                    }
                                                 }
                                             }
                                         }
@@ -1118,6 +1138,7 @@ fun AnalysisStudioScreen(
             onSelectVariant = { viewModel.selectVariant(it) },
             onTogglePremove = { viewModel.setShowPremoveArrow(!settings.showPremoveArrow) },
             onToggleOppGuess = { viewModel.setShowOpponentMoveGuess(!settings.showOpponentMoveGuess) },
+            onToggleHuman = { viewModel.toggleShowMaiaArrow() },
             onToggleThreat = { viewModel.toggleShowThreatArrow() },
             onToggleHeatmap = { viewModel.toggleShowHeatmap() },
             onToggleSquares = { viewModel.setRenderMoveAsSquare(!settings.renderMoveAsSquare) },
@@ -1497,6 +1518,9 @@ private fun FullscreenStudioBoard(
                     showThreatArrow = settings.showThreatArrow,
                     hapticFeedbackEnabled = settings.hapticFeedbackEnabled,
                     moveHistoryCount = studio.moveHistory.size,
+                    canPremoveColor = if (studio.playMode != StudioPlayMode.ANALYZE) {
+                        if (studio.playerColorWhite) PieceColor.WHITE else PieceColor.BLACK
+                    } else null,
                     spriteCache = viewModel.pieceSpriteCache,
                     onlineSpritesEnabled = settings.engineBoardTweaks.enableOnlineSprites,
                     onSquareTap = { viewModel.onStudioSquareTapped(it) },

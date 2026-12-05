@@ -455,7 +455,7 @@ fun ThemeModeQuickPill(
         ) { darkMode ->
             Icon(
                 painter = painterResource(id = if (darkMode) R.drawable.ic_svg_sun else R.drawable.ic_svg_moon),
-                contentDescription = if (darkMode) "Switch to Daylight Slate Light theme" else "Switch to Deep Tide Dark theme",
+                contentDescription = if (darkMode) "Switch to Daylight Slate Light theme" else "Switch to Matte Midnight dark theme",
                 tint = cs.primary,
                 modifier = Modifier.size(21.dp)
             )

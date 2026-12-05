@@ -330,15 +330,9 @@ class MultiEngineCoordinator(
         premoveSafetyThresholdCp: Int = 80,
         positionHistory: List<ChessPosition> = emptyList()
     ): Flow<StreamingEvalUpdate> = flow {
-        val enabled = profiles.filter { it.enabled }.ifEmpty {
-            listOf(
-                EngineProfile(
-                    id = "sf_default",
-                    name = "Stockfish 18 (local)",
-                    kind = EngineKind.NATIVE_STOCKFISH_UCI
-                )
-            )
-        }
+        // A disabled Stockfish profile must not silently become enabled again.
+        // The Kotlin rules/search fallback remains available even with all profiles off.
+        val enabled = profiles.filter { it.enabled }
         val primaryProfile = enabled.firstOrNull {
             it.kind == EngineKind.NATIVE_STOCKFISH_UCI ||
                 it.kind == EngineKind.FAIRY_VARIANT ||
@@ -352,7 +346,6 @@ class MultiEngineCoordinator(
         val cloudProfile = enabled.firstOrNull { it.kind == EngineKind.LICHESS_CLOUD }
         val maiaProfile = enabled.firstOrNull { it.kind == EngineKind.MAIA_HUMAN }
         val stockfishProfile = enabled.firstOrNull { it.kind == EngineKind.NATIVE_STOCKFISH_UCI }
-        val activeNames = enabled.map { it.name }
         val localNames = listOf("Local Kotlin search")
         val legal = ChessBoardEngine.generateLegalMoves(pos)
         val heatmap = ChessBoardEngine.computeSquareControlHeatmap(pos, perspective)
@@ -772,8 +765,11 @@ class MultiEngineCoordinator(
         val topLine = pvLines.firstOrNull()
         val bestMoveObj = topLine?.movesUci?.firstOrNull()?.let { uci -> legal.firstOrNull { it.uci == uci } }
 
-        val maiaPrediction = if (includeFullIntelligence && (maiaProfile != null || bestMoveObj != null)) {
-            val targetPos = if (bestMoveObj != null) ChessBoardEngine.applyMoveUnchecked(pos, bestMoveObj) else pos
+        // The human-style predictor is opt-in. On our turn it predicts the reply
+        // after the leading move; on the opponent's turn it predicts their current move.
+        val maiaPrediction = if (includeFullIntelligence && maiaProfile != null) {
+            val targetPos = if (pos.sideToMove == perspective && bestMoveObj != null)
+                ChessBoardEngine.applyMoveUnchecked(pos, bestMoveObj) else pos
             predictMaiaHumanMove(targetPos, maiaConfig)
         } else null
 
@@ -835,7 +831,6 @@ class MultiEngineCoordinator(
                 val afterOpp = ChessBoardEngine.applyMoveUnchecked(pos, bestMoveObj)
                 val pmLegal = ChessBoardEngine.generateLegalMoves(afterOpp)
                 val pmMove = topLine?.movesUci?.getOrNull(1)?.let { u -> pmLegal.firstOrNull { it.uci == u } }
-                    ?: maiaPrediction?.first?.takeIf { m -> pmLegal.any { it.uci == m.uci } }
                     ?: pmLegal.maxByOrNull { m ->
                         val nxt = ChessBoardEngine.applyMoveUnchecked(afterOpp, m)
                         -quiescenceNoAbort(ctx, nxt, -25000, 25000, 2)
@@ -936,7 +931,7 @@ class MultiEngineCoordinator(
         val total = weights.sum()
         val probs = weights.map { (it / total).toFloat() }
         val chosenIdx = if (config.targetElo >= 1700) 0 else {
-            val roll = (abs(pos.toFen().hashCode()) % 100) / 100f
+            val roll = Math.floorMod(pos.toFen().hashCode(), 100) / 100f
             var acc = 0f
             var idx = 0
             for (i in probs.indices) {

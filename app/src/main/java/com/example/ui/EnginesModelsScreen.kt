@@ -126,7 +126,7 @@ fun EnginesModelsScreen(
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // Section 1: Concurrent Multi-Engine UCI Profiles
+            // Section 1: Engine priority and fallback profiles
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 4.dp)) {
                 Icon(
                     painter = painterResource(id = R.drawable.ic_svg_nav_models_filled),
@@ -138,7 +138,7 @@ fun EnginesModelsScreen(
                 Column {
                     Text("AI Lab • Engines & LLMs", style = MaterialTheme.typography.titleLarge, color = theme.textPrimary)
                     Text(
-                        "Stockfish 18 requires a supported device; other variants and failures use Kotlin search. External UCI and cloud cache are optional.",
+                        "One analysis source is used at a time: external UCI, cloud cache, local Stockfish, then Kotlin fallback. The human-style predictor adds a separate heuristic guess; it is not Maia.",
                         style = MaterialTheme.typography.bodySmall,
                         color = theme.textSecondary
                     )
@@ -579,6 +579,15 @@ private fun EngineProfileCard(
                 modifier = Modifier.padding(top = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                Text(
+                    when (profile.kind) {
+                        EngineKind.MAIA_HUMAN -> "This switch enables the heuristic prediction overlay; tune its style in DoppelMaia. The search controls below do not change this predictor."
+                        EngineKind.LICHESS_CLOUD -> "Cloud cache uses MultiPV only; other search options do not control the cache."
+                        EngineKind.NATIVE_STOCKFISH_UCI -> "Local Stockfish uses the standard search controls; custom UCI options are only sent to external servers."
+                        EngineKind.EXTERNAL_WS -> "The external server receives these UCI options."
+                        else -> "Kotlin search uses depth, MultiPV and strength controls; threads, hash and custom UCI options are not used."
+                    }, style = MaterialTheme.typography.bodySmall, color = theme.textSecondary
+                )
                 if (profile.kind == EngineKind.LICHESS_CLOUD) {
                     Text(
                         "Optional: sends positions to https://lichess.org/api/cloud-eval. Cached standard positions only; misses use local search.",

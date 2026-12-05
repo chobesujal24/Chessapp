@@ -12,6 +12,27 @@ import org.junit.Test
 class MultiEngineCoordinatorTest {
 
     @Test
+    fun humanPredictionIsOptInAndLegalOnOpponentsTurn() = kotlinx.coroutines.runBlocking {
+        val coordinator = MultiEngineCoordinator()
+        try {
+            val pos = ChessBoardEngine.initialPosition(ChessVariant.STANDARD)
+            val local = EngineProfile(id = "local", name = "local", kind = EngineKind.WASM_FALLBACK, depth = 1, multiPv = 2, moveTimeMs = 150)
+            val human = EngineProfile(id = "human", name = "human", kind = EngineKind.MAIA_HUMAN)
+            val withoutHuman = coordinator.evaluatePositionStream(pos, listOf(local), perspective = PieceColor.BLACK).toList().last()
+            assertTrue(withoutHuman.isFinal)
+            assertTrue(withoutHuman.evaluation.pvLines.isNotEmpty())
+            assertEquals(null, withoutHuman.evaluation.maiaPredictionUci)
+            val withHuman = coordinator.evaluatePositionStream(pos, listOf(local, human), perspective = PieceColor.BLACK).toList().last()
+            assertTrue(withHuman.isFinal)
+            assertTrue(ChessBoardEngine.generateLegalMoves(pos).any { it.uci == withHuman.evaluation.maiaPredictionUci })
+            val noProfiles = coordinator.evaluatePositionStream(pos, emptyList()).toList().last()
+            assertEquals(listOf("Local Kotlin search"), noProfiles.evaluation.activeEngineNames)
+        } finally {
+            coordinator.close()
+        }
+    }
+
+    @Test
     fun uciMateSignIsFlippedWhenBlackToMoveAndFullSanBuilt() {
         // Fool's mate setup: Black to move with Qh4#
         val pos = ChessBoardEngine.fromFen("rnbqkbnr/pppp1ppp/8/4p3/6P1/5P2/PPPPP2P/RNBQKBNR b KQkq - 0 2")

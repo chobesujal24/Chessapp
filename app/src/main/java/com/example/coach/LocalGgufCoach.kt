@@ -18,6 +18,8 @@ internal object LocalGgufNative {
     external fun nativeFree(handle: Long)
 }
 
+enum class LocalGgufPhase { LOADING, GENERATING }
+
 /** One serialized owner for the native context; JNI decoding never runs on the UI thread. */
 class LocalGgufCoach {
     companion object {
@@ -27,7 +29,13 @@ class LocalGgufCoach {
         private var loadedKey = ""
     }
 
-    suspend fun answer(path: String, persona: NpcPersona, prompt: String, config: LlmAdvancedConfig): String =
+    suspend fun answer(
+        path: String,
+        persona: NpcPersona,
+        prompt: String,
+        config: LlmAdvancedConfig,
+        onPhase: (LocalGgufPhase) -> Unit = {}
+    ): String =
         suspendCancellableCoroutine { continuation ->
             var ownedHandle = 0L // guarded by lock, so cancellation cannot stop another request
             continuation.invokeOnCancellation {
@@ -40,6 +48,7 @@ class LocalGgufCoach {
                     require(file.isFile && file.extension.equals("gguf", true)) { "Select a GGUF model" }
                     val key = "${file.absolutePath}|${file.length()}|${file.lastModified()}|${config.contextSize}|${config.threads}"
                     if (key != loadedKey) {
+                        if (continuation.isActive) onPhase(LocalGgufPhase.LOADING)
                         synchronized(lock) {
                             if (handle != 0L) LocalGgufNative.nativeFree(handle)
                             handle = 0L
@@ -54,6 +63,11 @@ class LocalGgufCoach {
                         LocalGgufNative.nativeResetStop(handle)
                         if (!continuation.isActive) LocalGgufNative.nativeStop(handle)
                     }
+                    if (!continuation.isActive) {
+                        synchronized(lock) { ownedHandle = 0L }
+                        return@execute
+                    }
+                    onPhase(LocalGgufPhase.GENERATING)
                     val system = "${persona.systemPrompt} ${config.customSystemPrompt} Be concise, practical and chess-accurate; do not invent moves.".trim()
                     val result = LocalGgufNative.nativeGenerate(handle, system.toByteArray(), prompt.toByteArray(), config.maxPredictTokens, config.temperature, config.topP)
                     synchronized(lock) { ownedHandle = 0L }

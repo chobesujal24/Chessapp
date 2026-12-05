@@ -55,6 +55,7 @@ fun BoardOverlaysSheet(
     onSelectVariant: (ChessVariant) -> Unit,
     onTogglePremove: () -> Unit,
     onToggleOppGuess: () -> Unit,
+    onToggleHuman: () -> Unit,
     onToggleThreat: () -> Unit,
     onToggleHeatmap: () -> Unit,
     onToggleSquares: () -> Unit,
@@ -114,6 +115,12 @@ fun BoardOverlaysSheet(
                         label = { Text("Opp Guess") },
                         leadingIcon = { Icon(Icons.Filled.Psychology, contentDescription = null, modifier = Modifier.size(16.dp)) },
                         modifier = Modifier.testTag("studio_maia_toggle")
+                    )
+                    FilterChip(
+                        selected = settings.showMaiaArrow,
+                        onClick = onToggleHuman,
+                        label = { Text("Human prediction") },
+                        modifier = Modifier.testTag("studio_human_prediction_toggle")
                     )
                     FilterChip(
                         selected = settings.showThreatArrow,
