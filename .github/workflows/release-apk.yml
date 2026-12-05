@@ -79,7 +79,10 @@ jobs:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           VERSION_CODE: ${{ steps.version.outputs.code }}
-        run: ./gradlew --no-daemon :app:assembleRelease -PreleaseVersionCode="$VERSION_CODE" -PreleaseVersionName="1.0.$VERSION_CODE"
+        run: ./gradlew --no-daemon :app:assembleRelease -PsplitReleaseApks=true -PreleaseVersionCode="$VERSION_CODE" -PreleaseVersionName="1.0.$VERSION_CODE"
+
+      - name: Report APK size breakdown
+        run: python3 scripts/report_apk_sizes.py app/build/outputs/apk/release/output-metadata.json
 
       - name: Generate manifest
         env:
@@ -91,7 +94,7 @@ jobs:
           git log -1 --format=%s > "$RUNNER_TEMP/changelog.txt"
           python3 scripts/create_update_manifest.py \
             --metadata app/build/outputs/apk/release/output-metadata.json \
-            --apk app/build/outputs/apk/release/app-release.apk \
+            --apk app/build/outputs/apk/release/app-universal-release.apk \
             --repository "$GITHUB_REPOSITORY" --tag "$TAG" \
             --changelog "$RUNNER_TEMP/changelog.txt" --output "$RUNNER_TEMP/manifest.json"
           python3 -c 'import json, os; assert json.load(open(os.environ["RUNNER_TEMP"] + "/manifest.json"))["appVersionCode"] == int(os.environ["VERSION_CODE"])'
@@ -106,7 +109,7 @@ jobs:
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "Android $TAG" --notes-file "$RUNNER_TEMP/changelog.txt" --draft
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" \
-            app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/manifest.json"
+            app/build/outputs/apk/release/*.apk "$RUNNER_TEMP/manifest.json"
           gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
 
       - name: Remove signing key

@@ -76,6 +76,19 @@ android {
       signingConfig = signingConfigs.getByName("debugConfig")
     }
   }
+  // Publish a universal APK for older updaters and one APK per CPU architecture.
+  // The per-ABI APKs keep the same features and version code, but avoid shipping
+  // native runtimes for processors that the device cannot use.
+  splits {
+    abi {
+      // Keep local/debug builds unchanged; release CI opts in explicitly.
+      isEnable = providers.gradleProperty("splitReleaseApks").map { it.toBoolean() }.getOrElse(false)
+      reset()
+      include("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+      isUniversalApk = true
+    }
+  }
+
   compileOptions {
     sourceCompatibility = JavaVersion.VERSION_11
     targetCompatibility = JavaVersion.VERSION_11
