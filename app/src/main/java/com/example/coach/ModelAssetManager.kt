@@ -74,7 +74,7 @@ class ModelAssetManager(
         ManagedModelSpec(
             id = "lfm3_litertlm",
             title = "LiquidAI LFM3-1.7B (LiteRT-LM)",
-            subtitle = "Primary GPU OpenCL / CPU 4-bit quantized local Chess Coach runtime",
+            subtitle = "Model file only; this app does not run LiteRT-LM",
             category = ModelCategory.LLM_LITERT,
             fileName = "LFM3-1.7B-Q4.litertlm",
             downloadUrl = "https://huggingface.co/LiquidAI/LFM3-1.7B/resolve/main/LFM3-1.7B-Q4.litertlm",
@@ -84,7 +84,7 @@ class ModelAssetManager(
         ManagedModelSpec(
             id = "lfm3_gguf_q4km",
             title = "LiquidAI LFM3-1.7B (GGUF Q4_K_M)",
-            subtitle = "Secondary Vulkan / ARM64 CPU quantization for llama.cpp backend",
+            subtitle = "Model file only; this app does not run GGUF models",
             category = ModelCategory.LLM_GGUF,
             fileName = "LFM3-1.7B-Q4_K_M.gguf",
             downloadUrl = "https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF/resolve/main/LFM3-1.7B-Q4_K_M.gguf",
@@ -94,7 +94,7 @@ class ModelAssetManager(
         ManagedModelSpec(
             id = "sherpa_kokoro_82m",
             title = "Sherpa-ONNX Kokoro-82M Neural Voice",
-            subtitle = "Multi-speaker high-fidelity offline neural TTS pack",
+            subtitle = "Voice archive only; this app uses Android system TTS",
             category = ModelCategory.TTS_SHERPA,
             fileName = "kokoro-en-v0_19.onnx",
             downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-en-v0_19.tar.bz2",
@@ -104,7 +104,7 @@ class ModelAssetManager(
         ManagedModelSpec(
             id = "sherpa_piper_lessac",
             title = "Sherpa-ONNX Piper Lessac (Fast)",
-            subtitle = "Ultra-low-latency streaming voice for bullet & blitz alerts",
+            subtitle = "Voice archive only; this app uses Android system TTS",
             category = ModelCategory.TTS_SHERPA,
             fileName = "vits-piper-en_US-lessac-medium.onnx",
             downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-lessac-medium.tar.bz2",

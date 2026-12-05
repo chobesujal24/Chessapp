@@ -42,7 +42,7 @@ data class ParsedUciInfo(
 )
 
 /**
- * A.C.A.S-aligned persistent streaming UCI WebSocket client.
+ * Persistent raw-UCI WebSocket client (not the upstream A.C.A.S JSON protocol).
  *
  * Maintains a single live WebSocket session per URL with proper `uci`/`uciok`,
  * diffed `setoption`, `isready`/`readyok` synchronization, `stop` cancellation
@@ -57,6 +57,19 @@ class PersistentUciWsClient(
         .build()
 ) {
     companion object {
+        internal fun variantOptionCommands(variant: ChessVariant, previous: ChessVariant?): List<String> = buildList {
+            // Fairy-Stockfish must be switched back to chess when leaving a variant.
+            if (variant != ChessVariant.STANDARD && variant != ChessVariant.CHESS960) {
+                add("setoption name UCI_Variant value ${variant.uciName}")
+            } else if (previous != null && previous != ChessVariant.STANDARD && previous != ChessVariant.CHESS960) {
+                add("setoption name UCI_Variant value chess")
+            }
+            add("setoption name UCI_Chess960 value ${variant == ChessVariant.CHESS960}")
+        }
+
+        internal fun contemptOptionCommand(current: Int, previous: Int): String? =
+            if (current != 0 || previous != 0) "setoption name Contempt value ${current.coerceIn(-100, 100)}" else null
+
         private val DEPTH_REGEX = Regex("\\bdepth\\s+(\\d+)")
         private val NODES_REGEX = Regex("\\bnodes\\s+(\\d+)")
         private val MULTIPV_REGEX = Regex("\\bmultipv\\s+(\\d+)")
@@ -169,6 +182,8 @@ class PersistentUciWsClient(
     private var activeSocket: WebSocket? = null
     private var activeUrl: String = ""
     private var lastAppliedOptionsKey: String = ""
+    private var lastAppliedVariant: ChessVariant? = null
+    private var lastAppliedContempt: Int = 0
 
     private var openDeferred: CompletableDeferred<Boolean>? = null
     private var uciOkDeferred: CompletableDeferred<Boolean>? = null
@@ -256,20 +271,16 @@ class PersistentUciWsClient(
             if (profile.limitStrength) {
                 socket.send("setoption name UCI_Elo value ${profile.uciElo.coerceIn(800, 3200)}")
             }
-            if (variant == ChessVariant.CHESS960) {
-                socket.send("setoption name UCI_Chess960 value true")
-            } else if (variant != ChessVariant.STANDARD) {
-                socket.send("setoption name UCI_Variant value ${variant.uciName}")
-            }
-            if (contemptCp != 0) {
-                socket.send("setoption name Contempt value ${contemptCp.coerceIn(-100, 100)}")
-            }
+            variantOptionCommands(variant, lastAppliedVariant).forEach { socket.send(it) }
+            contemptOptionCommand(contemptCp, lastAppliedContempt)?.let { socket.send(it) }
             profile.customUciOptions.forEach { (k, v) ->
                 if (k.isNotBlank() && v.isNotBlank()) {
                     socket.send("setoption name ${k.trim()} value ${v.trim()}")
                 }
             }
             lastAppliedOptionsKey = optKey
+            lastAppliedVariant = variant
+            lastAppliedContempt = contemptCp
         }
 
         val readySignal = CompletableDeferred<Boolean>()
@@ -315,15 +326,9 @@ class PersistentUciWsClient(
         )
 
         val ready = sessionMutex.withLock {
-            // Stop any prior in-flight search cleanly before issuing isready
-            synchronized(stateLock) {
-                val prev = currentSearch
-                if (prev != null) {
-                    currentSearch = null
-                    prev.completed.complete(Unit)
-                    activeSocket?.send("stop")
-                }
-            }
+            // isready can be answered while a search is still running. Reconnect instead
+            // of allowing a late bestmove from the old search to finish the new search.
+            if (synchronized(stateLock) { currentSearch != null }) resetSessionInternal()
 
             val ws = ensureReadySession(profile, pos.variant, contemptCp)
             if (ws == null) {
@@ -367,10 +372,7 @@ class PersistentUciWsClient(
                                 )
                             )
                         }
-                        currentSearch = null
-                        if (connectionState == UciWsConnectionState.SEARCHING) {
-                            connectionState = UciWsConnectionState.READY
-                        }
+                        resetSessionInternal()
                     }
                 }
             }
@@ -381,11 +383,8 @@ class PersistentUciWsClient(
             completionWaiter.cancel()
             synchronized(stateLock) {
                 if (currentSearch?.genId == myGen) {
-                    currentSearch = null
                     activeSocket?.send("stop")
-                    if (connectionState == UciWsConnectionState.SEARCHING) {
-                        connectionState = UciWsConnectionState.READY
-                    }
+                    resetSessionInternal()
                 }
             }
         }
@@ -409,6 +408,8 @@ class PersistentUciWsClient(
             activeSocket = null
             activeUrl = ""
             lastAppliedOptionsKey = ""
+            lastAppliedVariant = null
+            lastAppliedContempt = 0
             connectionState = UciWsConnectionState.DISCONNECTED
             runCatching { ws?.close(1000, "session_reset") }
             runCatching { ws?.cancel() }

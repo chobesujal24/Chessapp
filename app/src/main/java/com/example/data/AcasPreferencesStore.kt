@@ -343,7 +343,7 @@ data class AcasSettings(
             ),
             EngineProfile(
                 id = "acas_ws_server",
-                name = "External A.C.A.S Server (ws://)",
+                name = "External raw UCI server",
                 kind = EngineKind.EXTERNAL_WS,
                 enabled = false,
                 multiPv = 3,
@@ -354,7 +354,14 @@ data class AcasSettings(
                 threads = 4,
                 hashMb = 256,
                 moveTimeMs = 600,
-                wsUrl = "ws://127.0.0.1:8080"
+                wsUrl = ""
+            ),
+            EngineProfile(
+                id = "lichess_cloud_cache",
+                name = "Lichess cloud evaluation (cached)",
+                kind = EngineKind.LICHESS_CLOUD,
+                enabled = false,
+                multiPv = 3
             ),
             EngineProfile(
                 id = "wasm_lozza",
@@ -747,7 +754,8 @@ class AcasPreferencesStore(private val context: Context) {
                 list.add(
                     EngineProfile(
                         id = o.getString("id"),
-                        name = o.getString("name"),
+                        name = if (o.optString("id") == "acas_ws_server" && o.optString("name") == "External A.C.A.S Server (ws://)")
+                            "External raw UCI server" else o.getString("name"),
                         kind = kind,
                         enabled = o.optBoolean("enabled", true),
                         multiPv = o.optInt("multiPv", 3),
@@ -758,12 +766,17 @@ class AcasPreferencesStore(private val context: Context) {
                         threads = o.optInt("threads", 2),
                         hashMb = o.optInt("hashMb", 64),
                         moveTimeMs = o.optInt("moveTimeMs", 550),
-                        wsUrl = o.optString("wsUrl", "ws://127.0.0.1:8080"),
+                        wsUrl = o.optString("wsUrl", ""),
                         customUciOptions = customMap
                     )
                 )
             }
-            list.ifEmpty { AcasSettings.defaultEngineProfiles() }
+            if (list.isEmpty()) return AcasSettings.defaultEngineProfiles()
+            // Existing installs predate the optional cloud profile.
+            if (list.none { it.kind == EngineKind.LICHESS_CLOUD }) {
+                list.add(AcasSettings.defaultEngineProfiles().first { it.kind == EngineKind.LICHESS_CLOUD })
+            }
+            list
         } catch (_: Exception) {
             AcasSettings.defaultEngineProfiles()
         }

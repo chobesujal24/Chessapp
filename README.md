@@ -26,3 +26,11 @@ Each release contains `app-release.apk` and `manifest.json`. The manifest is gen
 ## Updating the phone
 
 In the currently installed app, open **Settings → Advanced → Custom Update Manifest URL** and paste the permanent URL above. Check for updates and choose **Download & Install**, allowing Android's install permission if requested. After updating, new versions use this URL by default (an existing custom URL may still override it). An in-place upgrade preserves app data when the application ID and signing certificate match and the new version code is higher; keep a backup of important data where possible.
+
+## Chess engines and AI runtimes
+
+The optional **Lichess cloud evaluation (cached)** profile uses the public endpoint `https://lichess.org/api/cloud-eval` for standard chess. Turn it on in AI Lab to send positions to Lichess. It returns previously cached evaluations only; a cache miss, unsupported variant, or connection failure falls back to the app's local search. It is disabled by default and is not the A.C.A.S server. Lichess asks clients to use this API for a few positions rather than bulk lookups: https://github.com/lichess-org/api/blob/master/doc/specs/tags/analysis/api-cloud-eval.yaml
+
+The separate external WebSocket profile expects a **raw UCI-over-WebSocket** service and has no default address. The upstream Psyyke/A.C.A.S desktop server is a different JSON-based protocol, listens on its own device's loopback interface, and cannot be substituted merely by entering its website or port. Connecting this app to that server would require a compatible adapter and a reachable deployment. For a raw service, enter its actual `wss://` address; `127.0.0.1` refers to the Android phone itself. Upstream server: https://github.com/Psyyke/A.C.A.S/tree/main/appServer
+
+This app does not currently include local LLM or Sherpa-ONNX inference runtimes. Imported model and voice files are stored but are not executed; the local coach is rule-based and voice uses Android system TTS. An enabled OpenAI-compatible endpoint or configured Gemini service can provide real remote inference.

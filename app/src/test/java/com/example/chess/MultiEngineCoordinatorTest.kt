@@ -164,4 +164,27 @@ class MultiEngineCoordinatorTest {
         assertTrue("Winning position should evaluate strongly positive for White", eval.scoreCpWhite > 500)
         coordinator.close()
     }
+    @Test
+    fun variantOptionsResetWhenReturningToStandardOr960() {
+        assertEquals(
+            listOf("setoption name UCI_Variant value chess", "setoption name UCI_Chess960 value false"),
+            PersistentUciWsClient.variantOptionCommands(ChessVariant.STANDARD, ChessVariant.ATOMIC)
+        )
+        assertEquals(
+            listOf("setoption name UCI_Chess960 value false"),
+            PersistentUciWsClient.variantOptionCommands(ChessVariant.STANDARD, ChessVariant.CHESS960)
+        )
+        assertEquals(
+            listOf("setoption name UCI_Variant value chess", "setoption name UCI_Chess960 value true"),
+            PersistentUciWsClient.variantOptionCommands(ChessVariant.CHESS960, ChessVariant.CRAZYHOUSE)
+        )
+    }
+
+    @Test
+    fun contemptIsResetWhenReturningToZero() {
+        assertEquals("setoption name Contempt value 0", PersistentUciWsClient.contemptOptionCommand(0, 35))
+        assertEquals("setoption name Contempt value -100", PersistentUciWsClient.contemptOptionCommand(-150, 0))
+        assertEquals(null, PersistentUciWsClient.contemptOptionCommand(0, 0))
+    }
+
 }

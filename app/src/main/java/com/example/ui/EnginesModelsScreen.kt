@@ -138,7 +138,7 @@ fun EnginesModelsScreen(
                 Column {
                     Text("AI Lab • Engines & LLMs", style = MaterialTheme.typography.titleLarge, color = theme.textPrimary)
                     Text(
-                        "Run Stockfish, Maia & External UCI alongside on-device LFM3 and Gemini models",
+                        "Local chess search, optional cloud cache, external UCI and AI endpoints",
                         style = MaterialTheme.typography.bodySmall,
                         color = theme.textSecondary
                     )
@@ -161,9 +161,9 @@ fun EnginesModelsScreen(
                 Icon(Icons.Filled.SmartToy, contentDescription = null, tint = theme.secondary, modifier = Modifier.size(22.dp))
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("On-Device LFM3-1.7B & Sherpa-ONNX", style = MaterialTheme.typography.titleLarge, color = theme.textPrimary)
+                    Text("Chess Coach & Voice", style = MaterialTheme.typography.titleLarge, color = theme.textPrimary)
                     Text(
-                        "Instant offline fallback & optional Gemini Cloud stay active",
+                        "Local coach is rule-based; model and Sherpa runtimes are not installed",
                         style = MaterialTheme.typography.bodySmall,
                         color = theme.textSecondary
                     )
@@ -397,7 +397,7 @@ fun EnginesModelsScreen(
                                 )
                             }
                             NeumorphicPill(
-                                label = if (isActive) "Active" else "Use",
+                                label = if (isActive) "Selected (not running)" else "Select file",
                                 selected = isActive,
                                 onClick = { viewModel.selectActiveLocalLlm(item.localPath, item.displayName) }
                             )
@@ -579,11 +579,21 @@ private fun EngineProfileCard(
                 modifier = Modifier.padding(top = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                if (profile.kind == EngineKind.LICHESS_CLOUD) {
+                    Text(
+                        "Optional: sends positions to https://lichess.org/api/cloud-eval. Cached standard positions only; misses use local search.",
+                        style = MaterialTheme.typography.bodySmall, color = theme.textSecondary
+                    )
+                }
                 if (profile.kind == EngineKind.EXTERNAL_WS) {
+                    Text(
+                        "Requires a raw UCI-over-WebSocket server, not the upstream A.C.A.S desktop server. Use wss:// for remote connections.",
+                        style = MaterialTheme.typography.bodySmall, color = theme.textSecondary
+                    )
                     GlassTextField(
                         value = profile.wsUrl,
                         onValueChange = { onUpdate(profile.copy(wsUrl = it)) },
-                        placeholder = "ws://127.0.0.1:8080 (A.C.A.S WebSocket)",
+                        placeholder = "wss://your-uci-server.example/engine",
                         modifier = Modifier.fillMaxWidth()
                     )
                 }

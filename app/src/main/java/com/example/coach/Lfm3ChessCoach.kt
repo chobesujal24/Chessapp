@@ -7,7 +7,6 @@ import com.example.data.LlmAdvancedConfig
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
-import java.io.File
 
 enum class CoachDetailLevel(val id: String, val displayName: String) {
     CONCISE("concise", "Concise"),
@@ -165,24 +164,8 @@ class Lfm3ChessCoach {
         detailLevel: CoachDetailLevel = CoachDetailLevel.BALANCED,
         llmConfig: LlmAdvancedConfig = LlmAdvancedConfig()
     ): Flow<CoachStreamChunk> = flow {
-        val activeFile = installedModelPath?.takeIf { it.isNotBlank() }?.let { File(it) }
-        val modelActive = activeFile != null && activeFile.exists()
-        val backendTag = llmConfig.hardwareBackend.uppercase()
-        val runtimeLabel = if (modelActive) {
-            val baseName = activeFile!!.nameWithoutExtension.take(26)
-            val ext = activeFile.extension.lowercase()
-            when (ext) {
-                "litertlm" -> "$baseName (LiteRT • $backendTag)"
-                "gguf" -> "$baseName (GGUF • $backendTag/${llmConfig.threads}T)"
-                "task" -> "$baseName (MediaPipe • $backendTag)"
-                "onnx" -> "$baseName (ONNX • $backendTag)"
-                "tflite" -> "$baseName (TFLite • $backendTag)"
-                "pte" -> "$baseName (ExecuTorch • $backendTag)"
-                else -> "$baseName (${ext.uppercase().ifBlank { "LOCAL" }} • $backendTag)"
-            }
-        } else {
-            "Tactical Offline Synth (Local LLM Ready)"
-        }
+        // Model files can be stored, but this build has no local inference runtime.
+        val runtimeLabel = "Offline rule-based coach (no local LLM runtime)"
 
         val sentences = synthesizePersonaSentences(payload, persona, detailLevel, llmConfig)
         val accumulated = StringBuilder()
@@ -211,10 +194,7 @@ class Lfm3ChessCoach {
         llmConfig: LlmAdvancedConfig = LlmAdvancedConfig()
     ): Pair<String, List<CoachToolAction>> {
         val q = question.lowercase()
-        val activeFile = installedModelPath?.takeIf { it.isNotBlank() }?.let { File(it) }
-        val modelActive = activeFile != null && activeFile.exists()
-        val modelShort = activeFile?.nameWithoutExtension?.take(20) ?: "Local LLM"
-        val prefix = if (modelActive) "[$modelShort • ${llmConfig.hardwareBackend}] " else ""
+        val prefix = ""
 
         if (payload == null) {
             return "${prefix}Load a live game or make a move on the Analysis Board so Stockfish can feed me structured engine metrics." to
