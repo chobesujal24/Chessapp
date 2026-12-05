@@ -41,9 +41,8 @@ jobs:
           import os
           from pathlib import Path
           lines = Path(os.environ['RUNNER_TEMP'], 'android-build.log').read_text(errors='replace').splitlines()
-          selected = [line for line in lines if any(word in line for word in ('e: ', 'error:', 'FAILURE:', 'What went wrong:', 'Execution failed', 'Could not ', ' FAILED', 'Exception:'))]
-          for line in selected[-9:]:
-              print('::error::' + line.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'))
+          output = "\n".join(lines[-80:])
+          print('::error::' + output.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'))
           PYCODE
           fi
           exit "$result"
