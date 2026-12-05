@@ -762,6 +762,14 @@ fun AnalysisStudioScreen(
                                 }
 
                                 val lines = if (isEvalFresh) studio.evaluation?.pvLines.orEmpty() else emptyList()
+                                if (lines.isNotEmpty()) {
+                                    Text(
+                                        text = "Analysis: ${studio.evaluation?.activeEngineNames?.joinToString().orEmpty()}" +
+                                            if (!studio.position.externalStateComplete) " · incomplete variant state" else "",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = cs.onSurfaceVariant
+                                    )
+                                }
                                 if (lines.isEmpty()) {
                                     Text(
                                         text = "Calculating lines…",

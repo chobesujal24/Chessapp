@@ -999,7 +999,7 @@ private fun EloEyeModule(viewModel: AcasMainViewModel) {
             Column {
                 Text("EloEye Performance Estimator", style = MaterialTheme.typography.titleMedium, color = theme.textPrimary)
                 Text(
-                    "Calibrated automated sparring against Maia-1100 to Maia-1900 tiers",
+                    "Heuristic sparring profiles; these are not Maia models or calibrated ratings",
                     style = MaterialTheme.typography.bodySmall,
                     color = theme.textSecondary
                 )
@@ -1012,7 +1012,7 @@ private fun EloEyeModule(viewModel: AcasMainViewModel) {
         ) {
             tiers.forEach { tier ->
                 NeumorphicPill(
-                    label = "Maia $tier",
+                    label = "Heuristic $tier",
                     selected = selectedTier == tier,
                     accent = theme.accentBright,
                     onClick = { selectedTier = tier }
@@ -1069,7 +1069,7 @@ private fun EloEyeModule(viewModel: AcasMainViewModel) {
                 Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = runTint)
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    if (runState.isRunning) "Benchmarking..." else "Run EloEye Benchmark vs Maia-$selectedTier",
+                    if (runState.isRunning) "Benchmarking..." else "Run heuristic benchmark ($selectedTier)",
                     color = runTint,
                     fontWeight = FontWeight.Bold
                 )
@@ -1097,7 +1097,7 @@ private fun EloEyeModule(viewModel: AcasMainViewModel) {
                 contentPadding = PaddingValues(14.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text("Est. ${s.estimatedElo} ELO (vs Maia ${s.benchmarkTierElo})", style = MaterialTheme.typography.titleSmall, color = theme.accentBright)
+                Text("Heuristic score ${s.estimatedElo} (tier ${s.benchmarkTierElo}; not a rating)", style = MaterialTheme.typography.titleSmall, color = theme.accentBright)
                 Text("Accuracy ${s.accuracyPct}% • ${s.movesTested} moves • ${s.blunderCount} blunders", style = MaterialTheme.typography.bodySmall, color = theme.textSecondary)
             }
         }
@@ -1139,7 +1139,7 @@ private fun DoppelMaiaModule(viewModel: AcasMainViewModel) {
             modifier = Modifier.fillMaxWidth()
         )
 
-        NeumorphicSliderRow("Target Maia ELO", "${targetElo.roundToInt()}", targetElo, 1100f..1900f, { targetElo = it }, accent = theme.tertiary)
+        NeumorphicSliderRow("Heuristic target", "${targetElo.roundToInt()}", targetElo, 1100f..1900f, { targetElo = it }, accent = theme.tertiary)
         NeumorphicSliderRow("Aggression", "${(aggression * 100).roundToInt()}%", aggression, 0f..1f, { aggression = it }, accent = theme.tertiary)
         NeumorphicSliderRow("Tactical Sharpness", "${(sharpness * 100).roundToInt()}%", sharpness, 0f..1f, { sharpness = it }, accent = theme.tertiary)
         NeumorphicSliderRow("Risk Appetite", "${(risk * 100).roundToInt()}%", risk, 0f..1f, { risk = it }, accent = theme.tertiary)
@@ -1203,7 +1203,7 @@ private fun DoppelMaiaModule(viewModel: AcasMainViewModel) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(p.name, style = MaterialTheme.typography.titleSmall, color = if (p.isActive) theme.accentBright else theme.textPrimary)
                     Text(
-                        "Maia ${p.targetElo} • Aggr ${(p.aggression * 100).toInt()}% • Sharp ${(p.tacticalSharpness * 100).toInt()}%",
+                        "Heuristic ${p.targetElo} • Aggr ${(p.aggression * 100).toInt()}% • Sharp ${(p.tacticalSharpness * 100).toInt()}%",
                         style = MaterialTheme.typography.bodySmall,
                         color = theme.textSecondary
                     )

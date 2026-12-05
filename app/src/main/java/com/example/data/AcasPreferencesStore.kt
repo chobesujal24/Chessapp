@@ -301,7 +301,7 @@ data class AcasSettings(
         fun defaultEngineProfiles(): List<EngineProfile> = listOf(
             EngineProfile(
                 id = "stockfish_arm64",
-                name = "Stockfish 19 Max (Local UCI)",
+                name = "Stockfish 18 (local)",
                 kind = EngineKind.NATIVE_STOCKFISH_UCI,
                 enabled = true,
                 multiPv = 3,
@@ -315,7 +315,7 @@ data class AcasSettings(
             ),
             EngineProfile(
                 id = "maia_human",
-                name = "Maia Human Predictor (1100–1900)",
+                name = "Human-style heuristic predictor",
                 kind = EngineKind.MAIA_HUMAN,
                 enabled = true,
                 multiPv = 1,
@@ -329,7 +329,7 @@ data class AcasSettings(
             ),
             EngineProfile(
                 id = "fairy_stockfish",
-                name = "Fairy-Stockfish Variants",
+                name = "Kotlin variant search",
                 kind = EngineKind.FAIRY_VARIANT,
                 enabled = true,
                 multiPv = 3,
@@ -365,7 +365,7 @@ data class AcasSettings(
             ),
             EngineProfile(
                 id = "wasm_lozza",
-                name = "WASM Fallback (ZeroFish/Lozza)",
+                name = "Kotlin fallback search",
                 kind = EngineKind.WASM_FALLBACK,
                 enabled = false,
                 multiPv = 2,
@@ -754,7 +754,11 @@ class AcasPreferencesStore(private val context: Context) {
                 list.add(
                     EngineProfile(
                         id = o.getString("id"),
-                        name = if (o.optString("id") == "acas_ws_server" && o.optString("name") == "External A.C.A.S Server (ws://)")
+                        name = if (o.optString("id") == "stockfish_arm64" && o.optString("name") == "Stockfish 19 Max (Local UCI)") "Stockfish 18 (local)"
+                        else if (o.optString("id") == "maia_human" && o.optString("name") == "Maia Human Predictor (1100–1900)") "Human-style heuristic predictor"
+                        else if (o.optString("id") == "fairy_stockfish" && o.optString("name") == "Fairy-Stockfish Variants") "Kotlin variant search"
+                        else if (o.optString("id") == "wasm_lozza" && o.optString("name") == "WASM Fallback (ZeroFish/Lozza)") "Kotlin fallback search"
+                        else if (o.optString("id") == "acas_ws_server" && o.optString("name") == "External A.C.A.S Server (ws://)")
                             "External raw UCI server" else o.getString("name"),
                         kind = kind,
                         enabled = o.optBoolean("enabled", true),

@@ -184,6 +184,7 @@ class PersistentUciWsClient(
     private var lastAppliedOptionsKey: String = ""
     private var lastAppliedVariant: ChessVariant? = null
     private var lastAppliedContempt: Int = 0
+    private val advertisedOptions = mutableMapOf<String, String>()
 
     private var openDeferred: CompletableDeferred<Boolean>? = null
     private var uciOkDeferred: CompletableDeferred<Boolean>? = null
@@ -260,6 +261,18 @@ class PersistentUciWsClient(
             ws
         }
 
+        // UCI engines silently ignore unknown options. Do not send variant positions
+        // unless the engine advertised the required option and variant value.
+        val supported = synchronized(stateLock) {
+            when (variant) {
+                ChessVariant.STANDARD -> true
+                ChessVariant.CHESS960 -> advertisedOptions.containsKey("uci_chess960")
+                else -> advertisedOptions["uci_variant"]?.split(Regex("\\s+"))
+                    ?.any { it.equals(variant.uciName, ignoreCase = true) } == true
+            }
+        }
+        if (!supported) return null
+
         // Apply UCI options only when changed
         val optKey = buildOptionsFingerprint(profile, variant, contemptCp)
         if (optKey != lastAppliedOptionsKey) {
@@ -309,8 +322,10 @@ class PersistentUciWsClient(
         pos: ChessPosition,
         profile: EngineProfile,
         moveBudgetMs: Int,
-        contemptCp: Int = 0
+        contemptCp: Int = 0,
+        positionHistory: List<ChessPosition> = emptyList()
     ): Flow<UciStreamSnapshot> = channelFlow {
+        if (!pos.externalStateComplete) return@channelFlow
         val myGen = searchGen.incrementAndGet()
         val legalMoves = ChessBoardEngine.generateLegalMoves(pos)
         if (legalMoves.isEmpty()) return@channelFlow
@@ -341,7 +356,9 @@ class PersistentUciWsClient(
                 }
                 val clampedBudget = moveBudgetMs.coerceIn(150, 15_000)
                 val clampedDepth = profile.depth.coerceIn(1, 30)
-                ws.send("position fen ${pos.toFen()}")
+                val history = UciPositionHistory.from(pos, positionHistory)
+                val moves = if (history.moves.isEmpty()) "" else " moves ${history.moves.joinToString(" ")}"
+                ws.send("position fen ${history.rootFen}$moves")
                 ws.send("go movetime $clampedBudget depth $clampedDepth")
                 true
             }
@@ -410,6 +427,7 @@ class PersistentUciWsClient(
             lastAppliedOptionsKey = ""
             lastAppliedVariant = null
             lastAppliedContempt = 0
+            advertisedOptions.clear()
             connectionState = UciWsConnectionState.DISCONNECTED
             runCatching { ws?.close(1000, "session_reset") }
             runCatching { ws?.cancel() }
@@ -430,6 +448,12 @@ class PersistentUciWsClient(
                 val line = rawLine.trim()
                 if (line.isEmpty()) continue
                 when {
+                    line.startsWith("option name ") -> synchronized(stateLock) {
+                        if (webSocket === activeSocket) {
+                            val name = line.substringAfter("option name ").substringBefore(" type ").trim().lowercase()
+                            advertisedOptions[name] = line
+                        }
+                    }
                     line == "uciok" -> synchronized(stateLock) {
                         if (webSocket === activeSocket) uciOkDeferred?.complete(true)
                     }

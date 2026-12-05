@@ -78,6 +78,11 @@ import com.example.ui.theme.PieceVisualStyle
 import com.example.update.AppUpdateManager
 import com.example.update.UpdateUiState
 import org.json.JSONObject
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -153,7 +158,7 @@ data class EloEyeRunState(
     val progressMoves: Int = 0,
     val totalMoves: Int = 8,
     val liveEstimatedElo: Int = 1520,
-    val statusLine: String = "Ready to spar against calibrated Maia tiers."
+    val statusLine: String = "Ready for a heuristic sparring benchmark."
 )
 
 enum class BoardWorkspaceMode(val label: String) {
@@ -283,6 +288,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     private var studioBotJob: Job? = null
     private var liveEvalJob: Job? = null
     private var coachStreamJob: Job? = null
+    private val coachQuestionMutex = Mutex()
     private var eloEyeJob: Job? = null
     private var gameReviewJob: Job? = null
     private var reviewVariationEvalJob: Job? = null
@@ -491,7 +497,11 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             if (fen.startsWith("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR")) {
                 livePositionHistory.clear()
             }
-            val historySnapshot = livePositionHistory.toList()
+            // A repeated analysis of the same observed FEN must not count the current
+            // position again as a previous occurrence.
+            val historySnapshot = livePositionHistory.toList().let {
+                if (it.lastOrNull()?.toFen() == fen) it.dropLast(1) else it
+            }
             if (livePositionHistory.lastOrNull()?.toFen() != fen) {
                 livePositionHistory.addLast(pos)
                 while (livePositionHistory.size > 80) livePositionHistory.removeFirst()
@@ -851,7 +861,10 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
 
         val selected = st.selectedSquare
         if (selected != null) {
-            val matching = legal.filter { it.from == selected && it.to == square && it.dropPiece == null }
+            val matching = legal.filter {
+                it.from == selected && it.dropPiece == null &&
+                    (it.to == square || (it.chess960Castle && it.castleRookFromFile == square.file && it.from.rank == square.rank))
+            }
             if (matching.isNotEmpty()) {
                 val hasPromoChoice = matching.size > 1 && matching.any { it.promotion != null }
                 if (hasPromoChoice && !settings.value.engineBoardTweaks.autoPromoteQueen) {
@@ -872,7 +885,9 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
 
         val piece = pos.pieceAt(square)
         if (piece != null && piece.color == pos.sideToMove) {
-            val targets = legal.filter { it.from == square && it.dropPiece == null }.map { it.to }.distinct()
+            val targets = legal.filter { it.from == square && it.dropPiece == null }.flatMap {
+                if (it.chess960Castle && it.castleRookFromFile != null) listOf(it.to, Square(it.castleRookFromFile, it.from.rank)) else listOf(it.to)
+            }.distinct()
             _studioState.update {
                 it.copy(selectedSquare = square, legalTargetsForSelected = targets, highlightedThreatSquare = null)
             }
@@ -893,7 +908,10 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             return false
         }
         val legal = ChessBoardEngine.generateLegalMoves(st.position)
-        val matching = legal.filter { it.from == from && it.to == to && it.dropPiece == null }
+        val matching = legal.filter {
+            it.from == from && it.dropPiece == null &&
+                (it.to == to || (it.chess960Castle && it.castleRookFromFile == to.file && it.from.rank == to.rank))
+        }
         if (matching.isEmpty()) return false
         val hasPromoChoice = matching.size > 1 && matching.any { it.promotion != null }
         if (hasPromoChoice && !settings.value.engineBoardTweaks.autoPromoteQueen) {
@@ -1133,6 +1151,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             if (cur.playMode == StudioPlayMode.ANALYZE || cur.gameResultText != null) return@launch
             if (cur.position.sideToMove == playerColor) return@launch
 
+            var strongEngineUnavailable = false
             val chosenMove: ChessMove? = withContext(Dispatchers.Default) {
                 val legal = ChessBoardEngine.generateLegalMoves(cur.position)
                 if (legal.isEmpty()) return@withContext null
@@ -1143,26 +1162,35 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                         name = bot.name,
                         kind = EngineKind.NATIVE_STOCKFISH_UCI,
                         enabled = true,
-                        multiPv = 2,
-                        depth = bot.searchDepth,
+                        multiPv = 1,
+                        depth = if (bot.rating >= 2300) 20 else bot.searchDepth.coerceAtLeast(8),
                         skillLevel = if (bot.rating >= 2300) 20 else 17,
-                        moveTimeMs = if (bot.rating >= 2300) 520 else 360
+                        moveTimeMs = if (bot.rating >= 2300) 1800 else 700
                     )
                     val eval = engineCoordinator.evaluatePosition(
                         pos = cur.position,
                         profiles = listOf(botProfile),
                         maiaConfig = bot.toMaiaConfig(),
-                        perspective = cur.position.sideToMove
+                        perspective = cur.position.sideToMove,
+                        positionHistory = cur.positionHistory
                     )
+                    if (bot.rating >= 2300 && "Stockfish 18 (local)" !in eval.activeEngineNames) {
+                        strongEngineUnavailable = true
+                        return@withContext null
+                    }
                     val uci = eval.pvLines.firstOrNull()?.movesUci?.firstOrNull()
-                    legal.firstOrNull { it.uci == uci } ?: legal.first()
+                    legal.firstOrNull { it.uci == uci }
                 } else {
                     engineCoordinator.predictMaiaHumanMove(cur.position, bot.toMaiaConfig())?.first ?: legal.first()
                 }
             }
 
             if (chosenMove == null) {
-                _studioState.update { it.copy(isBotThinking = false) }
+                _studioState.update {
+                    it.copy(isBotThinking = false, botStatusLine = if (strongEngineUnavailable)
+                        "Stockfish unavailable; strongest bot cannot move. Check device support or use another bot."
+                        else "No legal engine move available.")
+                }
                 return@launch
             }
 
@@ -1386,6 +1414,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                             publishHudTelemetry(payload, chunk.fullTextSoFar, persona, siteLabel, sourceEval)
                         }
                     }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
                 } catch (_: Exception) {
                     streamedAny = false
                 }
@@ -1409,6 +1439,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                             publishHudTelemetry(payload, chunk.fullTextSoFar, persona, siteLabel, sourceEval)
                         }
                     }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
                 } catch (_: Exception) {
                     // Automatically fall back to offline tactical synthesizer if offline or App Check unavailable
                     streamedAny = false
@@ -1483,6 +1515,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         }
 
         viewModelScope.launch {
+          coachQuestionMutex.withLock {
             val installedLlm = modelManager.findBestInstalledLlmPath(s.activeLfm3ModelPath)
             val useCustomApi = llmConfig.customApiEnabled &&
                 llmConfig.customApiBaseUrl.isNotBlank() &&
@@ -1529,6 +1562,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 suggestedTools = localTools
             }
 
+            currentCoroutineContext().ensureActive()
             val finalReply = replyText
             _coachMessages.update { msgs ->
                 (msgs + CoachMessage(
@@ -1551,6 +1585,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 )
             }
             suggestedTools.firstOrNull()?.let { executeCoachTool(it, silent = true) }
+          }
         }
     }
 
@@ -1602,7 +1637,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 val maia = _studioState.value.evaluation?.maiaPredictionSpoken
                     ?: _liveState.value.evaluation?.maiaPredictionSpoken
                     ?: "natural developing move"
-                _latestCoachAlert.value = "Maia human-like prediction: $maia."
+                _latestCoachAlert.value = "Human-style heuristic prediction: $maia."
             }
             CoachToolAction.TOGGLE_GHOST -> toggleGhostMode()
         }
@@ -2019,7 +2054,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 progressMoves = 0,
                 totalMoves = totalPlies,
                 liveEstimatedElo = tierElo,
-                statusLine = "Calibrating position against Maia-$tierElo..."
+                statusLine = "Running heuristic benchmark at tier $tierElo..."
             )
 
             var pos = ChessBoardEngine.initialPosition(ChessVariant.STANDARD)
@@ -2099,7 +2134,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 progressMoves = completedPlies,
                 totalMoves = totalPlies,
                 liveEstimatedElo = finalElo,
-                statusLine = "Benchmark complete: Est. $finalElo ELO ($finalAccuracy% accuracy vs Maia-$tierElo)."
+                statusLine = "Benchmark complete: Est. $finalElo ELO ($finalAccuracy% accuracy vs heuristic tier $tierElo)."
             )
             _statusBanner.value = "EloEye logged: $finalElo ELO"
         }
@@ -2140,7 +2175,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     fun activateDoppelMaia(id: Long) {
         viewModelScope.launch {
             repository.activateDoppelMaia(id)
-            _statusBanner.value = "Switched active Maia prediction personality"
+            _statusBanner.value = "Switched human-style prediction profile"
         }
     }
 

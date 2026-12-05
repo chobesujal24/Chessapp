@@ -15,7 +15,9 @@ data class ChessPosition(
     val whiteChecksGiven: Int = 0,
     val blackChecksGiven: Int = 0,
     val whitePocket: List<PieceType> = emptyList(),
-    val blackPocket: List<PieceType> = emptyList()
+    val blackPocket: List<PieceType> = emptyList(),
+    // False when an imported variant FEN omitted state that cannot be inferred.
+    val externalStateComplete: Boolean = true
 ) {
     fun pieceAt(sq: Square): Piece? = board[sq.index]
     fun pieceAt(file: Int, rank: Int): Piece? =
@@ -35,14 +37,25 @@ data class ChessPosition(
                         empty = 0
                     }
                     sb.append(p.fenChar())
+                    if (variant == ChessVariant.CRAZYHOUSE && p.promoted) sb.append('~')
                 }
             }
             if (empty > 0) sb.append(empty)
             if (rank > 0) sb.append('/')
         }
+        if (variant == ChessVariant.CRAZYHOUSE) {
+            sb.append('[')
+            whitePocket.forEach { sb.append(it.symbol.uppercaseChar()) }
+            blackPocket.forEach { sb.append(it.symbol) }
+            sb.append(']')
+        }
         sb.append(' ').append(sideToMove.fenChar())
         sb.append(' ').append(castlingRights.ifBlank { "-" })
         sb.append(' ').append(enPassantSquare?.algebraic ?: "-")
+        if (variant == ChessVariant.THREE_CHECK) {
+            sb.append(' ').append((3 - whiteChecksGiven).coerceIn(0, 3))
+                .append('+').append((3 - blackChecksGiven).coerceIn(0, 3))
+        }
         sb.append(' ').append(halfMoveClock)
         sb.append(' ').append(fullMoveNumber)
         return sb.toString()
@@ -57,7 +70,8 @@ data class ChessPosition(
             enPassantSquare == other.enPassantSquare &&
             variant == other.variant &&
             whiteChecksGiven == other.whiteChecksGiven &&
-            blackChecksGiven == other.blackChecksGiven
+            blackChecksGiven == other.blackChecksGiven &&
+            whitePocket == other.whitePocket && blackPocket == other.blackPocket
     }
 
     override fun hashCode(): Int {
@@ -79,6 +93,8 @@ object ChessBoardEngine {
             ChessVariant.HORDE -> HORDE_START_FEN
             ChessVariant.RACING_KINGS -> RACING_KINGS_START_FEN
             ChessVariant.CHESS960 -> generateChess960Fen()
+            ChessVariant.CRAZYHOUSE -> STANDARD_START_FEN.replace(" w ", "[] w ")
+            ChessVariant.THREE_CHECK -> STANDARD_START_FEN.replace(" - 0 1", " - 3+3 0 1")
             else -> STANDARD_START_FEN
         }
         return fromFen(fen, variant)
@@ -106,13 +122,17 @@ object ChessBoardEngine {
     fun fromFen(fen: String, variant: ChessVariant = ChessVariant.STANDARD): ChessPosition {
         val parts = fen.trim().split(Regex("\\s+"))
         val board = arrayOfNulls<Piece>(64)
-        val rows = parts.getOrNull(0)?.split('/') ?: emptyList()
+        val boardPart = parts.getOrNull(0).orEmpty()
+        val pocketPart = boardPart.substringAfter('[', "").substringBefore(']')
+        val rows = boardPart.substringBefore('[').split('/')
         for (rowIdx in rows.indices) {
             if (rowIdx >= 8) break
             val rank = 7 - rowIdx
             var file = 0
             for (ch in rows[rowIdx]) {
-                if (ch.isDigit()) {
+                if (ch == '~') {
+                    if (file > 0) board[rank * 8 + file - 1] = board[rank * 8 + file - 1]?.copy(promoted = true)
+                } else if (ch.isDigit()) {
                     file += ch - '0'
                 } else if (file < 8) {
                     val piece = Piece.fromFenChar(ch)
@@ -122,10 +142,14 @@ object ChessBoardEngine {
             }
         }
         val side = if (parts.getOrNull(1) == "b") PieceColor.BLACK else PieceColor.WHITE
-        val castling = parts.getOrNull(2)?.takeIf { it != "-" } ?: ""
+        val rawCastling = parts.getOrNull(2)?.takeIf { it != "-" } ?: ""
+        // Preserve the original Chess960 rook files even if another rook is promoted later.
+        val castling = if (variant == ChessVariant.CHESS960) normalize960Rights(rawCastling, board) else rawCastling
         val ep = parts.getOrNull(3)?.takeIf { it != "-" }?.let { Square.fromAlgebraic(it) }
-        val half = parts.getOrNull(4)?.toIntOrNull() ?: 0
-        val full = parts.getOrNull(5)?.toIntOrNull() ?: 1
+        val hasCheckCounts = variant == ChessVariant.THREE_CHECK && parts.getOrNull(4)?.contains('+') == true
+        val counts = if (hasCheckCounts) parts[4].split('+') else emptyList()
+        val half = parts.getOrNull(if (hasCheckCounts) 5 else 4)?.toIntOrNull() ?: 0
+        val full = parts.getOrNull(if (hasCheckCounts) 6 else 5)?.toIntOrNull() ?: 1
         return ChessPosition(
             board = board,
             sideToMove = side,
@@ -133,8 +157,49 @@ object ChessBoardEngine {
             enPassantSquare = ep,
             halfMoveClock = half,
             fullMoveNumber = full,
-            variant = variant
+            variant = variant,
+            whiteChecksGiven = counts.getOrNull(0)?.toIntOrNull()?.let { (3 - it).coerceIn(0, 3) } ?: 0,
+            blackChecksGiven = counts.getOrNull(1)?.toIntOrNull()?.let { (3 - it).coerceIn(0, 3) } ?: 0,
+            whitePocket = pocketPart.filter { it.isUpperCase() }.mapNotNull { PieceType.fromChar(it) },
+            blackPocket = pocketPart.filter { it.isLowerCase() }.mapNotNull { PieceType.fromChar(it) },
+            externalStateComplete = when (variant) {
+                ChessVariant.CRAZYHOUSE -> '[' in boardPart && boardPart.endsWith(']')
+                ChessVariant.THREE_CHECK -> counts.size == 2 && counts.all { it.toIntOrNull() in 0..3 }
+                else -> true
+            }
         )
+    }
+
+    private fun normalize960Rights(rights: String, board: Array<Piece?>): String {
+        val result = StringBuilder()
+        for (flag in rights) {
+            if (flag !in "KQkq") {
+                if (flag in 'A'..'H' || flag in 'a'..'h') result.append(flag)
+                continue
+            }
+            val color = if (flag.isUpperCase()) PieceColor.WHITE else PieceColor.BLACK
+            val rank = if (color == PieceColor.WHITE) 0 else 7
+            val kingFile = (0..7).firstOrNull { board[rank * 8 + it] == Piece(color, PieceType.KING) } ?: continue
+            val kingside = flag == 'K' || flag == 'k'
+            val files = if (kingside) (7 downTo kingFile + 1).toList() else (0 until kingFile).toList()
+            val rookFile = files.firstOrNull { board[rank * 8 + it] == Piece(color, PieceType.ROOK) } ?: continue
+            result.append(if (color == PieceColor.WHITE) 'A' + rookFile else 'a' + rookFile)
+        }
+        return result.toString()
+    }
+
+    private fun castleRookFile(pos: ChessPosition, color: PieceColor, kingFile: Int, kingside: Boolean): Int? {
+        val rank = if (color == PieceColor.WHITE) 0 else 7
+        if (pos.variant != ChessVariant.CHESS960) {
+            val flag = if (color == PieceColor.WHITE) { if (kingside) 'K' else 'Q' } else { if (kingside) 'k' else 'q' }
+            val file = if (kingside) 7 else 0
+            return file.takeIf { flag in pos.castlingRights && pos.pieceAt(file, rank) == Piece(color, PieceType.ROOK) }
+        }
+        return (0..7).firstOrNull { file ->
+            val flag = if (color == PieceColor.WHITE) 'A' + file else 'a' + file
+            flag in pos.castlingRights && (if (kingside) file > kingFile else file < kingFile) &&
+                pos.pieceAt(file, rank) == Piece(color, PieceType.ROOK)
+        }
     }
 
     fun generateLegalMoves(pos: ChessPosition): List<ChessMove> {
@@ -235,18 +300,9 @@ object ChessBoardEngine {
                     if (pos.variant != ChessVariant.ANTICHESS && pos.variant != ChessVariant.RACING_KINGS) {
                         val homeRank = if (side == PieceColor.WHITE) 0 else 7
                         if (from.rank == homeRank && !isKingInCheck(pos, side)) {
-                            val ksFlag = if (side == PieceColor.WHITE) 'K' else 'k'
-                            val qsFlag = if (side == PieceColor.WHITE) 'Q' else 'q'
-                            val is960 = pos.variant == ChessVariant.CHESS960
-
-                            if (pos.castlingRights.contains(ksFlag)) {
-                                val rookFile = if (!is960) {
-                                    if (from.file == 4 && pos.pieceAt(7, homeRank) == Piece(side, PieceType.ROOK)) 7 else -1
-                                } else {
-                                    (7 downTo from.file + 1).firstOrNull { f ->
-                                        pos.pieceAt(f, homeRank) == Piece(side, PieceType.ROOK)
-                                    } ?: -1
-                                }
+                            val kingsideRook = castleRookFile(pos, side, from.file, true)
+                            if (kingsideRook != null) {
+                                val rookFile = kingsideRook
                                 if (rookFile != -1) {
                                     val kingTarget = 6
                                     val rookTarget = 5
@@ -265,21 +321,17 @@ object ChessBoardEngine {
                                                 from = from,
                                                 to = Square(kingTarget, homeRank),
                                                 isCastle = true,
-                                                castleRookFromFile = rookFile
+                                                castleRookFromFile = rookFile,
+                                                chess960Castle = pos.variant == ChessVariant.CHESS960
                                             )
                                         )
                                     }
                                 }
                             }
 
-                            if (pos.castlingRights.contains(qsFlag)) {
-                                val rookFile = if (!is960) {
-                                    if (from.file == 4 && pos.pieceAt(0, homeRank) == Piece(side, PieceType.ROOK)) 0 else -1
-                                } else {
-                                    (0 until from.file).firstOrNull { f ->
-                                        pos.pieceAt(f, homeRank) == Piece(side, PieceType.ROOK)
-                                    } ?: -1
-                                }
+                            val queensideRook = castleRookFile(pos, side, from.file, false)
+                            if (queensideRook != null) {
+                                val rookFile = queensideRook
                                 if (rookFile != -1) {
                                     val kingTarget = 2
                                     val rookTarget = 3
@@ -298,7 +350,8 @@ object ChessBoardEngine {
                                                 from = from,
                                                 to = Square(kingTarget, homeRank),
                                                 isCastle = true,
-                                                castleRookFromFile = rookFile
+                                                castleRookFromFile = rookFile,
+                                                chess960Castle = pos.variant == ChessVariant.CHESS960
                                             )
                                         )
                                     }
@@ -369,8 +422,10 @@ object ChessBoardEngine {
     }
 
     fun applyMove(pos: ChessPosition, move: ChessMove): ChessPosition? {
-        val legal = generateLegalMoves(pos).firstOrNull {
+        val candidates = generateLegalMoves(pos)
+        val legal = candidates.firstOrNull { it == move } ?: candidates.firstOrNull {
             it.from == move.from && it.to == move.to &&
+                (!move.isCastle || it.isCastle) &&
                 (move.promotion == null || it.promotion == move.promotion) &&
                 it.dropPiece == move.dropPiece
         } ?: return null
@@ -416,15 +471,16 @@ object ChessBoardEngine {
                     newHalf = 0
                 }
 
-                val placed = if (move.promotion != null) Piece(side, move.promotion) else moving
+                val placed = if (move.promotion != null) Piece(side, move.promotion, promoted = pos.variant == ChessVariant.CRAZYHOUSE) else moving
                 newBoard[move.to.index] = placed
 
                 val effectiveCaptured = captured ?: epCapturedPiece
                 if (effectiveCaptured != null) {
                     newHalf = 0
                     if (pos.variant == ChessVariant.CRAZYHOUSE && effectiveCaptured.type != PieceType.KING) {
-                        if (side == PieceColor.WHITE) whitePocket = whitePocket + effectiveCaptured.type
-                        else blackPocket = blackPocket + effectiveCaptured.type
+                        val capturedType = if (effectiveCaptured.promoted) PieceType.PAWN else effectiveCaptured.type
+                        if (side == PieceColor.WHITE) whitePocket = whitePocket + capturedType
+                        else blackPocket = blackPocket + capturedType
                     }
                     if (pos.variant == ChessVariant.ATOMIC) {
                         newBoard[move.to.index] = null
@@ -452,13 +508,24 @@ object ChessBoardEngine {
             }
 
             if (moving.type == PieceType.KING) {
-                newCastling = if (side == PieceColor.WHITE) newCastling.replace("K", "").replace("Q", "")
-                else newCastling.replace("k", "").replace("q", "")
+                newCastling = if (side == PieceColor.WHITE) newCastling.filterNot { it.isUpperCase() }
+                else newCastling.filterNot { it.isLowerCase() }
             }
-            if (move.from == Square(0, 0) || move.to == Square(0, 0)) newCastling = newCastling.replace("Q", "")
-            if (move.from == Square(7, 0) || move.to == Square(7, 0)) newCastling = newCastling.replace("K", "")
-            if (move.from == Square(0, 7) || move.to == Square(0, 7)) newCastling = newCastling.replace("q", "")
-            if (move.from == Square(7, 7) || move.to == Square(7, 7)) newCastling = newCastling.replace("k", "")
+            if (pos.variant == ChessVariant.CHESS960) {
+                // Rights belong to a specific original rook square, not a/h corners.
+                newCastling = newCastling.filter { flag ->
+                    val color = if (flag.isUpperCase()) PieceColor.WHITE else PieceColor.BLACK
+                    val file = flag.lowercaseChar() - 'a'
+                    val rank = if (color == PieceColor.WHITE) 0 else 7
+                    file in 0..7 && newBoard[rank * 8 + file] == Piece(color, PieceType.ROOK) &&
+                        !(moving.type == PieceType.ROOK && move.from == Square(file, rank))
+                }
+            } else {
+                if (move.from == Square(0, 0) || move.to == Square(0, 0)) newCastling = newCastling.replace("Q", "")
+                if (move.from == Square(7, 0) || move.to == Square(7, 0)) newCastling = newCastling.replace("K", "")
+                if (move.from == Square(0, 7) || move.to == Square(0, 7)) newCastling = newCastling.replace("q", "")
+                if (move.from == Square(7, 7) || move.to == Square(7, 7)) newCastling = newCastling.replace("k", "")
+            }
         }
 
         val nextPos = ChessPosition(
@@ -472,7 +539,8 @@ object ChessBoardEngine {
             whiteChecksGiven = pos.whiteChecksGiven,
             blackChecksGiven = pos.blackChecksGiven,
             whitePocket = whitePocket,
-            blackPocket = blackPocket
+            blackPocket = blackPocket,
+            externalStateComplete = pos.externalStateComplete
         )
         val gaveCheck = isKingInCheck(nextPos, side.opposite())
         return if (gaveCheck && pos.variant == ChessVariant.THREE_CHECK) {
@@ -863,8 +931,18 @@ object ChessBoardEngine {
     }
 
     private fun repetitionKey(pos: ChessPosition): String {
-        val parts = pos.toFen().split(' ')
-        return if (parts.size >= 4) "${parts[0]} ${parts[1]} ${parts[2]} ${parts[3]}" else pos.toFen()
+        // A non-capturable en-passant square does not change legal moves.
+        val ep = if (pos.enPassantSquare != null && generateLegalMoves(pos).any { it.isEnPassant }) {
+            pos.enPassantSquare.algebraic
+        } else "-"
+        val fenParts = pos.toFen().split(' ')
+        val boardAndPocket = if (pos.variant == ChessVariant.CRAZYHOUSE) {
+            val board = fenParts[0].substringBefore('[')
+            val pockets = fenParts[0].substringAfter('[', "").substringBefore(']').toCharArray().sorted().joinToString("")
+            "$board[$pockets]"
+        } else fenParts[0]
+        val checks = if (pos.variant == ChessVariant.THREE_CHECK) " ${pos.whiteChecksGiven}+${pos.blackChecksGiven}" else ""
+        return "$boardAndPocket ${pos.sideToMove} ${pos.castlingRights.toCharArray().sorted().joinToString("")} $ep$checks"
     }
 
     private fun isInsufficientMaterial(pos: ChessPosition): Boolean {

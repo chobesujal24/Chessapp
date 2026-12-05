@@ -38,7 +38,7 @@ enum class CoachToolAction(val id: String, val label: String) {
     HIGHLIGHT_BEST_ARROW("highlight_arrow", "Highlight Best"),
     SHOW_THREAT("show_threat", "Show Threat"),
     EXPLAIN_PV("explain_pv", "Explain PV"),
-    SHOW_MAIA_REPLY("show_maia", "Maia Reply"),
+    SHOW_MAIA_REPLY("show_maia", "Human-style Reply"),
     TOGGLE_GHOST("toggle_ghost", "Ghost Mode")
 }
 
@@ -215,7 +215,7 @@ class Lfm3ChessCoach {
             }
             q.contains("maia") || q.contains("human") || q.contains("reply") || q.contains("opponent") -> {
                 val reply = payload.maiaHumanPrediction.ifBlank { "a natural developing response" }
-                "${prefix}Maia predicts a human opponent will answer with $reply. Prepare your follow-up along ${payload.pvLineSpoken.take(3).joinToString(", then ")}." to
+                "${prefix}The human-style heuristic suggests the opponent may answer with $reply. Prepare your follow-up along ${payload.pvLineSpoken.take(3).joinToString(", then ")}." to
                     listOf(CoachToolAction.SHOW_MAIA_REPLY)
             }
             q.contains("line") || q.contains("pv") || q.contains("plan") || q.contains("why") -> {

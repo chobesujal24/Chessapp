@@ -138,7 +138,7 @@ fun EnginesModelsScreen(
                 Column {
                     Text("AI Lab • Engines & LLMs", style = MaterialTheme.typography.titleLarge, color = theme.textPrimary)
                     Text(
-                        "Local chess search, optional cloud cache, external UCI and AI endpoints",
+                        "Stockfish 18 requires a supported device; other variants and failures use Kotlin search. External UCI and cloud cache are optional.",
                         style = MaterialTheme.typography.bodySmall,
                         color = theme.textSecondary
                     )

@@ -16,7 +16,7 @@ data class AcasLocaleBundle(
 
 object AcasI18n {
     val supportedLocales: List<AcasLocaleBundle> = listOf(
-        AcasLocaleBundle("en", "English", "Live", "Board", "AI Lab", "Tools", "Ghost", "Coach Ready", "Best Move", "Maia Reply", "Overlay"),
+        AcasLocaleBundle("en", "English", "Live", "Board", "AI Lab", "Tools", "Ghost", "Coach Ready", "Best Move", "Human-style reply", "Overlay"),
         AcasLocaleBundle("es", "Español", "En Vivo", "Tablero", "IA Lab", "Herram.", "Fantasma", "Entrenador", "Mejor Jugada", "Respuesta Maia", "Flotante"),
         AcasLocaleBundle("fr", "Français", "Direct", "Échiquier", "Lab IA", "Outils", "Fantôme", "Coach Prêt", "Meilleur Coup", "Réponse Maia", "Superp."),
         AcasLocaleBundle("de", "Deutsch", "Live", "Brett", "KI-Lab", "Tools", "Geist", "Coach Bereit", "Bester Zug", "Maia Zug", "Overlay"),
@@ -46,7 +46,7 @@ object AcasI18n {
         AcasLocaleBundle("he", "עברית", "חי", "לוח", "מעבדת AI", "כלים", "רוח", "מאמן", "מהלך מיטבי", "תחזית", "שכבה"),
         AcasLocaleBundle("fa", "فارسی", "زنده", "صفحه", "آزمایشگاه AI", "ابزارها", "شبح", "مربی", "بهترین حرکت", "پیش‌بینی", "شناور"),
         AcasLocaleBundle("bn", "বাংলা", "লাইভ", "বোর্ড", "AI ল্যাব", "টুলস", "ঘোস্ট", "কোচ", "সেরা চাল", "Maia চাল", "ওভারলে"),
-        AcasLocaleBundle("fil", "Filipino", "Live", "Board", "AI Lab", "Tools", "Ghost", "Coach", "Best Move", "Maia Reply", "Overlay")
+        AcasLocaleBundle("fil", "Filipino", "Live", "Board", "AI Lab", "Tools", "Ghost", "Coach", "Best Move", "Human-style reply", "Overlay")
     )
 
     fun bundleFor(code: String): AcasLocaleBundle =
