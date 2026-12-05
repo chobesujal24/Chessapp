@@ -34,7 +34,8 @@ enum class PieceType(val symbol: Char, val valueCp: Int, val spokenName: String)
 @Immutable
 data class Piece(
     val color: PieceColor,
-    val type: PieceType
+    val type: PieceType,
+    val promoted: Boolean = false
 ) {
     fun fenChar(): Char = if (color == PieceColor.WHITE) type.symbol.uppercaseChar() else type.symbol
     fun unicodeGlyph(): String = when (color) {
@@ -91,11 +92,14 @@ data class ChessMove(
     val dropPiece: PieceType? = null,
     val isCastle: Boolean = false,
     val isEnPassant: Boolean = false,
-    val castleRookFromFile: Int? = null
+    val castleRookFromFile: Int? = null,
+    val chess960Castle: Boolean = false
 ) {
     val uci: String
         get() = if (dropPiece != null) {
             "${dropPiece.symbol.uppercaseChar()}@${to.algebraic}"
+        } else if (isCastle && chess960Castle && castleRookFromFile != null) {
+            "${from.algebraic}${('a' + castleRookFromFile)}${from.rank + 1}"
         } else {
             "${from.algebraic}${to.algebraic}${promotion?.symbol ?: ""}"
         }
@@ -239,10 +243,10 @@ data class EngineProfile(
 )
 
 enum class EngineKind(val displayName: String) {
-    NATIVE_STOCKFISH_UCI("Stockfish-Class (ARM64/Kotlin)"),
-    FAIRY_VARIANT("Fairy-Stockfish Variant"),
-    MAIA_HUMAN("Maia Human Predictor"),
-    WASM_FALLBACK("WASM Fallback (Lozza/ZeroFish)"),
+    NATIVE_STOCKFISH_UCI("Stockfish 18 (local)"),
+    FAIRY_VARIANT("Kotlin variant search"),
+    MAIA_HUMAN("Heuristic human-style predictor"),
+    WASM_FALLBACK("Kotlin fallback search"),
     EXTERNAL_WS("Raw UCI-over-WebSocket server"),
     LICHESS_CLOUD("Lichess cloud cache (standard chess)")
 }

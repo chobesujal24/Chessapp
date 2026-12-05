@@ -19,7 +19,7 @@ class AcasLocalRepository(private val dao: AcasDao) {
         if (dao.countDoppelProfiles() == 0) {
             dao.insertDoppelMaiaProfile(
                 DoppelMaiaProfileEntity(
-                    name = "Maia-1500 Club Tactician",
+                    name = "Heuristic 1500 Club Tactician",
                     targetElo = 1500,
                     aggression = 0.62f,
                     tacticalSharpness = 0.68f,
@@ -31,7 +31,7 @@ class AcasLocalRepository(private val dao: AcasDao) {
             )
             dao.insertDoppelMaiaProfile(
                 DoppelMaiaProfileEntity(
-                    name = "Maia-1900 Positional Grinder",
+                    name = "Heuristic 1900 Positional Grinder",
                     targetElo = 1900,
                     aggression = 0.42f,
                     tacticalSharpness = 0.85f,
@@ -43,7 +43,7 @@ class AcasLocalRepository(private val dao: AcasDao) {
             )
             dao.insertDoppelMaiaProfile(
                 DoppelMaiaProfileEntity(
-                    name = "Maia-1100 Rapid Gambiteer",
+                    name = "Heuristic 1100 Rapid Gambiteer",
                     targetElo = 1100,
                     aggression = 0.84f,
                     tacticalSharpness = 0.45f,

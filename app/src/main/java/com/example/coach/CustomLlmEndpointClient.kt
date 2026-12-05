@@ -2,6 +2,8 @@ package com.example.coach
 
 import com.example.chess.CoachPayload
 import com.example.data.LlmAdvancedConfig
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
@@ -10,6 +12,12 @@ import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.Response
+import java.io.IOException
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
@@ -42,7 +50,7 @@ class CustomLlmEndpointClient {
         modelName: String,
         apiKey: String
     ): Result<String> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableResult {
             val base = normalizeBaseUrl(baseUrl)
             require(base.startsWith("http://") || base.startsWith("https://")) {
                 "Base URL must start with http:// or https://"
@@ -70,18 +78,12 @@ class CustomLlmEndpointClient {
             if (apiKey.isNotBlank()) {
                 reqBuilder.header("Authorization", "Bearer ${apiKey.trim()}")
             }
-            client.newCall(reqBuilder.build()).execute().use { resp ->
-                val bodyStr = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) {
-                    throw IllegalStateException("HTTP ${resp.code}: ${bodyStr.take(120)}")
-                }
-                val content = extractChoiceText(bodyStr)
-                if (content.isBlank()) {
-                    "Connected to $modelName (HTTP ${resp.code})"
-                } else {
-                    "Connected to $modelName: \"${content.take(48)}\""
-                }
-            }
+            val (code, bodyStr) = executeRequest(reqBuilder.build())
+            if (code !in 200..299) throw IllegalStateException("HTTP $code: ${bodyStr.take(120)}")
+            val content = extractChoiceText(bodyStr)
+            if (content.isBlank()) "Connected to $modelName (HTTP $code)"
+            else "Connected to $modelName: \"${content.take(48)}\""
+
         }
     }
 
@@ -145,7 +147,7 @@ class CustomLlmEndpointClient {
         detailLevel: CoachDetailLevel,
         llmConfig: LlmAdvancedConfig
     ): Result<Pair<String, String>> = withContext(Dispatchers.IO) {
-        runCatching {
+        cancellableResult {
             val systemPrompt = buildString {
                 append(persona.systemPrompt)
                 if (llmConfig.customSystemPrompt.isNotBlank()) {
@@ -173,7 +175,7 @@ class CustomLlmEndpointClient {
         }
     }
 
-    private fun callChatCompletion(
+    private suspend fun callChatCompletion(
         systemPrompt: String,
         userPrompt: String,
         llmConfig: LlmAdvancedConfig
@@ -210,15 +212,37 @@ class CustomLlmEndpointClient {
             reqBuilder.header("Authorization", "Bearer ${llmConfig.customApiKey.trim()}")
         }
 
-        client.newCall(reqBuilder.build()).execute().use { resp ->
-            val raw = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) {
-                throw IllegalStateException("Custom LLM HTTP ${resp.code}")
+        val (code, raw) = executeRequest(reqBuilder.build())
+        if (code !in 200..299) throw IllegalStateException("Custom LLM HTTP $code")
+        val text = extractChoiceText(raw)
+        if (text.isBlank()) throw IllegalStateException("Empty Custom LLM response")
+        return text
+    }
+
+    private suspend fun executeRequest(request: Request): Pair<Int, String> = suspendCancellableCoroutine { continuation ->
+        val call = client.newCall(request)
+        continuation.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (continuation.isActive) continuation.resumeWithException(e)
             }
-            val text = extractChoiceText(raw)
-            if (text.isBlank()) throw IllegalStateException("Empty Custom LLM response")
-            return text
-        }
+            override fun onResponse(call: Call, response: Response) {
+                try {
+                    val result = response.use { it.code to it.body?.string().orEmpty() }
+                    if (continuation.isActive) continuation.resume(result)
+                } catch (e: IOException) {
+                    if (continuation.isActive) continuation.resumeWithException(e)
+                }
+            }
+        })
+    }
+
+    private suspend inline fun <T> cancellableResult(block: () -> T): Result<T> = try {
+        Result.success(block())
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (e: Exception) {
+        Result.failure(e)
     }
 
     private fun extractChoiceText(rawJson: String): String {

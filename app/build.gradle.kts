@@ -131,6 +131,8 @@ dependencies {
   // implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)
+  // Stockfish 18 (full NNUE), GPL-3.0. See THIRD_PARTY_NOTICES.md.
+  implementation("fr.axl-lvy:stockfish-multiplatform:0.1.0")
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)

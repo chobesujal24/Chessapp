@@ -146,7 +146,7 @@ class MultiEngineCoordinatorTest {
             EngineProfile(
                 id = "sf_local",
                 name = "Stockfish-UCI (Local)",
-                kind = EngineKind.NATIVE_STOCKFISH_UCI,
+                kind = EngineKind.FAIRY_VARIANT,
                 enabled = true,
                 multiPv = 1,
                 depth = 2,
@@ -156,7 +156,7 @@ class MultiEngineCoordinatorTest {
         val eval = coordinator.evaluatePosition(
             pos = pos,
             profiles = profiles,
-            positionHistory = listOf(repeatedPos)
+            positionHistory = listOf(repeatedPos, repeatedPos)
         )
         val bestUci = eval.pvLines.firstOrNull()?.movesUci?.firstOrNull()
         assertNotNull(bestUci)

@@ -208,7 +208,7 @@ fun OnboardingScreen(
                         color = cs.onSurface
                     )
                     Text(
-                        text = "Analyze with Stockfish, Fairy-Stockfish, and Maia, or import your own local GGUF/ONNX weights and OpenAI-compatible endpoints.",
+                        text = "Analyze with local chess search or a configured external engine, and connect an OpenAI-compatible coach endpoint. Imported model files are stored but not run locally.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = cs.onSurfaceVariant
                     )
