@@ -1,7 +1,15 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
 import java.io.File
 import java.net.URI
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import org.gradle.api.DefaultTask
+import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.provider.Property
+import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.OutputFile
+import org.gradle.api.tasks.TaskAction
 
 plugins {
   alias(libs.plugins.android.application)
@@ -93,33 +101,59 @@ secrets {
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
 
-// Official Sherpa-ONNX Android runtime. Download at build time, never commit the
-// large prebuilt; verify the release asset before Gradle packages it.
-val sherpaRuntime = layout.buildDirectory.file("third-party/sherpa-onnx-1.12.18.aar")
-val prepareSherpaRuntime = tasks.register("prepareSherpaRuntime") {
-  outputs.file(sherpaRuntime)
-  doLast {
-    val out = sherpaRuntime.get().asFile
-    val expected = "9998dced35218ed333d75872a003ae5b9c8e5e6139c28b1aafb627b18bbb6361"
-    fun digest(file: File): String {
-      val md = MessageDigest.getInstance("SHA-256")
-      file.inputStream().use { input ->
-        val buf = ByteArray(64 * 1024)
-        while (true) { val n = input.read(buf); if (n < 0) break; md.update(buf, 0, n) }
-      }
-      return md.digest().joinToString("") { "%02x".format(it) }
-    }
-    if (!out.isFile || digest(out) != expected) {
+// A typed task keeps the action independent of the build script, so it can be
+// serialized by Gradle's configuration cache. The URL and digest are inputs:
+// changing either invalidates the task's up-to-date state.
+abstract class PrepareSherpaRuntime : DefaultTask() {
+  @get:Input
+  abstract val sourceUrl: Property<String>
+
+  @get:Input
+  abstract val expectedSha256: Property<String>
+
+  @get:OutputFile
+  abstract val outputFile: RegularFileProperty
+
+  @TaskAction
+  fun prepare() {
+    val out = outputFile.get().asFile
+    val expected = expectedSha256.get()
+    if (!out.isFile || sha256(out) != expected) {
       out.parentFile.mkdirs()
       val part = File(out.parentFile, out.name + ".part")
       try {
-        URI("https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.12.18/sherpa-onnx-static-link-onnxruntime-1.12.18.aar")
-          .toURL().openStream().use { input -> part.outputStream().use { input.copyTo(it) } }
-        check(digest(part) == expected) { "Sherpa runtime checksum mismatch" }
-        check(part.renameTo(out)) { "Could not install Sherpa runtime" }
-      } finally { part.delete() }
+        URI(sourceUrl.get()).toURL().openStream().use { input ->
+          part.outputStream().use { input.copyTo(it) }
+        }
+        check(sha256(part) == expected) { "Sherpa runtime checksum mismatch" }
+        Files.move(part.toPath(), out.toPath(), StandardCopyOption.REPLACE_EXISTING)
+      } finally {
+        part.delete()
+      }
     }
   }
+
+  private fun sha256(file: File): String {
+    val md = MessageDigest.getInstance("SHA-256")
+    file.inputStream().use { input ->
+      val buf = ByteArray(64 * 1024)
+      while (true) {
+        val n = input.read(buf)
+        if (n < 0) break
+        md.update(buf, 0, n)
+      }
+    }
+    return md.digest().joinToString("") { "%02x".format(it) }
+  }
+}
+
+// Official Sherpa-ONNX Android runtime. Download at build time, never commit the
+// large prebuilt; verify the release asset before Gradle packages it.
+val sherpaRuntime = layout.buildDirectory.file("third-party/sherpa-onnx-1.12.18.aar")
+val prepareSherpaRuntime = tasks.register<PrepareSherpaRuntime>("prepareSherpaRuntime") {
+  sourceUrl.set("https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.12.18/sherpa-onnx-static-link-onnxruntime-1.12.18.aar")
+  expectedSha256.set("9998dced35218ed333d75872a003ae5b9c8e5e6139c28b1aafb627b18bbb6361")
+  outputFile.set(sherpaRuntime)
 }
 
 // Some unused dependencies are commented out below instead of being removed.
