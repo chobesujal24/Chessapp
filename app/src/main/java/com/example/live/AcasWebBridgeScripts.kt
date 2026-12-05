@@ -702,6 +702,35 @@ object AcasWebBridgeScripts {
             window.__ACAS_DEBOUNCE__ = setTimeout(scanBoard, 120);
           }
 
+          function deriveEnPassantSquare(prevG, newG, prevBoardPart, newBoardPart, prevFen) {
+            if (prevBoardPart && prevBoardPart === newBoardPart && prevFen) {
+              const parts = prevFen.split(' ');
+              if (parts.length >= 4 && parts[3] && parts[3] !== '-') return parts[3];
+              return '-';
+            }
+            if (!prevG || !newG) return '-';
+            let diffs = 0;
+            let epCandidate = '-';
+            for (let r = 0; r < 8; r++) {
+              for (let f = 0; f < 8; f++) {
+                if (prevG[r][f] !== newG[r][f]) diffs++;
+              }
+            }
+            if (diffs !== 2) return '-';
+            for (let f = 0; f < 8; f++) {
+              const fileChar = String.fromCharCode(97 + f);
+              if (prevG[1][f] === 'P' && !newG[1][f] && !prevG[3][f] && newG[3][f] === 'P' && !newG[2][f]) {
+                epCandidate = fileChar + '3';
+                break;
+              }
+              if (prevG[6][f] === 'p' && !newG[6][f] && !prevG[4][f] && newG[4][f] === 'p' && !newG[5][f]) {
+                epCandidate = fileChar + '6';
+                break;
+              }
+            }
+            return epCandidate;
+          }
+
           function scanBoard() {
             const boardEl = (activeBoardEl && document.contains(activeBoardEl)) ? activeBoardEl : findBoardElement();
             if (!boardEl) {
@@ -735,7 +764,8 @@ object AcasWebBridgeScripts {
 
             const castling = deriveCastlingRights(grid);
             const stm = guessSideToMove(boardEl, grid, lastFenSent, boardPart, orientation);
-            const fullFen = boardPart + ' ' + stm + ' ' + castling + ' - 0 1';
+            const epSq = deriveEnPassantSquare(lastGrid, grid, lastBoardPart, boardPart, lastFenSent);
+            const fullFen = boardPart + ' ' + stm + ' ' + castling + ' ' + epSq + ' 0 1';
 
             if (fullFen !== lastFenSent || orientation !== lastOrientation) {
               lastFenSent = fullFen;

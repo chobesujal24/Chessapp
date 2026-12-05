@@ -1,14 +1,13 @@
 package com.example.chess
 
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.lastOrNull
 import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.Response
-import okhttp3.WebSocket
-import okhttp3.WebSocketListener
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import kotlin.math.exp
@@ -23,18 +22,35 @@ data class MaiaPersonalityConfig(
     val openingStyle: String = "Balanced"
 )
 
+data class StreamingEvalUpdate(
+    val evaluation: EngineEvaluation,
+    val isFinal: Boolean
+)
+
 class MultiEngineCoordinator(
-    private val okHttpClient: OkHttpClient = OkHttpClient.Builder()
+    okHttpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(3, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
+        .pingInterval(25, TimeUnit.SECONDS)
         .build()
 ) {
+    private val uciWsClient = PersistentUciWsClient(okHttpClient)
+
+    fun close() {
+        uciWsClient.close()
+    }
+
+    val wsConnectionState: UciWsConnectionState
+        get() = uciWsClient.connectionState
+
     companion object {
         private const val TT_SIZE = 1 shl 16 // 65,536 entries
         private const val TT_MASK = TT_SIZE - 1
         private const val TT_EXACT: Byte = 1
         private const val TT_LOWER: Byte = 2
         private const val TT_UPPER: Byte = 3
+        internal const val MATE_SCORE = 29_000
+        internal const val MATE_THRESHOLD = 25_000
 
         private val zobristPieces = LongArray(64 * 12).also { arr ->
             val rng = Random(0x5F19C4E55A1B2C3DL)
@@ -49,17 +65,48 @@ class MultiEngineCoordinator(
             val rng = Random(0x69A55A0123456789L)
             for (i in arr.indices) arr[i] = rng.nextLong()
         }
+        private val zobristVariant = LongArray(ChessVariant.entries.size).also { arr ->
+            val rng = Random(0x7A2B91C3405E1122L)
+            for (i in arr.indices) arr[i] = rng.nextLong()
+        }
+        private val zobristWhiteChecks = LongArray(4).also { arr ->
+            val rng = Random(0x3141592653589793L)
+            for (i in arr.indices) arr[i] = rng.nextLong()
+        }
+        private val zobristBlackChecks = LongArray(4).also { arr ->
+            val rng = Random(0x2718281828459045L)
+            for (i in arr.indices) arr[i] = rng.nextLong()
+        }
+        // [color (0..1) * 6 * 9 + pieceType (0..5) * 9 + count (0..8)]
+        private val zobristPocket = LongArray(2 * 6 * 9).also { arr ->
+            val rng = Random(0x5C0FFEE123456789L)
+            for (i in arr.indices) arr[i] = rng.nextLong()
+        }
+
+        internal fun toTtScore(score: Int, ply: Int): Int = when {
+            score > MATE_THRESHOLD -> score + ply
+            score < -MATE_THRESHOLD -> score - ply
+            else -> score
+        }
+
+        internal fun fromTtScore(ttScore: Int, ply: Int): Int = when {
+            ttScore > MATE_THRESHOLD -> ttScore - ply
+            ttScore < -MATE_THRESHOLD -> ttScore + ply
+            else -> ttScore
+        }
     }
 
     /**
-     * Per-evaluation isolated Stockfish-19 Max search context with Zobrist Transposition Table,
-     * 2-slot Killer Move table, and 64x64 History Heuristic table.
+     * Per-evaluation isolated search context with Zobrist Transposition Table,
+     * 2-slot Killer Move table, 64x64 History Heuristic table, and repetition tracking.
      */
     private class SearchContext(
         var nodes: Long = 0L,
         var deadlineMs: Long = Long.MAX_VALUE,
         var searchAborted: Boolean = false,
         val contemptCp: Int = 0,
+        val gameHistoryHashes: Set<Long> = emptySet(),
+        val searchPathHashes: HashSet<Long> = HashSet(32),
         val ttKeys: LongArray = LongArray(TT_SIZE),
         val ttScores: IntArray = IntArray(TT_SIZE),
         val ttDepths: ByteArray = ByteArray(TT_SIZE),
@@ -81,8 +128,8 @@ class MultiEngineCoordinator(
         return (m.from.index shl 10) or (m.to.index shl 4) or promo
     }
 
-    private fun computeZobristHash(pos: ChessPosition): Long {
-        var h = 0L
+    internal fun computeZobristHash(pos: ChessPosition): Long {
+        var h = zobristVariant[pos.variant.ordinal]
         for (sq in 0 until 64) {
             val p = pos.board[sq] ?: continue
             val typeIdx = when (p.type) {
@@ -104,16 +151,56 @@ class MultiEngineCoordinator(
         h = h xor zobristCastle[castleIdx]
         val epIdx = pos.enPassantSquare?.file?.let { it + 1 } ?: 0
         h = h xor zobristEpFile[epIdx]
+
+        if (pos.variant == ChessVariant.THREE_CHECK) {
+            h = h xor zobristWhiteChecks[pos.whiteChecksGiven.coerceIn(0, 3)]
+            h = h xor zobristBlackChecks[pos.blackChecksGiven.coerceIn(0, 3)]
+        }
+        if (pos.variant == ChessVariant.CRAZYHOUSE) {
+            if (pos.whitePocket.isNotEmpty()) {
+                val counts = IntArray(6)
+                for (pt in pos.whitePocket) counts[pieceTypeIndex(pt)]++
+                for (t in 0 until 6) {
+                    val c = counts[t].coerceIn(0, 8)
+                    if (c > 0) h = h xor zobristPocket[t * 9 + c]
+                }
+            }
+            if (pos.blackPocket.isNotEmpty()) {
+                val counts = IntArray(6)
+                for (pt in pos.blackPocket) counts[pieceTypeIndex(pt)]++
+                for (t in 0 until 6) {
+                    val c = counts[t].coerceIn(0, 8)
+                    if (c > 0) h = h xor zobristPocket[(6 + t) * 9 + c]
+                }
+            }
+        }
         return h
     }
 
-    private fun storeTt(ctx: SearchContext, key: Long, depth: Int, flag: Byte, score: Int, bestMoveCode: Int) {
+    private fun pieceTypeIndex(pt: PieceType): Int = when (pt) {
+        PieceType.PAWN -> 0
+        PieceType.KNIGHT -> 1
+        PieceType.BISHOP -> 2
+        PieceType.ROOK -> 3
+        PieceType.QUEEN -> 4
+        PieceType.KING -> 5
+    }
+
+    private fun storeTt(
+        ctx: SearchContext,
+        key: Long,
+        depth: Int,
+        flag: Byte,
+        score: Int,
+        ply: Int,
+        bestMoveCode: Int
+    ) {
         val idx = (key.toInt() and TT_MASK)
         if (ctx.ttFlags[idx].toInt() == 0 || depth >= ctx.ttDepths[idx].toInt() || ctx.ttKeys[idx] != key) {
             ctx.ttKeys[idx] = key
             ctx.ttDepths[idx] = depth.coerceIn(0, 127).toByte()
             ctx.ttFlags[idx] = flag
-            ctx.ttScores[idx] = score
+            ctx.ttScores[idx] = toTtScore(score, ply)
             if (bestMoveCode != 0) ctx.ttBestMoves[idx] = bestMoveCode
         }
     }
@@ -196,7 +283,15 @@ class MultiEngineCoordinator(
         -40, -30, -20, -15, -15, -20, -30, -40
     )
 
-    suspend fun evaluatePosition(
+    /**
+     * Progressive streaming evaluation API modeled after A.C.A.S's live UCI pipeline.
+     *
+     * If an External WebSocket UCI profile is enabled and reachable, streams progressive
+     * depth/MultiPV snapshots directly from the persistent WebSocket session and skips
+     * redundant local search. Otherwise, runs local iterative deepening and emits an
+     * update after every completed depth until the final depth or time budget completes.
+     */
+    fun evaluatePositionStream(
         pos: ChessPosition,
         profiles: List<EngineProfile>,
         maiaConfig: MaiaPersonalityConfig = MaiaPersonalityConfig(),
@@ -204,8 +299,9 @@ class MultiEngineCoordinator(
         perspective: PieceColor = pos.sideToMove,
         globalContemptCp: Int = 0,
         moveOverheadMs: Int = 40,
-        premoveSafetyThresholdCp: Int = 80
-    ): EngineEvaluation = withContext(Dispatchers.Default) {
+        premoveSafetyThresholdCp: Int = 80,
+        positionHistory: List<ChessPosition> = emptyList()
+    ): Flow<StreamingEvalUpdate> = flow {
         val enabled = profiles.filter { it.enabled }.ifEmpty {
             listOf(
                 EngineProfile(
@@ -223,68 +319,338 @@ class MultiEngineCoordinator(
 
         val wsProfile = enabled.firstOrNull { it.kind == EngineKind.EXTERNAL_WS }
         val maiaProfile = enabled.firstOrNull { it.kind == EngineKind.MAIA_HUMAN }
-
         val activeNames = enabled.map { it.name }
         val legal = ChessBoardEngine.generateLegalMoves(pos)
+        val heatmap = ChessBoardEngine.computeSquareControlHeatmap(pos, perspective)
 
         if (legal.isEmpty()) {
             val whiteScore = when (pos.variant) {
-                ChessVariant.ANTICHESS -> if (pos.sideToMove == PieceColor.WHITE) 29000 else -29000
+                ChessVariant.ANTICHESS -> if (pos.sideToMove == PieceColor.WHITE) MATE_SCORE else -MATE_SCORE
                 ChessVariant.HORDE -> {
                     val whitePieces = pos.board.count { it?.color == PieceColor.WHITE }
-                    if (whitePieces == 0) -29000
-                    else if (ChessBoardEngine.isKingInCheck(pos, PieceColor.BLACK)) 29000
+                    if (whitePieces == 0) -MATE_SCORE
+                    else if (ChessBoardEngine.isKingInCheck(pos, PieceColor.BLACK)) MATE_SCORE
                     else 0
                 }
                 else -> {
                     val inCheck = ChessBoardEngine.isKingInCheck(pos, pos.sideToMove)
                     if (inCheck) {
-                        if (pos.sideToMove == PieceColor.WHITE) -29000 else 29000
+                        if (pos.sideToMove == PieceColor.WHITE) -MATE_SCORE else MATE_SCORE
                     } else 0
                 }
             }
             val inCheck = pos.variant != ChessVariant.ANTICHESS && ChessBoardEngine.isKingInCheck(pos, pos.sideToMove)
-            return@withContext EngineEvaluation(
-                fen = pos.toFen(),
-                variant = pos.variant,
-                depth = 1,
-                nodesEvaluated = 1,
-                scoreCpWhite = whiteScore,
-                mateIn = if (inCheck) 0 else null,
-                squareControl = ChessBoardEngine.computeSquareControlHeatmap(pos, perspective),
-                activeEngineNames = activeNames
+            emit(
+                StreamingEvalUpdate(
+                    evaluation = EngineEvaluation(
+                        fen = pos.toFen(),
+                        variant = pos.variant,
+                        depth = 1,
+                        nodesEvaluated = 1,
+                        scoreCpWhite = whiteScore,
+                        mateIn = if (inCheck) 0 else null,
+                        squareControl = heatmap,
+                        activeEngineNames = activeNames
+                    ),
+                    isFinal = true
+                )
             )
+            return@flow
         }
 
-        val legalUciSet = legal.map { it.uci }.toHashSet()
-        val wsPvLines = if (wsProfile != null && wsProfile.wsUrl.startsWith("ws")) {
-            queryExternalWebSocketUci(pos, wsProfile).filter { pv ->
-                val first = pv.movesUci.firstOrNull()
-                first != null && first in legalUciSet
-            }
-        } else emptyList()
+        val bookMove = bookHitUci?.let { uci -> legal.firstOrNull { it.uci == uci } }
+        val clampedContempt = globalContemptCp.coerceIn(-100, 100)
+        val clampedPremoveThreshold = premoveSafetyThresholdCp.coerceIn(10, 300)
 
+        // 1. Prefer Persistent Streaming External UCI WebSocket when enabled & reachable
+        if (wsProfile != null && (wsProfile.wsUrl.startsWith("ws://") || wsProfile.wsUrl.startsWith("wss://"))) {
+            val wsBudget = (wsProfile.moveTimeMs.coerceIn(150, 15_000) - moveOverheadMs.coerceIn(0, 300))
+                .coerceAtLeast(120)
+            var lastWsSnapshot: UciStreamSnapshot? = null
+            var emittedFinalFromWs = false
+            val lightCtx = SearchContext(contemptCp = clampedContempt)
+
+            uciWsClient.streamSearch(
+                pos = pos,
+                profile = wsProfile,
+                moveBudgetMs = wsBudget,
+                contemptCp = clampedContempt
+            ).collect { snap ->
+                currentCoroutineContext().ensureActive()
+                if (snap.pvLines.isNotEmpty()) {
+                    lastWsSnapshot = snap
+                    val eval = buildEvaluationSnapshot(
+                        ctx = lightCtx,
+                        pos = pos,
+                        legal = legal,
+                        pvLines = snap.pvLines.take(wsProfile.multiPv.coerceIn(1, 5)),
+                        depth = snap.depth,
+                        nodes = snap.nodes,
+                        bookMove = bookMove,
+                        maiaProfile = maiaProfile,
+                        maiaConfig = maiaConfig,
+                        perspective = perspective,
+                        clampedPremoveThreshold = clampedPremoveThreshold,
+                        heatmap = heatmap,
+                        activeNames = activeNames,
+                        includeFullIntelligence = snap.isFinal
+                    )
+                    emit(StreamingEvalUpdate(evaluation = eval, isFinal = snap.isFinal))
+                    if (snap.isFinal) emittedFinalFromWs = true
+                }
+            }
+
+            if (emittedFinalFromWs) {
+                return@flow
+            }
+            val salvaged = lastWsSnapshot
+            if (salvaged != null && salvaged.pvLines.isNotEmpty()) {
+                val finalEval = buildEvaluationSnapshot(
+                    ctx = lightCtx,
+                    pos = pos,
+                    legal = legal,
+                    pvLines = salvaged.pvLines.take(wsProfile.multiPv.coerceIn(1, 5)),
+                    depth = salvaged.depth,
+                    nodes = salvaged.nodes,
+                    bookMove = bookMove,
+                    maiaProfile = maiaProfile,
+                    maiaConfig = maiaConfig,
+                    perspective = perspective,
+                    clampedPremoveThreshold = clampedPremoveThreshold,
+                    heatmap = heatmap,
+                    activeNames = activeNames,
+                    includeFullIntelligence = true
+                )
+                emit(StreamingEvalUpdate(evaluation = finalEval, isFinal = true))
+                return@flow
+            }
+            // External WS was unreachable or returned nothing -> fall through cleanly to local engine
+        }
+
+        // 2. Local Progressive Iterative Deepening Search
         val requestedDepth = primaryProfile.depth.coerceIn(1, 16)
         val multiPv = primaryProfile.multiPv.coerceIn(1, 5)
         val rawBudget = primaryProfile.moveTimeMs.coerceIn(150, 6000)
         val effectiveBudget = (rawBudget - moveOverheadMs.coerceIn(0, 300)).coerceAtLeast(120)
-        val clampedContempt = globalContemptCp.coerceIn(-100, 100)
-        val clampedPremoveThreshold = premoveSafetyThresholdCp.coerceIn(10, 300)
+
+        val rootHash = computeZobristHash(pos)
+        val historyHashes = HashSet<Long>(positionHistory.size)
+        for (hp in positionHistory) {
+            val hh = computeZobristHash(hp)
+            if (hh != rootHash) historyHashes.add(hh)
+        }
 
         val ctx = SearchContext(
             nodes = 0L,
             deadlineMs = System.currentTimeMillis() + effectiveBudget,
             searchAborted = false,
-            contemptCp = clampedContempt
+            contemptCp = clampedContempt,
+            gameHistoryHashes = historyHashes
         )
 
-        val (scoredMoves, completedDepth) = iterativeDeepeningRootSearch(ctx, pos, legal, requestedDepth, primaryProfile)
-        val sortedMoves = scoredMoves.sortedByDescending { it.second }
-        val bookMove = bookHitUci?.let { uci -> legal.firstOrNull { it.uci == uci } }
+        val maxDepth = resolveMaxDepth(primaryProfile, requestedDepth)
+        val noiseAmp = resolveNoiseAmp(primaryProfile)
 
+        // Depth 1 baseline (fast quiescence root pass)
+        val ordered = orderMoves(ctx, pos, legal, 0, 0)
+        var bestCompleted = ArrayList<Pair<ChessMove, Int>>(ordered.size)
+        for (move in ordered) {
+            currentCoroutineContext().ensureActive()
+            val next = ChessBoardEngine.applyMoveUnchecked(pos, move)
+            val score = -quiescenceNoAbort(ctx, next, -30000, 30000, 6)
+            bestCompleted.add(move to score)
+        }
+        bestCompleted.sortByDescending { it.second }
+        var completedDepth = 1
+        var emittedAtLeastOne = false
+
+        // Emit depth-1 progressive update if we're going deeper
+        if (maxDepth > 1 && System.currentTimeMillis() < ctx.deadlineMs) {
+            val d1Pvs = buildLocalPvLines(ctx, pos, bestCompleted, multiPv, primaryProfile.name, bookMove, pvLength = 4)
+            val d1Eval = buildEvaluationSnapshot(
+                ctx = ctx,
+                pos = pos,
+                legal = legal,
+                pvLines = d1Pvs,
+                depth = 1,
+                nodes = ctx.nodes,
+                bookMove = bookMove,
+                maiaProfile = maiaProfile,
+                maiaConfig = maiaConfig,
+                perspective = perspective,
+                clampedPremoveThreshold = clampedPremoveThreshold,
+                heatmap = heatmap,
+                activeNames = activeNames,
+                includeFullIntelligence = false
+            )
+            emit(StreamingEvalUpdate(evaluation = d1Eval, isFinal = false))
+            emittedAtLeastOne = true
+        }
+
+        for (d in 2..maxDepth) {
+            currentCoroutineContext().ensureActive()
+            if (System.currentTimeMillis() >= ctx.deadlineMs) break
+            ctx.searchAborted = false
+            ctx.searchPathHashes.clear()
+            ctx.searchPathHashes.add(rootHash)
+
+            val candidateMoves = bestCompleted.map { it.first }
+            val currentIter = ArrayList<Pair<ChessMove, Int>>(candidateMoves.size)
+            var alpha = -30000
+            val beta = 30000
+
+            for (idx in candidateMoves.indices) {
+                val move = candidateMoves[idx]
+                val next = ChessBoardEngine.applyMoveUnchecked(pos, move)
+                val score = if (idx < multiPv || alpha <= -29500) {
+                    -negamax(ctx, next, d - 1, -beta, -alpha, ply = 1, allowNullMove = true)
+                } else {
+                    var s = -negamax(ctx, next, d - 1, -alpha - 1, -alpha, ply = 1, allowNullMove = true)
+                    if (!ctx.searchAborted && s > alpha) {
+                        s = -negamax(ctx, next, d - 1, -beta, -alpha, ply = 1, allowNullMove = true)
+                    }
+                    s
+                }
+                if (ctx.searchAborted) break
+                currentIter.add(move to score)
+                if (currentIter.size >= multiPv) {
+                    val nthBest = currentIter.map { it.second }.sortedDescending()[multiPv - 1]
+                    if (nthBest > alpha) alpha = nthBest
+                }
+            }
+
+            if (!ctx.searchAborted && currentIter.size == candidateMoves.size) {
+                currentIter.sortByDescending { it.second }
+                bestCompleted = currentIter
+                completedDepth = d
+                storeTt(ctx, rootHash, d, TT_EXACT, bestCompleted.first().second, ply = 0, bestMoveCode = packMove(bestCompleted.first().first))
+
+                val foundForcedMate = abs(bestCompleted.first().second) > MATE_THRESHOLD
+                val isLastDepth = (d == maxDepth) || foundForcedMate || (System.currentTimeMillis() >= ctx.deadlineMs)
+                if (!isLastDepth) {
+                    val progPvs = buildLocalPvLines(ctx, pos, bestCompleted, multiPv, primaryProfile.name, bookMove, pvLength = 6)
+                    val progEval = buildEvaluationSnapshot(
+                        ctx = ctx,
+                        pos = pos,
+                        legal = legal,
+                        pvLines = progPvs,
+                        depth = completedDepth,
+                        nodes = ctx.nodes,
+                        bookMove = bookMove,
+                        maiaProfile = maiaProfile,
+                        maiaConfig = maiaConfig,
+                        perspective = perspective,
+                        clampedPremoveThreshold = clampedPremoveThreshold,
+                        heatmap = heatmap,
+                        activeNames = activeNames,
+                        includeFullIntelligence = false
+                    )
+                    emit(StreamingEvalUpdate(evaluation = progEval, isFinal = false))
+                    emittedAtLeastOne = true
+                }
+                if (foundForcedMate) break
+            } else {
+                // Never merge depth d and depth d-1 scores (prevents MultiPV ranking corruption).
+                // Only adopt currentIter if all MultiPV slots completed at depth d and found a forced mate.
+                if (currentIter.size >= multiPv) {
+                    val sortedPartial = currentIter.sortedByDescending { it.second }
+                    if (abs(sortedPartial.first().second) > MATE_THRESHOLD) {
+                        bestCompleted = ArrayList(sortedPartial)
+                        completedDepth = d
+                    }
+                }
+                break
+            }
+        }
+
+        val finalScored = if (noiseAmp > 0) {
+            bestCompleted.map { (m, s) -> m to (s + Random.nextInt(-noiseAmp, noiseAmp + 1)) }
+                .sortedByDescending { it.second }
+        } else {
+            bestCompleted
+        }
+
+        val finalPvs = buildLocalPvLines(ctx, pos, finalScored, multiPv, primaryProfile.name, bookMove, pvLength = 6)
+        val finalEval = buildEvaluationSnapshot(
+            ctx = ctx,
+            pos = pos,
+            legal = legal,
+            pvLines = finalPvs,
+            depth = completedDepth,
+            nodes = ctx.nodes,
+            bookMove = bookMove,
+            maiaProfile = maiaProfile,
+            maiaConfig = maiaConfig,
+            perspective = perspective,
+            clampedPremoveThreshold = clampedPremoveThreshold,
+            heatmap = heatmap,
+            activeNames = activeNames,
+            includeFullIntelligence = true
+        )
+        if (emittedAtLeastOne || finalPvs.isNotEmpty() || true) {
+            emit(StreamingEvalUpdate(evaluation = finalEval, isFinal = true))
+        }
+    }.flowOn(Dispatchers.Default)
+
+    suspend fun evaluatePosition(
+        pos: ChessPosition,
+        profiles: List<EngineProfile>,
+        maiaConfig: MaiaPersonalityConfig = MaiaPersonalityConfig(),
+        bookHitUci: String? = null,
+        perspective: PieceColor = pos.sideToMove,
+        globalContemptCp: Int = 0,
+        moveOverheadMs: Int = 40,
+        premoveSafetyThresholdCp: Int = 80,
+        positionHistory: List<ChessPosition> = emptyList()
+    ): EngineEvaluation {
+        val last = evaluatePositionStream(
+            pos = pos,
+            profiles = profiles,
+            maiaConfig = maiaConfig,
+            bookHitUci = bookHitUci,
+            perspective = perspective,
+            globalContemptCp = globalContemptCp,
+            moveOverheadMs = moveOverheadMs,
+            premoveSafetyThresholdCp = premoveSafetyThresholdCp,
+            positionHistory = positionHistory
+        ).lastOrNull()
+        return last?.evaluation ?: EngineEvaluation(
+            fen = pos.toFen(),
+            variant = pos.variant,
+            depth = 1,
+            nodesEvaluated = 0,
+            scoreCpWhite = 0,
+            activeEngineNames = profiles.filter { it.enabled }.map { it.name }
+        )
+    }
+
+    private fun resolveMaxDepth(profile: EngineProfile, requestedDepth: Int): Int = when {
+        profile.limitStrength && profile.uciElo < 1300 -> 1
+        profile.limitStrength && profile.uciElo < 1700 -> requestedDepth.coerceAtMost(2)
+        profile.limitStrength && profile.uciElo < 2100 -> requestedDepth.coerceAtMost(4)
+        profile.skillLevel < 6 -> 1
+        profile.skillLevel < 12 -> requestedDepth.coerceAtMost(3)
+        else -> requestedDepth.coerceIn(2, 16)
+    }
+
+    private fun resolveNoiseAmp(profile: EngineProfile): Int = when {
+        profile.limitStrength -> ((2500 - profile.uciElo).coerceAtLeast(0) / 18)
+        profile.skillLevel < 20 -> (20 - profile.skillLevel) * 10
+        else -> 0
+    }
+
+    private fun buildLocalPvLines(
+        ctx: SearchContext,
+        pos: ChessPosition,
+        sortedMoves: List<Pair<ChessMove, Int>>,
+        multiPv: Int,
+        sourceName: String,
+        bookMove: ChessMove?,
+        pvLength: Int
+    ): List<PvLine> {
         val localPvLines = sortedMoves.take(multiPv).mapIndexed { idx, (move, moverScoreCp) ->
             val whiteCp = if (pos.sideToMove == PieceColor.WHITE) moverScoreCp else -moverScoreCp
-            val pvMoves = extractTacticalPvLine(ctx, pos, move, 6)
+            val pvMoves = extractTacticalPvLine(ctx, pos, move, pvLength)
             val pvSans = mutableListOf<String>()
             val pvSpoken = mutableListOf<String>()
             var cur = pos
@@ -294,9 +660,9 @@ class MultiEngineCoordinator(
                 pvSpoken.add(ChessBoardEngine.sanToSpoken(san))
                 cur = ChessBoardEngine.applyMoveUnchecked(cur, pm)
             }
-            val mateIn = if (abs(moverScoreCp) > 25000) {
+            val mateIn = if (abs(moverScoreCp) > MATE_THRESHOLD) {
                 val sign = if (whiteCp > 0) 1 else -1
-                val pliesToMate = (29000 - abs(moverScoreCp)).coerceAtLeast(1)
+                val pliesToMate = (MATE_SCORE - abs(moverScoreCp)).coerceAtLeast(1)
                 sign * ((pliesToMate + 1) / 2).coerceAtLeast(1)
             } else null
 
@@ -308,7 +674,7 @@ class MultiEngineCoordinator(
                 movesSan = pvSans,
                 bestMoveSpoken = pvSpoken.firstOrNull() ?: move.uci,
                 pvSpoken = pvSpoken,
-                sourceEngine = primaryProfile.name
+                sourceEngine = sourceName
             )
         }.toMutableList()
 
@@ -338,17 +704,33 @@ class MultiEngineCoordinator(
                 localPvLines[i] = localPvLines[i].copy(rank = i + 1)
             }
         }
+        return localPvLines.take(multiPv)
+    }
 
-        val finalPvLines = if (wsPvLines.isNotEmpty()) wsPvLines else localPvLines.take(multiPv)
-        val topLine = finalPvLines.firstOrNull()
+    private fun buildEvaluationSnapshot(
+        ctx: SearchContext,
+        pos: ChessPosition,
+        legal: List<ChessMove>,
+        pvLines: List<PvLine>,
+        depth: Int,
+        nodes: Long,
+        bookMove: ChessMove?,
+        maiaProfile: EngineProfile?,
+        maiaConfig: MaiaPersonalityConfig,
+        perspective: PieceColor,
+        clampedPremoveThreshold: Int,
+        heatmap: Map<Int, SquareControlStatus>,
+        activeNames: List<String>,
+        includeFullIntelligence: Boolean
+    ): EngineEvaluation {
+        val topLine = pvLines.firstOrNull()
         val bestMoveObj = topLine?.movesUci?.firstOrNull()?.let { uci -> legal.firstOrNull { it.uci == uci } }
 
-        val maiaPrediction = if (maiaProfile != null || bestMoveObj != null) {
+        val maiaPrediction = if (includeFullIntelligence && (maiaProfile != null || bestMoveObj != null)) {
             val targetPos = if (bestMoveObj != null) ChessBoardEngine.applyMoveUnchecked(pos, bestMoveObj) else pos
             predictMaiaHumanMove(targetPos, maiaConfig)
         } else null
 
-        // A.C.A.S Opponent Reply & Premove Intelligence
         val isOwnTurn = pos.sideToMove == perspective
         var oppReplyUci: String? = null
         var oppReplySan: String? = null
@@ -362,7 +744,7 @@ class MultiEngineCoordinator(
         if (isOwnTurn) {
             oppReplyUci = topLine?.movesUci?.getOrNull(1) ?: maiaPrediction?.first?.uci
             oppReplySan = topLine?.movesSan?.getOrNull(1) ?: maiaPrediction?.second
-            if (bestMoveObj != null && oppReplyUci != null) {
+            if (includeFullIntelligence && bestMoveObj != null && oppReplyUci != null) {
                 val afterOwn = ChessBoardEngine.applyMoveUnchecked(pos, bestMoveObj)
                 val oppLegal = ChessBoardEngine.generateLegalMoves(afterOwn)
                 val oppMove = oppLegal.firstOrNull { it.uci == oppReplyUci }
@@ -403,7 +785,7 @@ class MultiEngineCoordinator(
         } else {
             oppReplyUci = topLine?.movesUci?.firstOrNull()
             oppReplySan = topLine?.movesSan?.firstOrNull()
-            if (bestMoveObj != null) {
+            if (includeFullIntelligence && bestMoveObj != null) {
                 val afterOpp = ChessBoardEngine.applyMoveUnchecked(pos, bestMoveObj)
                 val pmLegal = ChessBoardEngine.generateLegalMoves(afterOpp)
                 val pmMove = topLine?.movesUci?.getOrNull(1)?.let { u -> pmLegal.firstOrNull { it.uci == u } }
@@ -439,17 +821,20 @@ class MultiEngineCoordinator(
             }
         }
 
-        val (motifs, threat) = ChessBoardEngine.extractTacticalMotifs(pos, bestMoveObj)
-        val heatmap = ChessBoardEngine.computeSquareControlHeatmap(pos, perspective)
+        val (motifs, threat) = if (includeFullIntelligence) {
+            ChessBoardEngine.extractTacticalMotifs(pos, bestMoveObj)
+        } else {
+            emptyList<String>() to ""
+        }
 
-        EngineEvaluation(
+        return EngineEvaluation(
             fen = pos.toFen(),
             variant = pos.variant,
-            depth = completedDepth,
-            nodesEvaluated = ctx.nodes,
+            depth = depth,
+            nodesEvaluated = nodes,
             scoreCpWhite = topLine?.scoreCp ?: 0,
             mateIn = topLine?.mateIn,
-            pvLines = finalPvLines,
+            pvLines = pvLines,
             maiaPredictionUci = maiaPrediction?.first?.uci,
             maiaPredictionSan = maiaPrediction?.second,
             maiaPredictionSpoken = maiaPrediction?.second?.let { ChessBoardEngine.sanToSpoken(it) },
@@ -488,7 +873,6 @@ class MultiEngineCoordinator(
             if (isCheck) score += (45 * config.tacticalSharpness).toInt()
             if (isCenter) score += 18
             if (move.isCastle) score += (35 * (1f - config.riskAppetite)).toInt()
-            // Subtle opening style bias
             when (config.openingStyle.lowercase()) {
                 "gambit" -> if (isCapture || move.to.rank in 3..4) score += 14
                 "solid" -> if (move.isCastle || !isCapture) score += 10
@@ -521,94 +905,6 @@ class MultiEngineCoordinator(
         val chosen = scored[chosenIdx].first
         val san = ChessBoardEngine.moveToSan(pos, chosen)
         return Triple(chosen, san, probs[chosenIdx].coerceIn(0.18f, 0.94f))
-    }
-
-    private fun iterativeDeepeningRootSearch(
-        ctx: SearchContext,
-        pos: ChessPosition,
-        legal: List<ChessMove>,
-        requestedDepth: Int,
-        profile: EngineProfile
-    ): Pair<List<Pair<ChessMove, Int>>, Int> {
-        val maxDepth = when {
-            profile.limitStrength && profile.uciElo < 1300 -> 1
-            profile.limitStrength && profile.uciElo < 1700 -> requestedDepth.coerceAtMost(2)
-            profile.limitStrength && profile.uciElo < 2100 -> requestedDepth.coerceAtMost(4)
-            profile.skillLevel < 6 -> 1
-            profile.skillLevel < 12 -> requestedDepth.coerceAtMost(3)
-            else -> requestedDepth.coerceIn(2, 16)
-        }
-        val noiseAmp = when {
-            profile.limitStrength -> ((2500 - profile.uciElo).coerceAtLeast(0) / 18)
-            profile.skillLevel < 20 -> (20 - profile.skillLevel) * 10
-            else -> 0
-        }
-
-        val ordered = orderMoves(ctx, pos, legal, 0, 0)
-        var bestCompleted = ArrayList<Pair<ChessMove, Int>>(ordered.size)
-        for (move in ordered) {
-            val next = ChessBoardEngine.applyMoveUnchecked(pos, move)
-            val score = -quiescenceNoAbort(ctx, next, -30000, 30000, 6)
-            bestCompleted.add(move to score)
-        }
-        bestCompleted.sortByDescending { it.second }
-        var completedDepth = 1
-        val multiPvTarget = profile.multiPv.coerceIn(1, 5)
-
-        for (d in 2..maxDepth) {
-            if (System.currentTimeMillis() >= ctx.deadlineMs) break
-            ctx.searchAborted = false
-            val candidateMoves = bestCompleted.map { it.first }
-            val currentIter = ArrayList<Pair<ChessMove, Int>>(candidateMoves.size)
-
-            var alpha = -30000
-            val beta = 30000
-            for (idx in candidateMoves.indices) {
-                val move = candidateMoves[idx]
-                val next = ChessBoardEngine.applyMoveUnchecked(pos, move)
-                // Full-window search for top MultiPV slots, PVS null-window for remaining moves
-                val score = if (idx < multiPvTarget || alpha <= -29500) {
-                    -negamax(ctx, next, d - 1, -beta, -alpha, ply = 1, allowNullMove = true)
-                } else {
-                    var s = -negamax(ctx, next, d - 1, -alpha - 1, -alpha, ply = 1, allowNullMove = true)
-                    if (!ctx.searchAborted && s > alpha) {
-                        s = -negamax(ctx, next, d - 1, -beta, -alpha, ply = 1, allowNullMove = true)
-                    }
-                    s
-                }
-                if (ctx.searchAborted) break
-                currentIter.add(move to score)
-                // Keep alpha tight only after filling MultiPV candidates
-                if (currentIter.size >= multiPvTarget) {
-                    val nthBest = currentIter.map { it.second }.sortedDescending()[multiPvTarget - 1]
-                    if (nthBest > alpha) alpha = nthBest
-                }
-            }
-            if (!ctx.searchAborted && currentIter.size == candidateMoves.size) {
-                currentIter.sortByDescending { it.second }
-                bestCompleted = currentIter
-                completedDepth = d
-                val rootHash = computeZobristHash(pos)
-                storeTt(ctx, rootHash, d, TT_EXACT, bestCompleted.first().second, packMove(bestCompleted.first().first))
-                if (abs(bestCompleted.first().second) > 25000) break
-            } else {
-                // Salvage partial deep result if best move was proven stronger before timeout
-                if (currentIter.isNotEmpty() && currentIter.first().second > bestCompleted.first().second + 40) {
-                    val merged = LinkedHashMap<String, Pair<ChessMove, Int>>()
-                    currentIter.forEach { merged[it.first.uci] = it }
-                    bestCompleted.forEach { merged.putIfAbsent(it.first.uci, it) }
-                    bestCompleted = ArrayList(merged.values.sortedByDescending { it.second })
-                }
-                break
-            }
-        }
-
-        val finalScored = if (noiseAmp > 0) {
-            bestCompleted.map { (m, s) -> m to (s + Random.nextInt(-noiseAmp, noiseAmp + 1)) }
-        } else {
-            bestCompleted
-        }
-        return finalScored to completedDepth
     }
 
     private fun hasNonPawnMaterial(pos: ChessPosition, color: PieceColor): Boolean {
@@ -653,8 +949,15 @@ class MultiEngineCoordinator(
             if (bk?.rank == 7) return if (pos.sideToMove == PieceColor.BLACK) 28000 - ply else -28000 + ply
         }
 
+        val hash = computeZobristHash(pos)
+        // Repetition & 50-move draw detection (prevents winning sides from blundering into perpetual/threefold draw)
+        if (ply > 0) {
+            if (pos.halfMoveClock >= 100 || hash in ctx.gameHistoryHashes || hash in ctx.searchPathHashes) {
+                return -ctx.contemptCp
+            }
+        }
+
         val inCheck = pos.variant != ChessVariant.ANTICHESS && ChessBoardEngine.isKingInCheck(pos, pos.sideToMove)
-        // Check extension: never drop into quiescence while in check (up to ply 24)
         val depth = if (inCheck && ply < 24) depthInit + 1 else depthInit
 
         if (depth <= 0) {
@@ -665,14 +968,13 @@ class MultiEngineCoordinator(
         var beta = betaInit
         val origAlpha = alpha
 
-        // Transposition Table probe
-        val hash = computeZobristHash(pos)
+        // Transposition Table probe with root-ply mate normalization
         val ttIdx = hash.toInt() and TT_MASK
         var ttBestMoveCode = 0
         if (ctx.ttFlags[ttIdx].toInt() != 0 && ctx.ttKeys[ttIdx] == hash) {
             ttBestMoveCode = ctx.ttBestMoves[ttIdx]
             if (ctx.ttDepths[ttIdx].toInt() >= depth) {
-                val ttScore = ctx.ttScores[ttIdx]
+                val ttScore = fromTtScore(ctx.ttScores[ttIdx], ply)
                 when (ctx.ttFlags[ttIdx]) {
                     TT_EXACT -> return ttScore
                     TT_LOWER -> if (ttScore > alpha) alpha = ttScore
@@ -699,7 +1001,7 @@ class MultiEngineCoordinator(
             val reduction = if (depth >= 6) 3 else 2
             val nullScore = -negamax(ctx, nullPos, depth - 1 - reduction, -beta, -beta + 1, ply + 1, allowNullMove = false)
             if (ctx.searchAborted) return 0
-            if (nullScore >= beta && abs(nullScore) < 25000) {
+            if (nullScore >= beta && abs(nullScore) < MATE_THRESHOLD) {
                 return beta
             }
         }
@@ -709,61 +1011,65 @@ class MultiEngineCoordinator(
             if (pos.variant == ChessVariant.ANTICHESS) return 28000 - ply
             if (pos.variant == ChessVariant.HORDE) {
                 val whitePieces = pos.board.count { it?.color == PieceColor.WHITE }
-                if (whitePieces == 0) return if (pos.sideToMove == PieceColor.WHITE) -29000 + ply else 29000 - ply
+                if (whitePieces == 0) return if (pos.sideToMove == PieceColor.WHITE) -MATE_SCORE + ply else MATE_SCORE - ply
             }
-            return if (inCheck) -29000 + ply else -ctx.contemptCp
+            return if (inCheck) -MATE_SCORE + ply else -ctx.contemptCp
         }
 
         val ordered = orderMoves(ctx, pos, moves, ply, ttBestMoveCode)
         var best = -30000
         var bestMoveCode = 0
+        val addedPath = ctx.searchPathHashes.add(hash)
 
-        for (moveIdx in ordered.indices) {
-            val move = ordered[moveIdx]
-            val isCaptureOrPromo = pos.pieceAt(move.to) != null || move.isEnPassant || move.promotion != null
-            val next = ChessBoardEngine.applyMoveUnchecked(pos, move)
+        try {
+            for (moveIdx in ordered.indices) {
+                val move = ordered[moveIdx]
+                val isCaptureOrPromo = pos.pieceAt(move.to) != null || move.isEnPassant || move.promotion != null
+                val next = ChessBoardEngine.applyMoveUnchecked(pos, move)
 
-            val score: Int
-            if (moveIdx == 0) {
-                score = -negamax(ctx, next, depth - 1, -beta, -alpha, ply + 1, allowNullMove = true)
-            } else {
-                // Late Move Reductions (LMR) for quiet late moves
-                val doLmr = depth >= 3 && moveIdx >= 3 && !inCheck && !isCaptureOrPromo && !move.isCastle
-                val reducedDepth = if (doLmr) {
-                    val r = if (moveIdx >= 10 && depth >= 5) 2 else 1
-                    (depth - 1 - r).coerceAtLeast(1)
+                val score: Int
+                if (moveIdx == 0) {
+                    score = -negamax(ctx, next, depth - 1, -beta, -alpha, ply + 1, allowNullMove = true)
                 } else {
-                    depth - 1
-                }
-
-                var s = -negamax(ctx, next, reducedDepth, -alpha - 1, -alpha, ply + 1, allowNullMove = true)
-                if (!ctx.searchAborted && s > alpha && reducedDepth < depth - 1) {
-                    s = -negamax(ctx, next, depth - 1, -alpha - 1, -alpha, ply + 1, allowNullMove = true)
-                }
-                if (!ctx.searchAborted && s > alpha && s < beta) {
-                    s = -negamax(ctx, next, depth - 1, -beta, -alpha, ply + 1, allowNullMove = true)
-                }
-                score = s
-            }
-
-            if (ctx.searchAborted) return 0
-            if (score > best) {
-                best = score
-                bestMoveCode = packMove(move)
-            }
-            if (score > alpha) alpha = score
-            if (alpha >= beta) {
-                if (!isCaptureOrPromo && ply < ctx.killer1.size) {
-                    val code = packMove(move)
-                    if (ctx.killer1[ply] != code) {
-                        ctx.killer2[ply] = ctx.killer1[ply]
-                        ctx.killer1[ply] = code
+                    val doLmr = depth >= 3 && moveIdx >= 3 && !inCheck && !isCaptureOrPromo && !move.isCastle
+                    val reducedDepth = if (doLmr) {
+                        val r = if (moveIdx >= 10 && depth >= 5) 2 else 1
+                        (depth - 1 - r).coerceAtLeast(1)
+                    } else {
+                        depth - 1
                     }
-                    val hIdx = move.from.index * 64 + move.to.index
-                    ctx.history[hIdx] = (ctx.history[hIdx] + depth * depth).coerceAtMost(20000)
+
+                    var s = -negamax(ctx, next, reducedDepth, -alpha - 1, -alpha, ply + 1, allowNullMove = true)
+                    if (!ctx.searchAborted && s > alpha && reducedDepth < depth - 1) {
+                        s = -negamax(ctx, next, depth - 1, -alpha - 1, -alpha, ply + 1, allowNullMove = true)
+                    }
+                    if (!ctx.searchAborted && s > alpha && s < beta) {
+                        s = -negamax(ctx, next, depth - 1, -beta, -alpha, ply + 1, allowNullMove = true)
+                    }
+                    score = s
                 }
-                break
+
+                if (ctx.searchAborted) return 0
+                if (score > best) {
+                    best = score
+                    bestMoveCode = packMove(move)
+                }
+                if (score > alpha) alpha = score
+                if (alpha >= beta) {
+                    if (!isCaptureOrPromo && ply < ctx.killer1.size) {
+                        val code = packMove(move)
+                        if (ctx.killer1[ply] != code) {
+                            ctx.killer2[ply] = ctx.killer1[ply]
+                            ctx.killer1[ply] = code
+                        }
+                        val hIdx = move.from.index * 64 + move.to.index
+                        ctx.history[hIdx] = (ctx.history[hIdx] + depth * depth).coerceAtMost(20000)
+                    }
+                    break
+                }
             }
+        } finally {
+            if (addedPath) ctx.searchPathHashes.remove(hash)
         }
 
         val flag = when {
@@ -771,7 +1077,7 @@ class MultiEngineCoordinator(
             best >= beta -> TT_LOWER
             else -> TT_EXACT
         }
-        storeTt(ctx, hash, depth, flag, best, bestMoveCode)
+        storeTt(ctx, hash, depth, flag, best, ply, bestMoveCode)
         return best
     }
 
@@ -786,7 +1092,6 @@ class MultiEngineCoordinator(
         if (qDepth <= 0) return standPat
         var alpha = alphaInit
         if (standPat >= beta) return beta
-        // Delta pruning: if even winning a queen cannot raise alpha, prune
         if (pos.variant == ChessVariant.STANDARD && standPat + 980 < alpha) return alpha
         if (standPat > alpha) alpha = standPat
 
@@ -814,9 +1119,9 @@ class MultiEngineCoordinator(
             if (pos.variant == ChessVariant.ANTICHESS) return 28000
             if (pos.variant == ChessVariant.HORDE) {
                 val whitePieces = pos.board.count { it?.color == PieceColor.WHITE }
-                if (whitePieces == 0) return if (pos.sideToMove == PieceColor.WHITE) -29000 else 29000
+                if (whitePieces == 0) return if (pos.sideToMove == PieceColor.WHITE) -MATE_SCORE else MATE_SCORE
             }
-            return if (ChessBoardEngine.isKingInCheck(pos, pos.sideToMove)) -29000 else -ctx.contemptCp
+            return if (ChessBoardEngine.isKingInCheck(pos, pos.sideToMove)) -MATE_SCORE else -ctx.contemptCp
         }
         val standPat = staticEvaluate(pos, ctx.contemptCp)
         if (qDepth <= 0) return standPat
@@ -903,6 +1208,39 @@ class MultiEngineCoordinator(
         return line
     }
 
+    internal fun isPassedPawn(
+        pos: ChessPosition,
+        sq: Square,
+        color: PieceColor,
+        whitePawnMaskByFile: IntArray,
+        blackPawnMaskByFile: IntArray
+    ): Boolean {
+        if (pos.variant == ChessVariant.HORDE) return false
+        val startF = (sq.file - 1).coerceAtLeast(0)
+        val endF = (sq.file + 1).coerceAtMost(7)
+        return if (color == PieceColor.WHITE) {
+            val aheadMask = (0xFF shl (sq.rank + 1)) and 0xFF
+            var clear = true
+            for (f in startF..endF) {
+                if ((blackPawnMaskByFile[f] and aheadMask) != 0) {
+                    clear = false
+                    break
+                }
+            }
+            clear
+        } else {
+            val aheadMask = (1 shl sq.rank) - 1
+            var clear = true
+            for (f in startF..endF) {
+                if ((whitePawnMaskByFile[f] and aheadMask) != 0) {
+                    clear = false
+                    break
+                }
+            }
+            clear
+        }
+    }
+
     fun staticEvaluate(pos: ChessPosition, contemptCp: Int = 0): Int {
         var mgWhite = 0
         var egWhite = 0
@@ -912,8 +1250,8 @@ class MultiEngineCoordinator(
         var whiteHordePieces = 0
         val whitePawnFiles = IntArray(8)
         val blackPawnFiles = IntArray(8)
-        val whiteMaxPawnRank = IntArray(8) { -1 }
-        val blackMinPawnRank = IntArray(8) { 8 }
+        val whitePawnMaskByFile = IntArray(8)
+        val blackPawnMaskByFile = IntArray(8)
         var whiteKingSq: Square? = null
         var blackKingSq: Square? = null
 
@@ -928,10 +1266,10 @@ class MultiEngineCoordinator(
                 PieceType.PAWN -> {
                     if (p.color == PieceColor.WHITE) {
                         whitePawnFiles[file]++
-                        if (rank > whiteMaxPawnRank[file]) whiteMaxPawnRank[file] = rank
+                        whitePawnMaskByFile[file] = whitePawnMaskByFile[file] or (1 shl rank)
                     } else {
                         blackPawnFiles[file]++
-                        if (rank < blackMinPawnRank[file]) blackMinPawnRank[file] = rank
+                        blackPawnMaskByFile[file] = blackPawnMaskByFile[file] or (1 shl rank)
                     }
                 }
                 PieceType.KING -> {
@@ -961,39 +1299,18 @@ class MultiEngineCoordinator(
                     mgVal += pawnPst[pstIdx]
                     egVal += pawnPst[pstIdx] + (if (p.color == PieceColor.WHITE) sq.rank else (7 - sq.rank)) * 6
                     val ownFiles = if (p.color == PieceColor.WHITE) whitePawnFiles else blackPawnFiles
-                    val oppMinOrMax = if (p.color == PieceColor.WHITE) blackMinPawnRank else whiteMaxPawnRank
                     if (ownFiles[sq.file] > 1 && pos.variant != ChessVariant.HORDE) {
                         mgVal -= 14; egVal -= 20
                     }
                     val leftAdj = if (sq.file > 0) ownFiles[sq.file - 1] else 0
                     val rightAdj = if (sq.file < 7) ownFiles[sq.file + 1] else 0
                     if (leftAdj == 0 && rightAdj == 0 && pos.variant != ChessVariant.HORDE) {
-                        mgVal -= 15; egVal -= 18 // Isolated pawn penalty
+                        mgVal -= 15; egVal -= 18
                     }
-                    // Passed pawn check
-                    if (pos.variant != ChessVariant.HORDE) {
-                        val isPassed = if (p.color == PieceColor.WHITE) {
-                            var clear = true
-                            for (f in (sq.file - 1).coerceAtLeast(0)..(sq.file + 1).coerceAtMost(7)) {
-                                if (blackPawnFiles[f] > 0 && blackMinPawnRank[f] > sq.rank) {
-                                    clear = false; break
-                                }
-                            }
-                            clear
-                        } else {
-                            var clear = true
-                            for (f in (sq.file - 1).coerceAtLeast(0)..(sq.file + 1).coerceAtMost(7)) {
-                                if (whitePawnFiles[f] > 0 && whiteMaxPawnRank[f] < sq.rank) {
-                                    clear = false; break
-                                }
-                            }
-                            clear
-                        }
-                        if (isPassed) {
-                            val relRank = if (p.color == PieceColor.WHITE) sq.rank else (7 - sq.rank)
-                            mgVal += passedMgBonus[relRank]
-                            egVal += passedEgBonus[relRank]
-                        }
+                    if (isPassedPawn(pos, sq, p.color, whitePawnMaskByFile, blackPawnMaskByFile)) {
+                        val relRank = if (p.color == PieceColor.WHITE) sq.rank else (7 - sq.rank)
+                        mgVal += passedMgBonus[relRank]
+                        egVal += passedEgBonus[relRank]
                     }
                     if (pos.variant == ChessVariant.HORDE && p.color == PieceColor.WHITE) {
                         mgVal += sq.rank * 12; egVal += sq.rank * 12
@@ -1002,7 +1319,6 @@ class MultiEngineCoordinator(
                 PieceType.KNIGHT -> {
                     mgVal += knightPst[pstIdx]
                     egVal += knightPst[pstIdx] - 6
-                    // Knight outpost bonus in enemy territory supported on files c-f
                     val relRank = if (p.color == PieceColor.WHITE) sq.rank else (7 - sq.rank)
                     if (relRank in 4..5 && sq.file in 2..5) {
                         mgVal += 18; egVal += 12
@@ -1019,7 +1335,7 @@ class MultiEngineCoordinator(
                     val oppPawns = if (p.color == PieceColor.WHITE) blackPawnFiles[sq.file] else whitePawnFiles[sq.file]
                     if (ownPawns == 0) rBonus += if (oppPawns == 0) 26 else 14
                     val relRank = if (p.color == PieceColor.WHITE) sq.rank else (7 - sq.rank)
-                    if (relRank == 6) rBonus += 26 // Rook on 7th rank
+                    if (relRank == 6) rBonus += 26
                     mgVal += rBonus
                     egVal += rBonus + 12
                 }
@@ -1048,7 +1364,6 @@ class MultiEngineCoordinator(
             }
         }
 
-        // Middlegame King Pawn Shield evaluation
         if (pos.variant == ChessVariant.STANDARD && clampedPhase >= 8) {
             whiteKingSq?.let { wk ->
                 if (wk.rank == 0 && (wk.file <= 2 || wk.file >= 5)) {
@@ -1075,7 +1390,7 @@ class MultiEngineCoordinator(
         }
 
         if (pos.variant == ChessVariant.HORDE && whiteHordePieces == 0) {
-            return if (pos.sideToMove == PieceColor.WHITE) -29000 else 29000
+            return if (pos.sideToMove == PieceColor.WHITE) -MATE_SCORE else MATE_SCORE
         }
 
         if (whiteBishops >= 2) { mgWhite += 36; egWhite += 48 }
@@ -1094,77 +1409,6 @@ class MultiEngineCoordinator(
             whiteScore = -whiteScore
         }
         val sideScore = if (pos.sideToMove == PieceColor.WHITE) whiteScore else -whiteScore
-        // Side-to-move tempo bonus (+12cp) + contempt
         return sideScore + 12 + (contemptCp / 4)
-    }
-
-    private suspend fun queryExternalWebSocketUci(
-        pos: ChessPosition,
-        profile: EngineProfile
-    ): List<PvLine> {
-        val resultDeferred = CompletableDeferred<List<PvLine>>()
-        val parsed = LinkedHashMap<Int, PvLine>()
-        val request = try {
-            Request.Builder().url(profile.wsUrl).build()
-        } catch (_: Exception) {
-            return emptyList()
-        }
-        val socket = okHttpClient.newWebSocket(request, object : WebSocketListener() {
-            override fun onOpen(webSocket: WebSocket, response: Response) {
-                webSocket.send("uci")
-                webSocket.send("setoption name MultiPV value ${profile.multiPv}")
-                webSocket.send("setoption name Threads value ${profile.threads}")
-                webSocket.send("setoption name Hash value ${profile.hashMb}")
-                webSocket.send("setoption name Skill Level value ${profile.skillLevel}")
-                if (profile.limitStrength) {
-                    webSocket.send("setoption name UCI_LimitStrength value true")
-                    webSocket.send("setoption name UCI_Elo value ${profile.uciElo}")
-                }
-                profile.customUciOptions.forEach { (k, v) ->
-                    webSocket.send("setoption name $k value $v")
-                }
-                webSocket.send("position fen ${pos.toFen()}")
-                webSocket.send("go movetime ${profile.moveTimeMs.coerceIn(150, 1500)}")
-            }
-
-            override fun onMessage(webSocket: WebSocket, text: String) {
-                for (line in text.lines()) {
-                    if (line.startsWith("info ") && line.contains(" pv ")) {
-                        val pvIdx = Regex("multipv (\\d+)").find(line)?.groupValues?.get(1)?.toIntOrNull() ?: 1
-                        val cp = Regex("score cp (-?\\d+)").find(line)?.groupValues?.get(1)?.toIntOrNull()
-                        val mate = Regex("score mate (-?\\d+)").find(line)?.groupValues?.get(1)?.toIntOrNull()
-                        val movesUci = line.substringAfter(" pv ").trim().split(" ").take(4)
-                        val firstMove = movesUci.firstOrNull()?.let { ChessMove.fromUci(it) }
-                        val firstSan = firstMove?.let { ChessBoardEngine.moveToSan(pos, it) } ?: movesUci.firstOrNull().orEmpty()
-                        val scoreWhite = if (pos.sideToMove == PieceColor.WHITE) (cp ?: 0) else -(cp ?: 0)
-                        parsed[pvIdx] = PvLine(
-                            rank = pvIdx,
-                            scoreCp = scoreWhite,
-                            mateIn = mate,
-                            movesUci = movesUci,
-                            movesSan = listOf(firstSan),
-                            bestMoveSpoken = ChessBoardEngine.sanToSpoken(firstSan),
-                            pvSpoken = listOf(ChessBoardEngine.sanToSpoken(firstSan)),
-                            sourceEngine = "${profile.name} (WS)"
-                        )
-                    } else if (line.startsWith("bestmove")) {
-                        if (!resultDeferred.isCompleted) {
-                            resultDeferred.complete(parsed.values.sortedBy { it.rank })
-                        }
-                        webSocket.close(1000, "done")
-                    }
-                }
-            }
-
-            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-                if (!resultDeferred.isCompleted) resultDeferred.complete(emptyList())
-            }
-        })
-
-        val res = withTimeoutOrNull(profile.moveTimeMs.toLong() + 900L) {
-            resultDeferred.await()
-        } ?: emptyList()
-        socket.cancel()
-        return res
     }
 }

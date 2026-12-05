@@ -197,7 +197,8 @@ private fun AcasMainShell(
                 label = locale.enginesTab,
                 selectedSvgRes = R.drawable.ic_svg_nav_models_filled,
                 unselectedSvgRes = R.drawable.ic_svg_nav_models_outline,
-                testTag = "nav_tab_engines"
+                testTag = "nav_tab_engines",
+                preserveSelectedColors = true
             ),
             FloatingSvgDockItem(
                 route = AcasRoutes.ACAS_TOOLS,
@@ -286,7 +287,11 @@ private fun AcasMainShell(
                                                     id = if (selected) dest.selectedSvgRes else dest.unselectedSvgRes
                                                 ),
                                                 contentDescription = dest.label,
-                                                tint = if (selected) cs.primary else palette.dockIconInactive,
+                                                tint = when {
+                                                    selected && dest.preserveSelectedColors -> Color.Unspecified
+                                                    selected -> cs.primary
+                                                    else -> palette.dockIconInactive
+                                                },
                                                 modifier = Modifier.size(24.dp)
                                             )
                                         },

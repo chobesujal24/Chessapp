@@ -48,7 +48,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -126,7 +128,12 @@ fun EnginesModelsScreen(
         ) {
             // Section 1: Concurrent Multi-Engine UCI Profiles
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 4.dp)) {
-                Icon(Icons.Filled.Memory, contentDescription = null, tint = theme.accentBright, modifier = Modifier.size(22.dp))
+                Icon(
+                    painter = painterResource(id = R.drawable.ic_svg_nav_models_filled),
+                    contentDescription = "AI Lab",
+                    tint = Color.Unspecified,
+                    modifier = Modifier.size(28.dp)
+                )
                 Spacer(Modifier.width(10.dp))
                 Column {
                     Text("AI Lab • Engines & LLMs", style = MaterialTheme.typography.titleLarge, color = theme.textPrimary)

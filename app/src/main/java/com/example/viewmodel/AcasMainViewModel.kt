@@ -291,6 +291,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     private var puzzleTransitionJob: Job? = null
     private var puzzleAttemptSnapshotPos: ChessPosition? = null
     private var puzzleAttemptSnapshotLastMove: ChessMove? = null
+    private val livePositionHistory = ArrayDeque<ChessPosition>()
 
     init {
         viewModelScope.launch {
@@ -369,6 +370,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         chessComFetchJob?.cancel()
         puzzleEvalJob?.cancel()
         puzzleTransitionJob?.cancel()
+        engineCoordinator.close()
         voiceEngine.shutdown()
         soundEngine.shutdown()
         super.onCleared()
@@ -486,7 +488,17 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             }
 
             val bookHit = repository.lookupBookMoveUci(fen)
-            val eval = engineCoordinator.evaluatePosition(
+            if (fen.startsWith("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR")) {
+                livePositionHistory.clear()
+            }
+            val historySnapshot = livePositionHistory.toList()
+            if (livePositionHistory.lastOrNull()?.toFen() != fen) {
+                livePositionHistory.addLast(pos)
+                while (livePositionHistory.size > 80) livePositionHistory.removeFirst()
+            }
+
+            var finalEval: EngineEvaluation? = null
+            engineCoordinator.evaluatePositionStream(
                 pos = pos,
                 profiles = s.engineProfiles,
                 maiaConfig = activeMaiaConfig(),
@@ -494,13 +506,22 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 perspective = perspective,
                 globalContemptCp = s.engineBoardTweaks.globalContemptCp,
                 moveOverheadMs = s.engineBoardTweaks.moveOverheadMs,
-                premoveSafetyThresholdCp = s.engineBoardTweaks.premoveSafetyThresholdCp
-            )
+                premoveSafetyThresholdCp = s.engineBoardTweaks.premoveSafetyThresholdCp,
+                positionHistory = historySnapshot
+            ).collect { update ->
+                if (_liveState.value.detectedFen != fen) return@collect
+                val eval = update.evaluation
+                _liveState.update {
+                    if (it.detectedFen != fen) it
+                    else it.copy(evaluation = eval, isEvaluating = !update.isFinal)
+                }
+                if (update.isFinal) {
+                    finalEval = eval
+                }
+            }
 
-            // Guard against stale async result overwriting a newer FEN
+            val eval = finalEval ?: return@launch
             if (_liveState.value.detectedFen != fen) return@launch
-
-            _liveState.update { it.copy(evaluation = eval, isEvaluating = false) }
 
             val payload = buildCoachPayload(
                 pos = pos,
@@ -1174,7 +1195,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 stSnapshot.boardFlipped -> PieceColor.BLACK
                 else -> PieceColor.WHITE
             }
-            val eval = engineCoordinator.evaluatePosition(
+            var finalEval: EngineEvaluation? = null
+            engineCoordinator.evaluatePositionStream(
                 pos = pos,
                 profiles = s.engineProfiles,
                 maiaConfig = activeMaiaConfig(),
@@ -1182,9 +1204,21 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 perspective = perspective,
                 globalContemptCp = s.engineBoardTweaks.globalContemptCp,
                 moveOverheadMs = s.engineBoardTweaks.moveOverheadMs,
-                premoveSafetyThresholdCp = s.engineBoardTweaks.premoveSafetyThresholdCp
-            )
+                premoveSafetyThresholdCp = s.engineBoardTweaks.premoveSafetyThresholdCp,
+                positionHistory = stSnapshot.positionHistory
+            ).collect { update ->
+                if (_studioState.value.position.toFen() != targetFen) return@collect
+                if (!update.isFinal) {
+                    _studioState.update { current ->
+                        if (current.position.toFen() != targetFen) current
+                        else current.copy(evaluation = update.evaluation)
+                    }
+                } else {
+                    finalEval = update.evaluation
+                }
+            }
 
+            val eval = finalEval ?: return@launch
             // Guard against stale async result overwriting a newer position
             if (_studioState.value.position.toFen() != targetFen) return@launch
 

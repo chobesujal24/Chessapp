@@ -199,6 +199,15 @@ interface AcasDao {
 
     @Query("SELECT DISTINCT dateKey FROM daily_puzzle_records WHERE solved = 1 ORDER BY dateKey DESC")
     suspend fun getSolvedDateKeys(): List<String>
+
+    @Query("SELECT * FROM daily_puzzle_records ORDER BY solvedAtMs DESC, dateKey DESC")
+    suspend fun getAllPuzzleRecords(): List<DailyPuzzleRecordEntity>
+
+    @Query("SELECT puzzleId FROM daily_puzzle_records WHERE solved = 1")
+    suspend fun getSolvedPuzzleIds(): List<String>
+
+    @Query("UPDATE daily_puzzle_records SET solved = 0, failed = 0, solvedAtMs = 0")
+    suspend fun clearSolvedPuzzleFlags()
 }
 
 @Database(

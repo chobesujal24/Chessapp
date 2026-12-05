@@ -468,7 +468,8 @@ data class FloatingSvgDockItem(
     val label: String,
     @DrawableRes val selectedSvgRes: Int,
     @DrawableRes val unselectedSvgRes: Int,
-    val testTag: String
+    val testTag: String,
+    val preserveSelectedColors: Boolean = false
 )
 
 /**
@@ -662,7 +663,7 @@ private fun AcasExpandingDockTab(
                 Icon(
                     painter = painterResource(id = item.selectedSvgRes),
                     contentDescription = item.label,
-                    tint = activeTint,
+                    tint = if (item.preserveSelectedColors) Color.Unspecified else activeTint,
                     modifier = Modifier.size(22.dp)
                 )
             } else {
