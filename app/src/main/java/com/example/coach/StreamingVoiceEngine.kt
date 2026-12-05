@@ -30,6 +30,8 @@ class StreamingVoiceEngine(context: Context) {
     private var tts: TextToSpeech? = null
     private var isReady = false
     private var sherpaPackFileName: String? = null
+    private var sherpaPackPath: String? = null
+    private val neuralVoice = EmbeddedNeuralVoice(appContext)
     private var currentConfig: VoiceAdvancedConfig = VoiceAdvancedConfig()
     private var currentLocaleCode: String = "en"
 
@@ -72,16 +74,18 @@ class StreamingVoiceEngine(context: Context) {
     }
 
     fun updateSherpaPackStatus(localVoicePackPath: String?) {
+        if (localVoicePackPath != sherpaPackPath) neuralVoice.stop()
         val valid = !localVoicePackPath.isNullOrBlank() && File(localVoicePackPath).exists()
-        sherpaPackFileName = if (valid) File(localVoicePackPath!!).name else null
+        sherpaPackPath = localVoicePackPath?.takeIf { valid && it.endsWith(".tar.bz2", ignoreCase = true) }
+        sherpaPackFileName = sherpaPackPath?.let { File(it).name }
         updateBackendLabel()
     }
 
     private fun updateBackendLabel() {
-        _activeVoiceBackend.value = if (currentConfig.voiceBackend == "sherpa_onnx" || sherpaPackFileName != null) {
-            "Android system TTS (Sherpa runtime unavailable; saved packs are not used)"
-        } else {
-            "Android system text-to-speech"
+        _activeVoiceBackend.value = when {
+            currentConfig.voiceBackend != "android_tts" && sherpaPackPath != null -> "Neural voice selected · ${sherpaPackFileName}"
+            currentConfig.voiceBackend == "sherpa_onnx" -> "Android TTS · download a complete neural voice pack"
+            else -> "Android system text-to-speech"
         }
     }
 
@@ -148,7 +152,7 @@ class StreamingVoiceEngine(context: Context) {
     }
 
     fun testVoice(sampleText: String, pitch: Float = 1.0f, rate: Float = 1.0f) {
-        if (!isReady || sampleText.isBlank()) return
+        if (sampleText.isBlank()) return
         speakInternal(sampleText, flushPrevious = true, pitch = pitch, rate = rate)
     }
 
@@ -158,7 +162,7 @@ class StreamingVoiceEngine(context: Context) {
         pitch: Float = 1.0f,
         rate: Float = 1.05f
     ) {
-        if (_isMuted.value || !isReady || sentence.isBlank()) return
+        if (_isMuted.value || sentence.isBlank()) return
         speakInternal(sentence, flushPrevious, pitch, rate)
     }
 
@@ -168,7 +172,27 @@ class StreamingVoiceEngine(context: Context) {
         pitch: Float,
         rate: Float
     ) {
+        val pack = sherpaPackPath
+        if (currentConfig.voiceBackend != "android_tts" && pack != null) {
+            if (flushPrevious) tts?.stop()
+            if (currentConfig.audioFocusDucking) requestDuckFocus()
+            _isSpeaking.value = true
+            neuralVoice.speak(pack, sentence, rate, flushPrevious) { success ->
+                _isSpeaking.value = false
+                abandonDuckFocus()
+                if (!success && !_isMuted.value) {
+                    _activeVoiceBackend.value = "Neural voice unavailable · using Android TTS"
+                    speakSystem(sentence, flushPrevious, pitch, rate)
+                }
+            }
+            return
+        }
+        speakSystem(sentence, flushPrevious, pitch, rate)
+    }
+
+    private fun speakSystem(sentence: String, flushPrevious: Boolean, pitch: Float, rate: Float) {
         val engine = tts ?: return
+        if (!isReady) return
         if (currentConfig.audioFocusDucking) {
             requestDuckFocus()
         }
@@ -220,12 +244,14 @@ class StreamingVoiceEngine(context: Context) {
     }
 
     fun stop() {
+        neuralVoice.stop()
         tts?.stop()
         _isSpeaking.value = false
         abandonDuckFocus()
     }
 
     fun shutdown() {
+        neuralVoice.close()
         abandonDuckFocus()
         tts?.stop()
         tts?.shutdown()

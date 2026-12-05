@@ -1,4 +1,7 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.io.File
+import java.net.URI
+import java.security.MessageDigest
 
 plugins {
   alias(libs.plugins.android.application)
@@ -11,6 +14,9 @@ plugins {
 android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
+
+  ndkVersion = "29.0.13113456"
+  externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" } }
 
   defaultConfig {
     applicationId = "com.aistudio.acasmobile.pkcamw"
@@ -87,6 +93,35 @@ secrets {
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
 
+// Official Sherpa-ONNX Android runtime. Download at build time, never commit the
+// large prebuilt; verify the release asset before Gradle packages it.
+val sherpaRuntime = layout.buildDirectory.file("third-party/sherpa-onnx-1.12.18.aar")
+val prepareSherpaRuntime = tasks.register("prepareSherpaRuntime") {
+  outputs.file(sherpaRuntime)
+  doLast {
+    val out = sherpaRuntime.get().asFile
+    val expected = "9998dced35218ed333d75872a003ae5b9c8e5e6139c28b1aafb627b18bbb6361"
+    fun digest(file: File): String {
+      val md = MessageDigest.getInstance("SHA-256")
+      file.inputStream().use { input ->
+        val buf = ByteArray(64 * 1024)
+        while (true) { val n = input.read(buf); if (n < 0) break; md.update(buf, 0, n) }
+      }
+      return md.digest().joinToString("") { "%02x".format(it) }
+    }
+    if (!out.isFile || digest(out) != expected) {
+      out.parentFile.mkdirs()
+      val part = File(out.parentFile, out.name + ".part")
+      try {
+        URI("https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.12.18/sherpa-onnx-static-link-onnxruntime-1.12.18.aar")
+          .toURL().openStream().use { input -> part.outputStream().use { input.copyTo(it) } }
+        check(digest(part) == expected) { "Sherpa runtime checksum mismatch" }
+        check(part.renameTo(out)) { "Could not install Sherpa runtime" }
+      } finally { part.delete() }
+    }
+  }
+}
+
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.
 dependencies {
@@ -131,6 +166,8 @@ dependencies {
   // implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)
+  implementation(files(sherpaRuntime).builtBy(prepareSherpaRuntime))
+  implementation("org.apache.commons:commons-compress:1.27.1")
   // Stockfish 18 (full NNUE), GPL-3.0. See THIRD_PARTY_NOTICES.md.
   implementation("fr.axl-lvy:stockfish-multiplatform:0.1.0")
   // implementation(libs.play.services.location)

@@ -165,7 +165,7 @@ class Lfm3ChessCoach {
         llmConfig: LlmAdvancedConfig = LlmAdvancedConfig()
     ): Flow<CoachStreamChunk> = flow {
         // Model files can be stored, but this build has no local inference runtime.
-        val runtimeLabel = "Offline rule-based coach (no local LLM runtime)"
+        val runtimeLabel = "Offline rule-based coach"
 
         val sentences = synthesizePersonaSentences(payload, persona, detailLevel, llmConfig)
         val accumulated = StringBuilder()

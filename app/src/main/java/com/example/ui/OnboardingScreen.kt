@@ -208,7 +208,7 @@ fun OnboardingScreen(
                         color = cs.onSurface
                     )
                     Text(
-                        text = "Analyze with local chess search or a configured external engine, and connect an OpenAI-compatible coach endpoint. Imported model files are stored but not run locally.",
+                        text = "Analyze with local chess search or an external engine. Run supported GGUF coach models on-device or connect an OpenAI-compatible endpoint.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = cs.onSurfaceVariant
                     )

@@ -24,7 +24,7 @@ enum class ModelCategory(val folderName: String, val label: String) {
     LLM_LITERT("llm", "LiteRT-LM (.litertlm)"),
     LLM_GGUF("llm", "llama.cpp (.gguf)"),
     LLM_CUSTOM("llm", "Any Local LLM (.gguf/.task/.bin/.onnx)"),
-    TTS_SHERPA("tts", "Sherpa-ONNX (.onnx)")
+    TTS_SHERPA("tts", "Sherpa voice pack (.tar.bz2)")
 }
 
 data class CustomImportedLlm(
@@ -44,7 +44,8 @@ data class ManagedModelSpec(
     val fileName: String,
     val downloadUrl: String,
     val approxSizeMb: Int,
-    val license: String
+    val license: String,
+    val sha256: String? = null
 )
 
 data class ModelDownloadState(
@@ -84,32 +85,35 @@ class ModelAssetManager(
         ManagedModelSpec(
             id = "lfm3_gguf_q4km",
             title = "LiquidAI LFM3-1.7B (GGUF Q4_K_M)",
-            subtitle = "Model file only; this app does not run GGUF models",
+            subtitle = "On-device GGUF coach (64-bit devices; model downloaded separately)",
             category = ModelCategory.LLM_GGUF,
             fileName = "LFM3-1.7B-Q4_K_M.gguf",
             downloadUrl = "https://huggingface.co/LiquidAI/LFM3-1.7B-GGUF/resolve/main/LFM3-1.7B-Q4_K_M.gguf",
             approxSizeMb = 1080,
-            license = "LFM Open License v1.0"
+            license = "LFM Open License v1.0",
+            sha256 = "3793e1e6e2266919d6e015287221b41100175a98eddaba92e111aed3b05c93c4"
         ),
         ManagedModelSpec(
             id = "sherpa_kokoro_82m",
             title = "Sherpa-ONNX Kokoro-82M Neural Voice",
-            subtitle = "Voice archive only; this app uses Android system TTS",
+            subtitle = "English neural voice pack (model and phonemizer resources)",
             category = ModelCategory.TTS_SHERPA,
-            fileName = "kokoro-en-v0_19.onnx",
+            fileName = "kokoro-en-v0_19.tar.bz2",
             downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-en-v0_19.tar.bz2",
             approxSizeMb = 310,
-            license = "Apache-2.0"
+            license = "Check model license",
+            sha256 = "912804855a04745fa77a30be545b3f9a5d15c4d66db00b88cbcd4921df605ac7"
         ),
         ManagedModelSpec(
             id = "sherpa_piper_lessac",
             title = "Sherpa-ONNX Piper Lessac (Fast)",
-            subtitle = "Voice archive only; this app uses Android system TTS",
+            subtitle = "English neural voice pack (model and phonemizer resources)",
             category = ModelCategory.TTS_SHERPA,
-            fileName = "vits-piper-en_US-lessac-medium.onnx",
+            fileName = "vits-piper-en_US-lessac-medium.tar.bz2",
             downloadUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-lessac-medium.tar.bz2",
             approxSizeMb = 64,
-            license = "MIT / Apache-2.0"
+            license = "Check voice model license",
+            sha256 = "9e3febfacf0abf4270172d2958bcec246032b7e88efc2720840cc80c93de334e"
         )
     )
 
@@ -207,8 +211,16 @@ class ModelAssetManager(
                         }
                     }
 
-                    if (outFile.exists()) outFile.delete()
-                    partFile.renameTo(outFile)
+                    spec.sha256?.let { expected ->
+                        val digest = java.security.MessageDigest.getInstance("SHA-256")
+                        partFile.inputStream().use { input ->
+                            val buffer = ByteArray(64 * 1024)
+                            while (true) { val count = input.read(buffer); if (count < 0) break; digest.update(buffer, 0, count) }
+                        }
+                        check(digest.digest().joinToString("") { "%02x".format(it) } == expected) { "Model checksum mismatch" }
+                    }
+                    if (outFile.exists()) check(outFile.delete()) { "Could not replace model" }
+                    check(partFile.renameTo(outFile)) { "Could not save model" }
                     updateState(modelId) {
                         it.copy(
                             isDownloading = false,
@@ -396,17 +408,15 @@ class ModelAssetManager(
     }
 
     fun findBestInstalledLlmPath(preferredPath: String? = null): String? {
+        fun valid(file: File) = file.isFile && file.length() > 0 && file.extension.equals("gguf", ignoreCase = true)
         if (!preferredPath.isNullOrBlank()) {
-            val pref = File(preferredPath)
-            if (pref.exists() && pref.length() > 0L) return pref.absolutePath
+            val preferred = File(preferredPath)
+            return if (valid(preferred)) preferred.absolutePath else null
         }
-        val litert = targetFileFor(catalog[0])
-        if (litert.exists() && litert.length() > 1024L) return litert.absolutePath
         val gguf = targetFileFor(catalog[1])
-        if (gguf.exists() && gguf.length() > 1024L) return gguf.absolutePath
-        val llmDir = File(context.filesDir, "models/llm")
-        return llmDir.listFiles()
-            ?.filter { it.isFile && !it.name.endsWith(".part") && it.length() > 0L }
+        if (valid(gguf)) return gguf.absolutePath
+        return File(context.filesDir, "models/llm").listFiles()
+            ?.filter { valid(it) }
             ?.maxByOrNull { it.lastModified() }
             ?.absolutePath
     }
@@ -414,7 +424,7 @@ class ModelAssetManager(
     fun findBestInstalledSherpaVoicePath(): String? {
         val ttsDir = File(context.filesDir, "models/tts")
         return ttsDir.listFiles()?.firstOrNull {
-            it.isFile && (it.name.endsWith(".onnx") || it.name.endsWith(".tar.bz2")) && it.length() > 1024L
+            it.isFile && it.name.endsWith(".tar.bz2", ignoreCase = true) && it.length() > 1024L
         }?.absolutePath
     }
 
