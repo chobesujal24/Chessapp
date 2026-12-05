@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -37,10 +38,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.UpdatePreferencesConfig
@@ -77,7 +80,8 @@ fun UpdatePopupDialog(
         GlassCard(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp),
+                .padding(horizontal = 20.dp)
+                .heightIn(max = 720.dp),
             cornerRadius = 26.dp,
             accentGlow = when {
                 updateState.errorMessage != null -> theme.danger
@@ -120,7 +124,7 @@ fun UpdatePopupDialog(
                         }
                         Column {
                             Text(
-                                text = "A.C.A.S Update Center",
+                                text = "What's new",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = theme.textPrimary
@@ -180,11 +184,56 @@ fun UpdatePopupDialog(
                                 modifier = Modifier.size(13.dp)
                             )
                             Text(
-                                text = "SHA-256 Verified",
+                                text = if (updateState.isVerifiedReady) "SHA-256 verified" else "SHA-256 on download",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = theme.textSecondary
                             )
                         }
+                    }
+                }
+
+                // A release card, not a generic settings form: the installed build and the
+                // next destination are visible before the user chooses an action.
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(Brush.linearGradient(listOf(theme.accentContainer, theme.neuWellFill, theme.surfaceHigh)))
+                        .border(1.dp, theme.accentPrimary.copy(alpha = 0.3f), RoundedCornerShape(20.dp))
+                        .padding(18.dp)
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = when {
+                                updateState.isVerifiedReady -> "READY FOR TAKEOFF"
+                                updateState.hasApkUpdate -> "A NEW CHAPTER"
+                                updateState.hasOtaUpdate -> "A SMALL REFRESH"
+                                updateState.isChecking -> "LOOKING AHEAD"
+                                else -> "YOUR NEXT MOVE"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            letterSpacing = 1.6.sp,
+                            color = theme.accentBright,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = when {
+                                updateState.isVerifiedReady -> "Ready when you are."
+                                updateState.hasApkUpdate -> "A better game awaits."
+                                updateState.hasOtaUpdate -> "Fresh ideas, instantly."
+                                else -> "Stay a move ahead."
+                            },
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = theme.textPrimary
+                        )
+                        Text(
+                            text = if (manifest != null && updateState.hasApkUpdate)
+                                "Installed ${updateState.currentVersionName}  →  ${manifest.appVersionName}"
+                            else "Your app, thoughtfully kept up to date.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = theme.textSecondary
+                        )
                     }
                 }
 
@@ -275,7 +324,7 @@ fun UpdatePopupDialog(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
-                                text = "Tier 1 • Instant OTA Hot-Patch v${manifest.hotPatchVersion}",
+                                text = "QUICK REFRESH  ·  v${manifest.hotPatchVersion}",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = theme.tertiary
@@ -329,7 +378,7 @@ fun UpdatePopupDialog(
                                 " • ${"%.1f".format(manifest.apkSizeBytes / (1024.0 * 1024.0))} MB"
                             } else ""
                             Text(
-                                text = "Tier 2 • A.C.A.S ${manifest.appVersionName} (build ${manifest.appVersionCode})$sizeMb",
+                                text = "APP RELEASE  ·  ${manifest.appVersionName}  ·  build ${manifest.appVersionCode}$sizeMb",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = theme.accentBright

@@ -103,7 +103,7 @@ fun AdvancedSettingsHub(
         // -----------------------------------------------------------------
         CollapsibleHubCard(
             title = "AI Coach Backend & Gemini Cloud",
-            subtitle = "Rule-based local coach or optional cloud/API model",
+            subtitle = "On-device GGUF, cloud/API, or rule-based fallback",
             icon = Icons.Filled.AutoAwesome,
             accent = theme.accentBright,
             expanded = openCoachCard,
@@ -119,7 +119,7 @@ fun AdvancedSettingsHub(
             ) {
                 listOf(
                     "hybrid_auto" to "Hybrid Auto",
-                    "local_lfm3" to "Offline rules only",
+                    "local_lfm3" to "On-device GGUF",
                     "gemini_cloud" to "Gemini Cloud"
                 ).forEach { (id, label) ->
                     NeumorphicPill(
@@ -204,8 +204,8 @@ fun AdvancedSettingsHub(
         // 2. PocketPal Local LLM Hardware
         // -----------------------------------------------------------------
         CollapsibleHubCard(
-            title = "Saved local model settings (runtime unavailable)",
-            subtitle = "These settings do not run local model files in this build",
+            title = "On-device model settings",
+            subtitle = "CPU inference uses context, threads, temperature, top-p and max tokens; other controls are not yet applied",
             icon = Icons.Filled.Memory,
             accent = theme.secondary,
             expanded = openHardwareCard,
@@ -420,7 +420,7 @@ fun AdvancedSettingsHub(
             onToggle = { openVoiceCard = !openVoiceCard },
             testTag = "adv_card_voice_studio"
         ) {
-            Text("Android system TTS is used; Sherpa-ONNX is not implemented.", style = MaterialTheme.typography.labelMedium, color = theme.textSecondary)
+            Text("Download a complete neural voice pack in AI Lab, or use Android system TTS. Neural voices use their own voice and do not support pitch adjustment.", style = MaterialTheme.typography.labelMedium, color = theme.textSecondary)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -429,7 +429,7 @@ fun AdvancedSettingsHub(
             ) {
                 listOf(
                     "auto" to "Auto Bridge",
-                    "sherpa_onnx" to "Sherpa unavailable (uses Android TTS)",
+                    "sherpa_onnx" to "On-device neural voice",
                     "android_tts" to "Android TTS"
                 ).forEach { (id, label) ->
                     NeumorphicPill(

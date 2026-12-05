@@ -163,7 +163,7 @@ fun EnginesModelsScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Chess Coach & Voice", style = MaterialTheme.typography.titleLarge, color = theme.textPrimary)
                     Text(
-                        "Local coach is rule-based; model and Sherpa runtimes are not installed",
+                        "Use an on-device GGUF model or configure a remote coach",
                         style = MaterialTheme.typography.bodySmall,
                         color = theme.textSecondary
                     )
@@ -397,7 +397,7 @@ fun EnginesModelsScreen(
                                 )
                             }
                             NeumorphicPill(
-                                label = if (isActive) "Selected (not running)" else "Select file",
+                                label = if (isActive) "Selected" else "Select file",
                                 selected = isActive,
                                 onClick = { viewModel.selectActiveLocalLlm(item.localPath, item.displayName) }
                             )

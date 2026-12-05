@@ -49,6 +49,8 @@ import com.example.coach.CustomImportedLlm
 import com.example.coach.CustomLlmEndpointClient
 import com.example.coach.GeminiChessCoach
 import com.example.coach.Lfm3ChessCoach
+import com.example.coach.LocalGgufCoach
+import com.example.coach.localCoachContext
 import com.example.coach.ModelAssetManager
 import com.example.coach.ModelCategory
 import com.example.coach.ModelDownloadState
@@ -198,6 +200,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     private val puzzleClient = TacticalPuzzleClient()
     private val soundEngine = ChessSoundEngine(application)
     val coachEngine = Lfm3ChessCoach()
+    private val localGgufCoach = LocalGgufCoach()
     private val geminiCoach = GeminiChessCoach()
     private val customLlmClient = CustomLlmEndpointClient()
     val modelManager = ModelAssetManager(application, viewModelScope)
@@ -307,7 +310,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 onSeeded = { prefsStore.markDefaultsSeeded() }
             )
             voiceEngine.applyConfig(initialSettings.voiceAdvanced, initialSettings.selectedLocaleCode)
-            voiceEngine.updateSherpaPackStatus(modelManager.findBestInstalledSherpaVoicePath())
+            voiceEngine.updateSherpaPackStatus(initialSettings.activeSherpaVoicePath.takeIf { it.endsWith(".tar.bz2", true) && java.io.File(it).isFile } ?: modelManager.findBestInstalledSherpaVoicePath())
             if (initialSettings.updatePrefs.autoCheckUpdates) {
                 updateManager.checkForUpdates(
                     manifestUrl = initialSettings.updatePrefs.customManifestUrl,
@@ -377,6 +380,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         puzzleEvalJob?.cancel()
         puzzleTransitionJob?.cancel()
         engineCoordinator.close()
+        localGgufCoach.close()
         voiceEngine.shutdown()
         soundEngine.shutdown()
         super.onCleared()
@@ -1385,7 +1389,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
 
         coachStreamJob = viewModelScope.launch {
             val installedLlm = modelManager.findBestInstalledLlmPath(s.activeLfm3ModelPath)
-            val useCustomApi = llmConfig.customApiEnabled &&
+            val useCustomApi = llmConfig.coachBackendMode != "local_lfm3" && llmConfig.customApiEnabled &&
                 llmConfig.customApiBaseUrl.isNotBlank() &&
                 llmConfig.customApiModelName.isNotBlank()
             val useCloudGemini = !useCustomApi && (
@@ -1445,6 +1449,26 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                     // Automatically fall back to offline tactical synthesizer if offline or App Check unavailable
                     streamedAny = false
                 }
+            }
+
+            if (!streamedAny && !useCustomApi && llmConfig.coachBackendMode != "gemini_cloud" && installedLlm != null) {
+                try {
+                    val text = localGgufCoach.answer(installedLlm, persona,
+                        localCoachContext(payload) + "Explain the best move in a few clear sentences.", llmConfig)
+                    currentCoroutineContext().ensureActive()
+                    streamedAny = true
+                    _latestCoachAlert.value = text
+                    if (forceSpeak && !voiceEngine.isMuted.value) voiceEngine.speakStreamChunk(text, true, pitch, rate)
+                    publishHudTelemetry(payload, text, persona, siteLabel, sourceEval)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (e: Exception) {
+                    _statusBanner.value = "Local model unavailable: ${e.message}. Using rule-based coach."
+                }
+            }
+
+            if (!streamedAny && !useCustomApi && llmConfig.coachBackendMode == "local_lfm3" && installedLlm == null) {
+                _statusBanner.value = "Select a GGUF model in AI Lab; using the rule-based coach."
             }
 
             if (!streamedAny) {
@@ -1517,7 +1541,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
           coachQuestionMutex.withLock {
             val installedLlm = modelManager.findBestInstalledLlmPath(s.activeLfm3ModelPath)
-            val useCustomApi = llmConfig.customApiEnabled &&
+            val useCustomApi = llmConfig.coachBackendMode != "local_lfm3" && llmConfig.customApiEnabled &&
                 llmConfig.customApiBaseUrl.isNotBlank() &&
                 llmConfig.customApiModelName.isNotBlank()
             val useCloudGemini = !useCustomApi && (
@@ -1547,6 +1571,23 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                     runtimeSource = cloudLabel
                     suggestedTools = inferToolsForQuestion(clean)
                 }
+            }
+
+            if (replyText.isNullOrBlank() && !useCustomApi && llmConfig.coachBackendMode != "gemini_cloud" && installedLlm != null) {
+                try {
+                    replyText = localGgufCoach.answer(installedLlm, persona,
+                        localCoachContext(payload) + "User question: $clean", llmConfig)
+                    runtimeSource = "On-device GGUF (${java.io.File(installedLlm).name})"
+                    suggestedTools = inferToolsForQuestion(clean)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (e: Exception) {
+                    _statusBanner.value = "Local model unavailable: ${e.message}. Using rule-based coach."
+                }
+            }
+
+            if (replyText.isNullOrBlank() && !useCustomApi && llmConfig.coachBackendMode == "local_lfm3" && installedLlm == null) {
+                _statusBanner.value = "Select a GGUF model in AI Lab; using the rule-based coach."
             }
 
             if (replyText.isNullOrBlank()) {
@@ -1759,7 +1800,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                     prefsStore.setSherpaVoicePath(path)
                     voiceEngine.updateSherpaPackStatus(path)
                 }
-                _statusBanner.value = "Model file saved; local model runtime is not available"
+                _statusBanner.value = if (lower.endsWith(".tar.bz2")) "Neural voice pack saved. Choose neural voice in settings." else "Model file saved. Select on-device GGUF in coach settings to use it."
             }
         }
     }
@@ -1789,10 +1830,10 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 if (category == ModelCategory.TTS_SHERPA) {
                     prefsStore.setSherpaVoicePath(path)
                     voiceEngine.updateSherpaPackStatus(path)
-                    _statusBanner.value = "Voice file saved: $finalName. Android TTS remains in use."
+                    _statusBanner.value = if (finalName.endsWith(".tar.bz2", true)) "Voice pack saved: $finalName. Select neural voice in settings." else "A full Sherpa .tar.bz2 voice pack is required; a single file cannot run."
                 } else {
                     prefsStore.setLfm3ModelPath(path)
-                    _statusBanner.value = "Model file saved: $finalName. Local LLM runtime is unavailable."
+                    _statusBanner.value = if (finalName.endsWith(".gguf", true)) "Model saved: $finalName. Choose on-device GGUF in settings." else "Model saved: $finalName. Only GGUF runs locally."
                 }
             }.onFailure { err ->
                 _statusBanner.value = "Import failed: ${err.message}"
@@ -1805,7 +1846,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             viewModelScope.launch {
                 prefsStore.setLfm3ModelPath(path)
                 val name = java.io.File(path).name
-                _statusBanner.value = "Model file saved: $name. Local LLM runtime is unavailable."
+                _statusBanner.value = if (name.endsWith(".gguf", true)) "Model saved: $name. Choose on-device GGUF in settings." else "Model saved: $name. Only GGUF runs locally."
             }
         }
     }
@@ -1817,7 +1858,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     fun selectActiveLocalLlm(localPath: String, displayName: String) {
         viewModelScope.launch {
             prefsStore.setLfm3ModelPath(localPath)
-            _statusBanner.value = "Selected file $displayName is saved only; local LLM runtime is unavailable."
+            _statusBanner.value = if (localPath.endsWith(".gguf", true)) "Selected $displayName. Choose on-device GGUF in settings." else "Selected $displayName. Only GGUF runs locally."
         }
     }
 

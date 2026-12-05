@@ -218,13 +218,13 @@ fun ImportCustomLlmSheet(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
-                                text = "Files are stored only",
+                                text = "On-device GGUF",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold,
                                 color = cs.onSurface
                             )
                             Text(
-                                text = "This build cannot run imported model files. Use the Custom API tab for real model inference.",
+                                text = "Supported GGUF models can run on 64-bit devices. Other file formats are stored but cannot run locally.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = cs.onSurfaceVariant
                             )
@@ -260,7 +260,7 @@ fun ImportCustomLlmSheet(
 
                 1 -> {
                     Text(
-                        text = "Saved files cannot run in this build. Downloads may be large.",
+                        text = "GGUF files can run on supported 64-bit devices. Downloads may be large.",
                         style = MaterialTheme.typography.labelMedium,
                         color = cs.onSurfaceVariant
                     )
