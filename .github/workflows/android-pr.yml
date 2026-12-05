@@ -26,7 +26,7 @@ jobs:
           "$sdkmanager" --install "platforms;android-36.1" "build-tools;36.0.0" "ndk;29.0.13113456" "cmake;3.22.1"
       - uses: gradle/actions/setup-gradle@v4
       - name: Create ephemeral debug signing key
-        run: keytool -genkeypair -keystore app/debug.keystore -storepass android -keypass android -alias androiddebugkey -dname "CN=Android Debug,O=Android,C=US" -keyalg RSA -keysize 2048 -validity 2
+        run: keytool -genkeypair -keystore debug.keystore -storepass android -keypass android -alias androiddebugkey -dname "CN=Android Debug,O=Android,C=US" -keyalg RSA -keysize 2048 -validity 2
       - name: Compile and run unit tests
         shell: bash
         run: |
