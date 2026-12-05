@@ -28,7 +28,15 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - uses: android-actions/setup-android@v3
+      - name: Install Android SDK packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager="${ANDROID_HOME:?Android SDK is not available}/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$sdkmanager"
+          # sdkmanager may stop reading before yes finishes; preserve sdkmanager's exit status.
+          (yes || true) | "$sdkmanager" --licenses > /dev/null
+          "$sdkmanager" --install "platforms;android-36.1" "build-tools;36.0.0"
       - uses: gradle/actions/setup-gradle@v4
 
       - name: Calculate and check version
