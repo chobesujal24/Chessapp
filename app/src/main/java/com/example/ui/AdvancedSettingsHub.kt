@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -34,11 +35,14 @@ import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -48,6 +52,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -93,6 +98,29 @@ fun AdvancedSettingsHub(
     var openVoiceCard by rememberSaveable { mutableStateOf(false) }
     var openEngineUpdateCard by rememberSaveable { mutableStateOf(false) }
     var openDevDiagnosticsCard by rememberSaveable { mutableStateOf(true) }
+    var showNotices by rememberSaveable { mutableStateOf(false) }
+    val context = LocalContext.current
+    val notices = remember(context) {
+        runCatching {
+            val thirdParty = context.assets.open("THIRD_PARTY_NOTICES.md").bufferedReader().use { it.readText() }
+            val llamaLicense = context.assets.open("LLAMA_CPP_LICENSE.txt").bufferedReader().use { it.readText() }
+            "$thirdParty\n\nllama.cpp license:\n$llamaLicense"
+        }.getOrDefault("Third-party notices could not be loaded.")
+    }
+    if (showNotices) {
+        AlertDialog(
+            onDismissRequest = { showNotices = false },
+            title = { Text("Licenses & fair play") },
+            text = {
+                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+                    Text("Use assistance only where permitted by the rules of your game or platform.")
+                    Spacer(Modifier.height(12.dp))
+                    Text(notices, style = MaterialTheme.typography.bodySmall)
+                }
+            },
+            confirmButton = { TextButton(onClick = { showNotices = false }) { Text("Close") } }
+        )
+    }
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -421,6 +449,8 @@ fun AdvancedSettingsHub(
             testTag = "adv_card_voice_studio"
         ) {
             Text("Download a complete neural voice pack in AI Lab, or use Android system TTS. Neural voices use their own voice and do not support pitch adjustment.", style = MaterialTheme.typography.labelMedium, color = theme.textSecondary)
+            Text(voiceBackend, style = MaterialTheme.typography.bodySmall, color = theme.textPrimary)
+            Text("Neural playback uses media volume. The first test may take time to unpack and load the voice.", style = MaterialTheme.typography.labelSmall, color = theme.textSecondary)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -440,6 +470,15 @@ fun AdvancedSettingsHub(
                     )
                 }
             }
+
+            Text("Kokoro voice (English pack)", style = MaterialTheme.typography.labelMedium, color = theme.textSecondary)
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(-1 to "Coach default", 0 to "American F", 1 to "Bella", 2 to "Nicole", 3 to "Sarah", 4 to "Sky", 5 to "Adam", 6 to "Michael", 7 to "Emma", 8 to "Isabella", 9 to "George", 10 to "Lewis").forEach { (id, name) ->
+                    NeumorphicPill(label = name, selected = voice.neuralSpeakerId == id, accent = theme.secondary,
+                        onClick = { viewModel.updateVoiceAdvancedConfig(voice.copy(neuralSpeakerId = id)) })
+                }
+            }
+            Text("Piper has one voice; device voices below are for Android TTS.", style = MaterialTheme.typography.labelSmall, color = theme.textSecondary)
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -517,15 +556,18 @@ fun AdvancedSettingsHub(
             )
             HubToggleRow(
                 title = "Auto-Speak Blunder Alerts",
-                subtitle = "Immediately warn when a move drops >1.8 pawns",
+                subtitle = "Announce moves classified as blunders in Studio",
                 checked = voice.autoSpeakBlunder,
                 onCheckedChange = { viewModel.updateVoiceAdvancedConfig(voice.copy(autoSpeakBlunder = it)) }
             )
             HubToggleRow(
                 title = "Auto-Speak Premove Queue",
                 subtitle = "Read recommended premoves in bullet/blitz play",
-                checked = voice.autoSpeakPremove,
-                onCheckedChange = { viewModel.updateVoiceAdvancedConfig(voice.copy(autoSpeakPremove = it)) }
+                checked = settings.ttsAnnouncePremove || voice.autoSpeakPremove,
+                onCheckedChange = {
+                    viewModel.setTtsAnnouncePremove(it)
+                    viewModel.updateVoiceAdvancedConfig(voice.copy(autoSpeakPremove = it))
+                }
             )
 
             NeumorphicButton(
@@ -538,6 +580,9 @@ fun AdvancedSettingsHub(
                 Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = theme.onAccent, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("Test Voice Sample", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = theme.onAccent)
+            }
+            NeumorphicButton(onClick = { viewModel.testSystemVoice() }, modifier = Modifier.fillMaxWidth()) {
+                Text("Test Android voice separately", color = theme.textPrimary, style = MaterialTheme.typography.labelMedium)
             }
         }
 
@@ -732,6 +777,9 @@ fun AdvancedSettingsHub(
                     Text("Reset Recomposition Counters", style = MaterialTheme.typography.labelLarge, color = theme.textPrimary)
                 }
             }
+        }
+        NeumorphicButton(onClick = { showNotices = true }, modifier = Modifier.fillMaxWidth()) {
+            Text("Licenses & fair play", color = theme.textPrimary)
         }
     }
 }

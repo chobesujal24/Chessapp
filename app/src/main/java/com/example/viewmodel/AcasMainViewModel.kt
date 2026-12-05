@@ -247,7 +247,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     val eloEyeState: StateFlow<EloEyeRunState> = _eloEyeState.asStateFlow()
 
     private val _latestCoachAlert = MutableStateFlow(
-        "Coach Danny online. Start a bot match in Live Arena or make a move in the Analysis Studio."
+        "Coach Dani online. Start a bot match in Live Arena or make a move in the Analysis Studio."
     )
     val latestCoachAlert: StateFlow<String> = _latestCoachAlert.asStateFlow()
 
@@ -546,19 +546,20 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             )
             _latestPayload.value = payload
 
-            if (s.ttsAnnouncePremove && !eval.premoveSpoken.isNullOrBlank() && speakAlert && !voiceEngine.isMuted.value) {
+            if ((s.ttsAnnouncePremove || s.voiceAdvanced.autoSpeakPremove) && !eval.premoveSpoken.isNullOrBlank() && speakAlert && !voiceEngine.isMuted.value) {
                 val topSpoken = eval.pvLines.firstOrNull()?.bestMoveSpoken ?: "best move"
                 val persona = currentPersona()
                 voiceEngine.speakStreamChunk(
                     sentence = "$topSpoken. Premove ${eval.premoveSpoken}.",
                     flushPrevious = true,
                     pitch = effectivePitchFor(persona),
-                    rate = effectiveRateFor(persona)
+                    rate = effectiveRateFor(persona),
+                    speakerId = persona.neuralSpeakerId
                 )
             } else {
                 streamCoachFromPayload(
                     payload = payload,
-                    forceSpeak = speakAlert,
+                    forceSpeak = speakAlert && s.voiceAdvanced.autoSpeakMove,
                     siteLabel = host.ifBlank { _liveState.value.activeSite.displayName },
                     sourceEval = eval
                 )
@@ -683,7 +684,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 sentence = "Hint: play ${top.bestMoveSpoken}.",
                 flushPrevious = true,
                 pitch = effectivePitchFor(persona),
-                rate = effectiveRateFor(persona)
+                rate = effectiveRateFor(persona),
+                speakerId = persona.neuralSpeakerId
             )
         }
     }
@@ -1305,7 +1307,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             _latestPayload.value = payload
             streamCoachFromPayload(
                 payload = payload,
-                forceSpeak = speakAlert,
+                forceSpeak = speakAlert && if (quality == MoveQuality.BLUNDER) s.voiceAdvanced.autoSpeakBlunder else s.voiceAdvanced.autoSpeakMove,
                 siteLabel = "Studio (${pos.variant.displayName})",
                 sourceEval = eval
             )
@@ -1410,7 +1412,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                                 sentence = chunk.sentence,
                                 flushPrevious = isFirst,
                                 pitch = pitch,
-                                rate = rate
+                                rate = rate,
+                                speakerId = persona.neuralSpeakerId
                             )
                         }
                         isFirst = false
@@ -1435,7 +1438,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                                 sentence = chunk.sentence,
                                 flushPrevious = isFirst,
                                 pitch = pitch,
-                                rate = rate
+                                rate = rate,
+                                speakerId = persona.neuralSpeakerId
                             )
                         }
                         isFirst = false
@@ -1458,7 +1462,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                     currentCoroutineContext().ensureActive()
                     streamedAny = true
                     _latestCoachAlert.value = text
-                    if (forceSpeak && !voiceEngine.isMuted.value) voiceEngine.speakStreamChunk(text, true, pitch, rate)
+                    if (forceSpeak && !voiceEngine.isMuted.value) voiceEngine.speakStreamChunk(text, true, pitch, rate, persona.neuralSpeakerId)
                     publishHudTelemetry(payload, text, persona, siteLabel, sourceEval)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
@@ -1480,7 +1484,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                             sentence = chunk.sentence,
                             flushPrevious = isFirst,
                             pitch = pitch,
-                            rate = rate
+                            rate = rate,
+                            speakerId = persona.neuralSpeakerId
                         )
                     }
                     isFirst = false
@@ -1622,7 +1627,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                     sentence = finalReply,
                     flushPrevious = true,
                     pitch = effectivePitchFor(persona),
-                    rate = effectiveRateFor(persona)
+                    rate = effectiveRateFor(persona),
+                    speakerId = persona.neuralSpeakerId
                 )
             }
             suggestedTools.firstOrNull()?.let { executeCoachTool(it, silent = true) }
@@ -1670,7 +1676,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 _latestCoachAlert.value = explanation
                 if (!silent && !voiceEngine.isMuted.value) {
                     val p = currentPersona()
-                    voiceEngine.speakStreamChunk(explanation, true, effectivePitchFor(p), effectiveRateFor(p))
+                    voiceEngine.speakStreamChunk(explanation, true, effectivePitchFor(p), effectiveRateFor(p), p.neuralSpeakerId)
                 }
             }
             CoachToolAction.SHOW_MAIA_REPLY -> {
@@ -1690,14 +1696,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
 
     fun previewCoachVoice(persona: NpcPersona) {
         _latestCoachAlert.value = "${persona.name}: ${persona.sampleQuote}"
-        if (!voiceEngine.isMuted.value) {
-            voiceEngine.speakStreamChunk(
-                sentence = persona.sampleQuote,
-                flushPrevious = true,
-                pitch = effectivePitchFor(persona),
-                rate = effectiveRateFor(persona)
-            )
-        }
+        voiceEngine.testVoice(persona.sampleQuote, effectivePitchFor(persona), effectiveRateFor(persona), persona.neuralSpeakerId)
     }
 
     fun testVoiceStudioSample() {
@@ -1705,8 +1704,13 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         voiceEngine.testVoice(
             sampleText = "${persona.name} ready. Knight to f 3 controls the center and prepares castling.",
             pitch = effectivePitchFor(persona),
-            rate = effectiveRateFor(persona)
+            rate = effectiveRateFor(persona),
+            speakerId = persona.neuralSpeakerId
         )
+    }
+
+    fun testSystemVoice() {
+        voiceEngine.testSystemVoice("Hello, this is your Android system voice. Check your media volume if you cannot hear me.")
     }
 
     fun refreshDeviceVoices() {
@@ -2638,7 +2642,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
 
     /**
      * Allows freely moving pieces on the board at ANY point during Game Review to explore
-     * custom "what-if" variations with live Stockfish-19 evaluation and arrow suggestions.
+     * custom "what-if" variations with live engine evaluation and arrow suggestions.
      */
     fun reviewPlayExploreMove(from: Square, to: Square) {
         val st = _gameReviewState.value

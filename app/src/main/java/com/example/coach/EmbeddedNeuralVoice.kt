@@ -3,7 +3,6 @@ package com.example.coach
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
-import android.media.AudioManager
 import android.media.AudioTrack
 import com.k2fsa.sherpa.onnx.OfflineTts
 import com.k2fsa.sherpa.onnx.OfflineTtsConfig
@@ -24,12 +23,14 @@ internal class EmbeddedNeuralVoice(private val context: Context) {
     private var engine: OfflineTts? = null // worker only
     private var engineKey = ""
 
-    fun speak(pack: String, text: String, rate: Float, flush: Boolean, onResult: (Boolean) -> Unit) {
+    fun speak(pack: String, text: String, rate: Float, speakerId: Int, flush: Boolean,
+              onStatus: (String) -> Unit, onResult: (String?) -> Unit) {
         if (flush) stop()
         val id = generation.get()
         worker.execute {
             if (id != generation.get()) return@execute
             try {
+                onStatus("Preparing neural voice…")
                 val archive = File(pack)
                 require(archive.isFile && archive.name.endsWith(".tar.bz2", true)) { "A complete Sherpa voice pack is required" }
                 val key = "${archive.absolutePath}|${archive.length()}|${archive.lastModified()}"
@@ -49,40 +50,49 @@ internal class EmbeddedNeuralVoice(private val context: Context) {
                             tokens = tokens.absolutePath, dataDir = data.absolutePath), numThreads = 2)
                     }
                     engine = OfflineTts(config = OfflineTtsConfig(model = config))
+                    check(engine!!.sampleRate() > 0 && engine!!.numSpeakers() > 0) { "Voice model failed to initialize" }
                     engineKey = key
                 }
                 if (id != generation.get()) return@execute
-                val audio = engine!!.generateWithCallback(text.take(1500), 0, rate.coerceIn(0.65f, 1.8f)) {
+                onStatus("Generating neural speech…")
+                val speaker = speakerId.coerceIn(0, (engine!!.numSpeakers() - 1).coerceAtLeast(0))
+                val audio = engine!!.generateWithCallback(text.take(1500), speaker, rate.coerceIn(0.65f, 1.8f)) {
                     if (id == generation.get()) 1 else 0
                 }
                 if (id != generation.get()) return@execute
-                require(audio.samples.isNotEmpty() && audio.sampleRate > 0) { "Voice generated no audio" }
-                val format = AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
+                require(audio.samples.isNotEmpty() && audio.sampleRate > 0 &&
+                    audio.samples.any { it.isFinite() && kotlin.math.abs(it) > 0.00001f }) { "Voice generated silence" }
+                val format = AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                     .setSampleRate(audio.sampleRate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build()
-                val min = AudioTrack.getMinBufferSize(audio.sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT)
+                val min = AudioTrack.getMinBufferSize(audio.sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
                 check(min > 0) { "Audio playback is not available" }
                 val track = AudioTrack.Builder().setAudioAttributes(AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                    .setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
                     .setAudioFormat(format).setBufferSizeInBytes(min.coerceAtLeast(8192)).setTransferMode(AudioTrack.MODE_STREAM).build()
                 player = track
                 try {
                     if (id != generation.get()) return@execute
+                    check(track.state == AudioTrack.STATE_INITIALIZED) { "Audio output could not be initialized" }
+                    val pcm = ShortArray(audio.samples.size) { i ->
+                        (audio.samples[i].coerceIn(-1f, 1f) * Short.MAX_VALUE).toInt().toShort()
+                    }
+                    onStatus("Playing neural voice · check media volume")
                     track.play()
                     var offset = 0
-                    while (offset < audio.samples.size && id == generation.get()) {
-                        val written = track.write(audio.samples, offset, audio.samples.size - offset, AudioTrack.WRITE_BLOCKING)
-                        if (written <= 0) break
+                    while (offset < pcm.size && id == generation.get()) {
+                        val written = track.write(pcm, offset, pcm.size - offset, AudioTrack.WRITE_BLOCKING)
+                        check(written > 0) { "Audio playback failed ($written)" }
                         offset += written
                     }
                     // Streaming writes finish before the last frames have played; drain the buffer.
                     val drainDeadline = System.nanoTime() + (offset.toLong() * 1_000_000_000L / audio.sampleRate) + 3_000_000_000L
                     while (id == generation.get() && track.playbackHeadPosition.toLong() < offset.toLong() && System.nanoTime() < drainDeadline) Thread.sleep(20)
                 } finally { player = null; runCatching { track.stop() }; track.release() }
-                if (id == generation.get()) onResult(true)
-            } catch (_: Exception) {
-                if (id == generation.get()) onResult(false)
-            } catch (_: LinkageError) {
-                if (id == generation.get()) onResult(false)
+                if (id == generation.get()) onResult(null)
+            } catch (e: Exception) {
+                if (id == generation.get()) onResult(e.message ?: "Neural voice failed")
+            } catch (e: LinkageError) {
+                if (id == generation.get()) onResult("Neural runtime unavailable on this device")
             }
         }
     }

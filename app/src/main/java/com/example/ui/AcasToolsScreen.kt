@@ -301,7 +301,7 @@ private fun ThemesAndCustomizationModule(viewModel: AcasMainViewModel) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Icon(Icons.Filled.GridOn, contentDescription = null, tint = theme.accentBright, modifier = Modifier.size(20.dp))
             Column {
-                Text("Board Themes (Chess.com & Studio)", style = MaterialTheme.typography.titleMedium, color = theme.textPrimary)
+                Text("Board Themes", style = MaterialTheme.typography.titleMedium, color = theme.textPrimary)
                 Text("${AcasBoardThemes.size} textured & classic board finishes", style = MaterialTheme.typography.bodySmall, color = theme.textSecondary)
             }
         }
@@ -321,7 +321,7 @@ private fun ThemesAndCustomizationModule(viewModel: AcasMainViewModel) {
             }
         }
 
-        Text("Chess.com HD & Vector Piece Sets (${PieceVisualStyle.entries.size})", style = MaterialTheme.typography.labelMedium, color = theme.textSecondary)
+        Text("Piece Sets (${PieceVisualStyle.entries.size})", style = MaterialTheme.typography.labelMedium, color = theme.textSecondary)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -463,8 +463,10 @@ private fun ThemesAndCustomizationModule(viewModel: AcasMainViewModel) {
         SettingToggleRow("Reverse Side Calculation", "Analyze best moves for the opposite color side", settings.reverseSideMode) {
             viewModel.setReverseSideMode(!settings.reverseSideMode)
         }
-        SettingToggleRow("TTS Announce Premoves", "Speak verified premoves aloud with tactical alerts", settings.ttsAnnouncePremove) {
-            viewModel.setTtsAnnouncePremove(!settings.ttsAnnouncePremove)
+        SettingToggleRow("TTS Announce Premoves", "Speak verified premoves aloud with tactical alerts", (settings.ttsAnnouncePremove || settings.voiceAdvanced.autoSpeakPremove)) {
+            val enabled = !(settings.ttsAnnouncePremove || settings.voiceAdvanced.autoSpeakPremove)
+            viewModel.setTtsAnnouncePremove(enabled)
+            viewModel.updateVoiceAdvancedConfig(settings.voiceAdvanced.copy(autoSpeakPremove = enabled))
         }
         SettingToggleRow("90° Elbow Knight L-Arrows", "A.C.A.S crisp rounded L-bend for knight jumps", settings.curvedKnightArrows) {
             viewModel.toggleCurvedKnightArrows()
@@ -806,6 +808,7 @@ private fun SettingToggleRow(
 @Composable
 private fun CoachProfilesGalleryModule(viewModel: AcasMainViewModel) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val voiceStatus by viewModel.voiceBackendLabel.collectAsStateWithLifecycle()
     val theme = LocalAcasTheme.current
 
     // Coach Behavior & Voice Customization Card
@@ -849,6 +852,8 @@ private fun CoachProfilesGalleryModule(viewModel: AcasMainViewModel) {
     }
 
     Text("Choose Your Coach Profile (${viewModel.coachEngine.personas.size})", style = MaterialTheme.typography.titleSmall, color = theme.textPrimary)
+    Text("Fictional coaches, titles and ratings · synthesized voices, not impersonations.", style = MaterialTheme.typography.labelSmall, color = theme.textSecondary)
+    Text(voiceStatus, style = MaterialTheme.typography.labelSmall, color = theme.textSecondary)
 
     viewModel.coachEngine.personas.forEach { npc ->
         val isActive = settings.selectedPersonaId == npc.id

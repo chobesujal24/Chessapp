@@ -1,5 +1,10 @@
 package com.example.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
@@ -45,6 +50,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CloudDownload
 import androidx.compose.material.icons.filled.FlipCameraAndroid
 import androidx.compose.material.icons.filled.Fullscreen
@@ -89,6 +95,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -128,6 +135,7 @@ fun AnalysisStudioScreen(
     locale: AcasLocaleBundle
 ) {
     val cs = MaterialTheme.colorScheme
+    val context = LocalContext.current
     val studio by viewModel.studioState.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val workspaceMode by viewModel.boardWorkspaceMode.collectAsStateWithLifecycle()
@@ -819,6 +827,14 @@ fun AnalysisStudioScreen(
                                                     overflow = TextOverflow.Ellipsis,
                                                     modifier = Modifier.weight(1f)
                                                 )
+                                                IconButton(onClick = {
+                                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                                    val text = "FEN: $currentFen\n${pv.formattedScore} · ${pv.movesSan.joinToString(" ")}"
+                                                    clipboard.setPrimaryClip(ClipData.newPlainText("Chess analysis line", text))
+                                                    Toast.makeText(context, "Analysis line copied", Toast.LENGTH_SHORT).show()
+                                                }, modifier = Modifier.size(36.dp)) {
+                                                    Icon(Icons.Filled.ContentCopy, contentDescription = "Copy analysis line", modifier = Modifier.size(18.dp), tint = cs.onSurfaceVariant)
+                                                }
                                             }
                                         }
                                     }

@@ -31,7 +31,8 @@ data class NpcPersona(
     @DrawableRes val avatarRes: Int,
     val voicePitch: Float,
     val voiceRate: Float,
-    val systemPrompt: String
+    val systemPrompt: String,
+    val neuralSpeakerId: Int = 0
 )
 
 enum class CoachToolAction(val id: String, val label: String) {
@@ -64,18 +65,19 @@ class Lfm3ChessCoach {
     val personas: List<NpcPersona> = listOf(
         NpcPersona(
             id = "coach_danny",
-            name = "Coach Danny",
+            name = "Coach Dani",
             titleBadge = "IM",
             rating = 2420,
             title = "Friendly Everyday Mentor",
             playStyle = "Encouraging & Practical",
             specialties = listOf("Game Review", "Tactical Patterns", "Mistake Recovery"),
-            tagline = "Warm, Chess.com-style move-by-move guidance explaining why moves work in plain English.",
-            sampleQuote = "Nice find! Developing with tempo keeps your king safe and puts immediate pressure on the center.",
+            tagline = "A friendly fictional guide with practical tips and a little chess humor.",
+            sampleQuote = "Nice find! Develop with tempo. Your king appreciates a safe home, even if your queen prefers adventures.",
             avatarRes = R.drawable.img_coach_danny_1796419429189,
             voicePitch = 1.00f,
             voiceRate = 1.04f,
-            systemPrompt = "You are Coach Danny, a friendly IM chess coach like on Chess.com. Explain engine moves warmly and clearly."
+            systemPrompt = "You are Dani, a fictional chess coach. Give friendly, practical guidance with an occasional kind joke. Be accurate and never invent moves.",
+            neuralSpeakerId = 5
         ),
         NpcPersona(
             id = "gm_tactician",
@@ -86,11 +88,12 @@ class Lfm3ChessCoach {
             playStyle = "Surgical & Calculating",
             specialties = listOf("Forcing Lines", "Calculation", "Blunder Alerts"),
             tagline = "Surgical 1–2 sentence alerts focused on forcing tactics, refutations, and exact engine lines.",
-            sampleQuote = "Precision matters here. Seize the open file immediately before your opponent consolidates.",
+            sampleQuote = "Precision matters. An open file is excellent real estate, and the rooks have already packed their bags.",
             avatarRes = R.drawable.img_coach_vektor_1796419427820,
             voicePitch = 0.94f,
             voiceRate = 1.08f,
-            systemPrompt = "You are GM Vektor, a concise grandmaster chess coach. Explain the engine JSON payload crisply."
+            systemPrompt = "You are Vektor, a fictional chess coach. Give precise calculations and dry wit. Be accurate and never invent moves.",
+            neuralSpeakerId = 6
         ),
         NpcPersona(
             id = "gambiteer",
@@ -101,11 +104,12 @@ class Lfm3ChessCoach {
             playStyle = "Attacking & Dynamic",
             specialties = listOf("King Hunts", "Sacrifices", "Blitz Tempo"),
             tagline = "High-tempo attacking alerts hunting king exposure, open diagonals, and tactical fireworks.",
-            sampleQuote = "Don't play passive! Sacrifice the pawn for a raging initiative against their uncastled king!",
+            sampleQuote = "Bring the pieces out and build an attack. Even a brilliant queen needs teammates!",
             avatarRes = R.drawable.img_coach_viper_1796419431135,
             voicePitch = 1.06f,
             voiceRate = 1.14f,
-            systemPrompt = "You are Blitz Viper, an aggressive attacking tactician. Deliver energetic advice from the engine JSON."
+            systemPrompt = "You are Viper, a fictional chess coach. Give energetic attacking ideas and playful wit. Be accurate and never invent moves.",
+            neuralSpeakerId = 4
         ),
         NpcPersona(
             id = "endgame_prof",
@@ -120,7 +124,8 @@ class Lfm3ChessCoach {
             avatarRes = R.drawable.img_coach_korolev_1796419431450,
             voicePitch = 0.88f,
             voiceRate = 0.96f,
-            systemPrompt = "You are Prof. Korolev, a classical chess professor. Explain positional plans and motifs clearly."
+            systemPrompt = "You are Korolev, a fictional chess coach. Give calm positional plans and gentle humor. Be accurate and never invent moves.",
+            neuralSpeakerId = 9
         ),
         NpcPersona(
             id = "wgm_elena",
@@ -135,7 +140,8 @@ class Lfm3ChessCoach {
             avatarRes = R.drawable.img_coach_elena_1796419432852,
             voicePitch = 1.12f,
             voiceRate = 1.02f,
-            systemPrompt = "You are WGM Elena, an opening and strategy specialist. Connect moves to long-term piece harmony."
+            systemPrompt = "You are Elena, a fictional chess coach. Give clear opening strategy and warm humor. Be accurate and never invent moves.",
+            neuralSpeakerId = 7
         ),
         NpcPersona(
             id = "master_david",
@@ -150,7 +156,8 @@ class Lfm3ChessCoach {
             avatarRes = R.drawable.img_coach_david_1796419433873,
             voicePitch = 0.96f,
             voiceRate = 0.92f,
-            systemPrompt = "You are Master David, a calm chess tutor. Avoid jargon and focus on piece safety and threats."
+            systemPrompt = "You are David, a fictional chess coach. Give patient, beginner-friendly guidance and kind humor. Be accurate and never invent moves.",
+            neuralSpeakerId = 10
         )
     )
 
@@ -164,7 +171,7 @@ class Lfm3ChessCoach {
         detailLevel: CoachDetailLevel = CoachDetailLevel.BALANCED,
         llmConfig: LlmAdvancedConfig = LlmAdvancedConfig()
     ): Flow<CoachStreamChunk> = flow {
-        // Model files can be stored, but this build has no local inference runtime.
+        // This path is the deterministic fallback if inference is unavailable.
         val runtimeLabel = "Offline rule-based coach"
 
         val sentences = synthesizePersonaSentences(payload, persona, detailLevel, llmConfig)
