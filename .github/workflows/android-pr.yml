@@ -41,7 +41,7 @@ jobs:
           import os
           from pathlib import Path
           lines = Path(os.environ['RUNNER_TEMP'], 'android-build.log').read_text(errors='replace').splitlines()
-          selected = lines[-50:]
+          selected = list(reversed(lines[-50:]))[:9]
           for line in selected:
               print('::error::' + line.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'))
           PYCODE
