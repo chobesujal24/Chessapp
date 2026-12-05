@@ -41,7 +41,8 @@ jobs:
           import os
           from pathlib import Path
           lines = Path(os.environ['RUNNER_TEMP'], 'android-build.log').read_text(errors='replace').splitlines()
-          output = "\n".join(lines[-80:])
+          filtered = [line for line in lines if not line.startswith('w: ')]
+          output = "\n".join(filtered[-35:])[-7000:]
           print('::error::' + output.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'))
           PYCODE
           fi
