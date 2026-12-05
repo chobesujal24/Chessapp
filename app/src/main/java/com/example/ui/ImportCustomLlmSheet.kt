@@ -168,7 +168,7 @@ fun ImportCustomLlmSheet(
                         color = cs.onSurface
                     )
                     Text(
-                        text = "Add any local weights (.gguf, .litertlm, .task, .onnx, .bin) or OpenAI-compatible API",
+                        text = "Connect an OpenAI-compatible API or save local files (local inference unavailable)",
                         style = MaterialTheme.typography.bodySmall,
                         color = cs.onSurfaceVariant
                     )
@@ -218,13 +218,13 @@ fun ImportCustomLlmSheet(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
-                                text = "Supported Offline Formats",
+                                text = "Files are stored only",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.SemiBold,
                                 color = cs.onSurface
                             )
                             Text(
-                                text = "GGUF (llama.cpp), LiteRT-LM (.litertlm), MediaPipe (.task), ONNX (.onnx), TFLite (.tflite), ExecuTorch (.pte), MLC, or any raw weights file (.bin).",
+                                text = "This build cannot run imported model files. Use the Custom API tab for real model inference.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = cs.onSurfaceVariant
                             )
@@ -260,7 +260,7 @@ fun ImportCustomLlmSheet(
 
                 1 -> {
                     Text(
-                        text = "Quick Open-Weights Presets",
+                        text = "Saved files cannot run in this build. Downloads may be large.",
                         style = MaterialTheme.typography.labelMedium,
                         color = cs.onSurfaceVariant
                     )

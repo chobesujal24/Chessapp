@@ -8,6 +8,7 @@ import com.example.chess.TacticalPuzzleClient
 import com.example.data.AcasLocalRepository
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -99,4 +100,27 @@ class TacticalPuzzleTest {
         assertEquals("r3k2r/8/8/8/8/8/8/R3K2R w -", AcasLocalRepository.fenKeyOf(withoutCastle))
         assertTrue(AcasLocalRepository.fenKeyOf(withCastle) != AcasLocalRepository.fenKeyOf(withoutCastle))
     }
+    @Test
+    fun lichessRejectsIncompleteOrMalformedSolutions() {
+        val client = TacticalPuzzleClient()
+        fun payload(solution: String) = """
+            { "game": { "id": "test", "pgn": "e4 e5 Qh5 Nc6 Bc4 Nf6" },
+              "puzzle": { "id": "test", "initialPly": 5, "solution": [$solution] } }
+        """.trimIndent()
+        assertNull(client.parseLichessDailyJson(payload("\"h5f7\", \"a1a8\""), "2026-12-04"))
+        assertNull(client.parseLichessDailyJson(payload("\"h5f7\", \"invalid\""), "2026-12-04"))
+        assertNull(client.parseLichessDailyJson(payload("\"h5f7\", null"), "2026-12-04"))
+        assertNull(client.parseLichessDailyJson(payload("\"a1a8\""), "2026-12-04"))
+        assertNull(client.parseLichessDailyJson(payload("\"h5f7\"").replace("e4 e5", "e4 badmove e5"), "2026-12-04"))
+    }
+
+    @Test
+    fun chessComRejectsUnparseableLaterMove() {
+        val json = """
+            { "title": "Test", "fen": "3r2k1/5ppp/8/8/8/8/4QPPP/4R1K1 w - - 0 1",
+              "pgn": "1. Qe8+ Rxe8 2. Rxe8# Qa9" }
+        """.trimIndent()
+        assertNull(TacticalPuzzleClient().parseChessComJson(json, PuzzleSource.CHESSCOM_DAILY, "2026-12-04"))
+    }
+
 }

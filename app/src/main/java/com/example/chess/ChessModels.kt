@@ -234,7 +234,7 @@ data class EngineProfile(
     val threads: Int = 2,
     val hashMb: Int = 64,
     val moveTimeMs: Int = 450,
-    val wsUrl: String = "ws://127.0.0.1:8080",
+    val wsUrl: String = "",
     val customUciOptions: Map<String, String> = emptyMap()
 )
 
@@ -243,7 +243,8 @@ enum class EngineKind(val displayName: String) {
     FAIRY_VARIANT("Fairy-Stockfish Variant"),
     MAIA_HUMAN("Maia Human Predictor"),
     WASM_FALLBACK("WASM Fallback (Lozza/ZeroFish)"),
-    EXTERNAL_WS("External A.C.A.S WebSocket (ws://)")
+    EXTERNAL_WS("Raw UCI-over-WebSocket server"),
+    LICHESS_CLOUD("Lichess cloud cache (standard chess)")
 }
 
 @Immutable

@@ -227,12 +227,14 @@ class TacticalPuzzleClient(
 
         val puzzleId = puzzleObj.optString("id", "").ifBlank { "lichess_$dateKey" }
         val rating = puzzleObj.optInt("rating", 1500).coerceIn(600, 3000)
-        val initialPly = puzzleObj.optInt("initialPly", 0).coerceAtLeast(0)
+        val initialPly = puzzleObj.optInt("initialPly", -1)
+        if (initialPly < 0) return null
         val solArr = puzzleObj.optJSONArray("solution") ?: return null
         val solutionUci = buildList {
             for (i in 0 until solArr.length()) {
                 val mv = solArr.optString(i, "").trim().lowercase(Locale.US)
-                if (mv.length in 4..5) add(mv)
+                if (!mv.matches(Regex("[a-h][1-8][a-h][1-8][qrbn]?"))) return null
+                add(mv)
             }
         }
         if (solutionUci.isEmpty()) return null
@@ -247,36 +249,19 @@ class TacticalPuzzleClient(
 
         val rawPgn = gameObj.optString("pgn", "").trim()
         if (rawPgn.isBlank()) return null
-        val parsedGame = PgnParser.parsePgn(rawPgn) ?: return null
+        val parsedGame = PgnParser.parsePgn(rawPgn, strict = true) ?: return null
         if (parsedGame.positions.isEmpty()) return null
 
-        val firstSol = solutionUci.first()
-        // Self-verify the exact position index where solution[0] is a legal move
-        val candidateIndices = listOf(
-            initialPly + 1,
-            initialPly,
-            parsedGame.positions.lastIndex,
-            (initialPly - 1).coerceAtLeast(0)
-        ).distinct().filter { it in parsedGame.positions.indices }
-
-        var chosenIdx = candidateIndices.firstOrNull { idx ->
-            val pos = parsedGame.positions[idx]
-            ChessBoardEngine.generateLegalMoves(pos).any { it.uci.equals(firstSol, ignoreCase = true) }
-        }
-        if (chosenIdx == null) {
-            chosenIdx = parsedGame.positions.indices.lastOrNull { idx ->
-                val pos = parsedGame.positions[idx]
-                ChessBoardEngine.generateLegalMoves(pos).any { it.uci.equals(firstSol, ignoreCase = true) }
-            } ?: return null
-        }
+        // initialPly is the zero-based index of the setup move in the game.
+        val chosenIdx = initialPly + 1
+        if (chosenIdx !in parsedGame.positions.indices) return null
 
         val puzzleStartPos = parsedGame.positions[chosenIdx]
         val preSetupPos = if (chosenIdx > 0) parsedGame.positions[chosenIdx - 1] else puzzleStartPos
         val setupMoveUci = if (chosenIdx > 0) parsedGame.plies.getOrNull(chosenIdx - 1)?.uci.orEmpty() else ""
 
         // Verify the entire solution sequence is legal from puzzleStartPos
-        val verifiedSolution = verifySolutionLine(puzzleStartPos, solutionUci)
-        if (verifiedSolution.isEmpty()) return null
+        val verifiedSolution = verifySolutionLine(puzzleStartPos, solutionUci) ?: return null
 
         val gameId = gameObj.optString("id", "")
         val perfName = gameObj.optJSONObject("perf")?.optString("name", "")?.ifBlank { "Tactics" } ?: "Tactics"
@@ -318,9 +303,12 @@ class TacticalPuzzleClient(
         val solutionUci = mutableListOf<String>()
         var cursor = startPos
         val resultTokens = setOf("1-0", "0-1", "1/2-1/2", "*")
-        for (tok in tokens) {
-            if (tok in resultTokens) break
-            val resolved = PgnParser.resolveMoveToken(cursor, tok) ?: break
+        for ((index, tok) in tokens.withIndex()) {
+            if (tok in resultTokens) {
+                if (index != tokens.lastIndex) return null
+                break
+            }
+            val resolved = PgnParser.resolveMoveToken(cursor, tok) ?: return null
             solutionUci.add(resolved.uci)
             cursor = ChessBoardEngine.applyMoveUnchecked(cursor, resolved)
         }
@@ -350,12 +338,12 @@ class TacticalPuzzleClient(
         )
     }
 
-    private fun verifySolutionLine(startPos: ChessPosition, solutionUci: List<String>): List<String> {
+    private fun verifySolutionLine(startPos: ChessPosition, solutionUci: List<String>): List<String>? {
         val verified = mutableListOf<String>()
         var pos = startPos
         for (uci in solutionUci) {
             val legal = ChessBoardEngine.generateLegalMoves(pos)
-            val matched = legal.firstOrNull { it.uci.equals(uci, ignoreCase = true) } ?: break
+            val matched = legal.firstOrNull { it.uci.equals(uci, ignoreCase = true) } ?: return null
             verified.add(matched.uci)
             pos = ChessBoardEngine.applyMoveUnchecked(pos, matched)
         }

@@ -39,7 +39,7 @@ object PgnParser {
     private val moveNumberRegex = Regex("""^\d+\.+$""")
     private val resultTokens = setOf("1-0", "0-1", "1/2-1/2", "*")
 
-    fun parsePgn(rawPgn: String, fallbackUrl: String = ""): ParsedPgnGame? {
+    fun parsePgn(rawPgn: String, fallbackUrl: String = "", strict: Boolean = false): ParsedPgnGame? {
         val cleaned = rawPgn.trim()
         if (cleaned.isBlank()) return null
 
@@ -82,7 +82,11 @@ object PgnParser {
                 if (detectedResult == "*") detectedResult = token
                 break
             }
-            val move = resolveMoveToken(currentPos, token) ?: continue
+            val move = resolveMoveToken(currentPos, token)
+            if (move == null) {
+                if (strict) return null
+                continue
+            }
             val san = ChessBoardEngine.moveToSan(currentPos, move)
             val fenBefore = currentPos.toFen()
             val mover = currentPos.sideToMove

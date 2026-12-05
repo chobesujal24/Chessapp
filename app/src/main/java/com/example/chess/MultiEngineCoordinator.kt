@@ -35,6 +35,7 @@ class MultiEngineCoordinator(
         .build()
 ) {
     private val uciWsClient = PersistentUciWsClient(okHttpClient)
+    private val lichessCloudClient = LichessCloudEvalClient()
 
     fun close() {
         uciWsClient.close()
@@ -315,11 +316,17 @@ class MultiEngineCoordinator(
             it.kind == EngineKind.NATIVE_STOCKFISH_UCI ||
                 it.kind == EngineKind.FAIRY_VARIANT ||
                 it.kind == EngineKind.WASM_FALLBACK
-        } ?: enabled.first()
+        } ?: EngineProfile(
+            id = "local_fallback", name = "Local Kotlin search",
+            kind = EngineKind.NATIVE_STOCKFISH_UCI
+        )
 
         val wsProfile = enabled.firstOrNull { it.kind == EngineKind.EXTERNAL_WS }
+        val cloudProfile = enabled.firstOrNull { it.kind == EngineKind.LICHESS_CLOUD }
         val maiaProfile = enabled.firstOrNull { it.kind == EngineKind.MAIA_HUMAN }
         val activeNames = enabled.map { it.name }
+        val localNames = enabled.filter { it.kind != EngineKind.EXTERNAL_WS && it.kind != EngineKind.LICHESS_CLOUD }
+            .map { it.name }.ifEmpty { listOf("Local Kotlin search") }
         val legal = ChessBoardEngine.generateLegalMoves(pos)
         val heatmap = ChessBoardEngine.computeSquareControlHeatmap(pos, perspective)
 
@@ -427,6 +434,25 @@ class MultiEngineCoordinator(
             // External WS was unreachable or returned nothing -> fall through cleanly to local engine
         }
 
+        // Lichess is an optional public cache, not the upstream A.C.A.S server.
+        // A 404, network error, or unsupported variant falls back to local search.
+        if (cloudProfile != null) {
+            val snap = lichessCloudClient.lookup(pos, cloudProfile.multiPv)
+            if (snap != null) {
+                val eval = buildEvaluationSnapshot(
+                    ctx = SearchContext(contemptCp = clampedContempt),
+                    pos = pos, legal = legal, pvLines = snap.pvLines,
+                    depth = snap.depth, nodes = snap.nodes, bookMove = bookMove,
+                    maiaProfile = maiaProfile, maiaConfig = maiaConfig,
+                    perspective = perspective, clampedPremoveThreshold = clampedPremoveThreshold,
+                    heatmap = heatmap, activeNames = listOf("Lichess cloud cache"),
+                    includeFullIntelligence = true
+                )
+                emit(StreamingEvalUpdate(evaluation = eval, isFinal = true))
+                return@flow
+            }
+        }
+
         // 2. Local Progressive Iterative Deepening Search
         val requestedDepth = primaryProfile.depth.coerceIn(1, 16)
         val multiPv = primaryProfile.multiPv.coerceIn(1, 5)
@@ -480,7 +506,7 @@ class MultiEngineCoordinator(
                 perspective = perspective,
                 clampedPremoveThreshold = clampedPremoveThreshold,
                 heatmap = heatmap,
-                activeNames = activeNames,
+                activeNames = localNames,
                 includeFullIntelligence = false
             )
             emit(StreamingEvalUpdate(evaluation = d1Eval, isFinal = false))
@@ -542,7 +568,7 @@ class MultiEngineCoordinator(
                         perspective = perspective,
                         clampedPremoveThreshold = clampedPremoveThreshold,
                         heatmap = heatmap,
-                        activeNames = activeNames,
+                        activeNames = localNames,
                         includeFullIntelligence = false
                     )
                     emit(StreamingEvalUpdate(evaluation = progEval, isFinal = false))
@@ -584,7 +610,7 @@ class MultiEngineCoordinator(
             perspective = perspective,
             clampedPremoveThreshold = clampedPremoveThreshold,
             heatmap = heatmap,
-            activeNames = activeNames,
+            activeNames = localNames,
             includeFullIntelligence = true
         )
         if (emittedAtLeastOne || finalPvs.isNotEmpty() || true) {

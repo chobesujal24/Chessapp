@@ -39,7 +39,7 @@ class StreamingVoiceEngine(context: Context) {
     private val _isMuted = MutableStateFlow(false)
     val isMuted: StateFlow<Boolean> = _isMuted.asStateFlow()
 
-    private val _activeVoiceBackend = MutableStateFlow("Android Neural TTS (Instant Offline Fallback)")
+    private val _activeVoiceBackend = MutableStateFlow("Android system text-to-speech")
     val activeVoiceBackend: StateFlow<String> = _activeVoiceBackend.asStateFlow()
 
     private val _availableVoices = MutableStateFlow<List<VoiceInfoItem>>(emptyList())
@@ -78,19 +78,10 @@ class StreamingVoiceEngine(context: Context) {
     }
 
     private fun updateBackendLabel() {
-        val pack = sherpaPackFileName
-        _activeVoiceBackend.value = when (currentConfig.voiceBackend) {
-            "sherpa_onnx" -> if (pack != null) {
-                "Sherpa-ONNX Active ($pack)"
-            } else {
-                "Sherpa-ONNX (No pack installed → Android TTS)"
-            }
-            "android_tts" -> "Android Neural TTS (Forced Local)"
-            else -> if (pack != null) {
-                "Sherpa-ONNX Pack Ready ($pack) + Stream Bridge"
-            } else {
-                "Android Neural TTS (Instant Offline Fallback)"
-            }
+        _activeVoiceBackend.value = if (currentConfig.voiceBackend == "sherpa_onnx" || sherpaPackFileName != null) {
+            "Android system TTS (Sherpa runtime unavailable; saved packs are not used)"
+        } else {
+            "Android system text-to-speech"
         }
     }
 

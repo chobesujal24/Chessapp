@@ -1362,7 +1362,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 llmConfig.customApiModelName.isNotBlank()
             val useCloudGemini = !useCustomApi && (
                 llmConfig.coachBackendMode == "gemini_cloud" ||
-                    (llmConfig.coachBackendMode == "hybrid_auto" && installedLlm.isNullOrBlank())
+                    llmConfig.coachBackendMode == "hybrid_auto"
                 )
 
             var streamedAny = false
@@ -1489,15 +1489,11 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 llmConfig.customApiModelName.isNotBlank()
             val useCloudGemini = !useCustomApi && (
                 llmConfig.coachBackendMode == "gemini_cloud" ||
-                    (llmConfig.coachBackendMode == "hybrid_auto" && installedLlm.isNullOrBlank())
+                    llmConfig.coachBackendMode == "hybrid_auto"
                 )
 
             var replyText: String? = null
-            var runtimeSource = if (!installedLlm.isNullOrBlank()) {
-                java.io.File(installedLlm).nameWithoutExtension.take(22) + " Local"
-            } else {
-                "Offline Synth"
-            }
+            var runtimeSource = "Offline rule-based coach"
             var suggestedTools: List<CoachToolAction> = listOf(CoachToolAction.HIGHLIGHT_BEST_ARROW)
 
             if (useCustomApi) {
@@ -1728,7 +1724,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                     prefsStore.setSherpaVoicePath(path)
                     voiceEngine.updateSherpaPackStatus(path)
                 }
-                _statusBanner.value = "Model installed locally"
+                _statusBanner.value = "Model file saved; local model runtime is not available"
             }
         }
     }
@@ -1758,10 +1754,10 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 if (category == ModelCategory.TTS_SHERPA) {
                     prefsStore.setSherpaVoicePath(path)
                     voiceEngine.updateSherpaPackStatus(path)
-                    _statusBanner.value = "Imported voice pack: $finalName"
+                    _statusBanner.value = "Voice file saved: $finalName. Android TTS remains in use."
                 } else {
                     prefsStore.setLfm3ModelPath(path)
-                    _statusBanner.value = "Imported & activated LLM: $finalName"
+                    _statusBanner.value = "Model file saved: $finalName. Local LLM runtime is unavailable."
                 }
             }.onFailure { err ->
                 _statusBanner.value = "Import failed: ${err.message}"
@@ -1774,7 +1770,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             viewModelScope.launch {
                 prefsStore.setLfm3ModelPath(path)
                 val name = java.io.File(path).name
-                _statusBanner.value = "Downloaded & activated LLM: $name"
+                _statusBanner.value = "Model file saved: $name. Local LLM runtime is unavailable."
             }
         }
     }
@@ -1786,11 +1782,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     fun selectActiveLocalLlm(localPath: String, displayName: String) {
         viewModelScope.launch {
             prefsStore.setLfm3ModelPath(localPath)
-            val current = settings.value.llmAdvanced
-            if (current.customApiEnabled) {
-                prefsStore.setLlmAdvancedConfig(current.copy(customApiEnabled = false))
-            }
-            _statusBanner.value = "Active LLM set to $displayName"
+            _statusBanner.value = "Selected file $displayName is saved only; local LLM runtime is unavailable."
         }
     }
 

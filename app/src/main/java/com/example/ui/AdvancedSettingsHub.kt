@@ -103,7 +103,7 @@ fun AdvancedSettingsHub(
         // -----------------------------------------------------------------
         CollapsibleHubCard(
             title = "AI Coach Backend & Gemini Cloud",
-            subtitle = "Hybrid local LFM3 + Firebase AI Logic routing",
+            subtitle = "Rule-based local coach or optional cloud/API model",
             icon = Icons.Filled.AutoAwesome,
             accent = theme.accentBright,
             expanded = openCoachCard,
@@ -119,7 +119,7 @@ fun AdvancedSettingsHub(
             ) {
                 listOf(
                     "hybrid_auto" to "Hybrid Auto",
-                    "local_lfm3" to "Local LFM3 Only",
+                    "local_lfm3" to "Offline rules only",
                     "gemini_cloud" to "Gemini Cloud"
                 ).forEach { (id, label) ->
                     NeumorphicPill(
@@ -204,8 +204,8 @@ fun AdvancedSettingsHub(
         // 2. PocketPal Local LLM Hardware
         // -----------------------------------------------------------------
         CollapsibleHubCard(
-            title = "PocketPal Local LLM Hardware",
-            subtitle = "${llm.hardwareBackend} • ${llm.threads}T • ${llm.contextSize} ctx • ~${llm.estimatedRamMb()} MB RAM",
+            title = "Saved local model settings (runtime unavailable)",
+            subtitle = "These settings do not run local model files in this build",
             icon = Icons.Filled.Memory,
             accent = theme.secondary,
             expanded = openHardwareCard,
@@ -420,7 +420,7 @@ fun AdvancedSettingsHub(
             onToggle = { openVoiceCard = !openVoiceCard },
             testTag = "adv_card_voice_studio"
         ) {
-            Text("Voice Synthesis Backend", style = MaterialTheme.typography.labelMedium, color = theme.textSecondary)
+            Text("Android system TTS is used; Sherpa-ONNX is not implemented.", style = MaterialTheme.typography.labelMedium, color = theme.textSecondary)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -429,7 +429,7 @@ fun AdvancedSettingsHub(
             ) {
                 listOf(
                     "auto" to "Auto Bridge",
-                    "sherpa_onnx" to "Sherpa-ONNX",
+                    "sherpa_onnx" to "Sherpa unavailable (uses Android TTS)",
                     "android_tts" to "Android TTS"
                 ).forEach { (id, label) ->
                     NeumorphicPill(
