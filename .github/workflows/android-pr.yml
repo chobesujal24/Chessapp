@@ -30,6 +30,7 @@ jobs:
       - name: Compile and run unit tests
         shell: bash
         run: |
+          set +e
           set -o pipefail
           ./gradlew --no-daemon :app:assembleDebug :app:testDebugUnitTest 2>&1 | tee "$RUNNER_TEMP/android-build.log"
           result=${PIPESTATUS[0]}
