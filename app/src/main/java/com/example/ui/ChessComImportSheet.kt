@@ -90,15 +90,19 @@ fun ChessComImportSheet(
     }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var selectedTab by remember { mutableIntStateOf(0) }
-    var usernameInput by remember(savedUsername) { mutableStateOf(savedUsername.ifBlank { syncState.username }) }
+    var usernameInput by remember { mutableStateOf(savedUsername.ifBlank { syncState.username }) }
+    var userEdited by remember { mutableStateOf(false) }
     var pgnOrFenInput by remember { mutableStateOf("") }
 
-    // Settings may load after the sheet opens. Refresh once when a saved account arrives.
+    // Settings can arrive after the sheet opens: never replace what the user is typing.
     var autoFetched by remember { mutableStateOf(false) }
     LaunchedEffect(savedUsername) {
-        if (!autoFetched && savedUsername.isNotBlank() && !syncState.isLoading) {
-            autoFetched = true
-            onFetchGames(savedUsername)
+        if (!userEdited && savedUsername.isNotBlank()) {
+            usernameInput = savedUsername
+            if (!autoFetched && !syncState.isLoading) {
+                autoFetched = true
+                onFetchGames(savedUsername)
+            }
         }
     }
 
@@ -149,7 +153,7 @@ fun ChessComImportSheet(
                 ) {
                     OutlinedTextField(
                         value = usernameInput,
-                        onValueChange = { usernameInput = it },
+                        onValueChange = { usernameInput = it; userEdited = true },
                         label = { Text("Chess.com username") },
                         placeholder = { Text("e.g. Hikaru or your handle") },
                         singleLine = true,
@@ -180,6 +184,8 @@ fun ChessComImportSheet(
                             color = cs.onSurfaceVariant, modifier = Modifier.weight(1f))
                         androidx.compose.material3.TextButton(onClick = {
                             usernameInput = ""
+                            userEdited = true
+                            autoFetched = true
                             onForgetUsername()
                         }, enabled = !syncState.isLoading) { Text("Forget") }
                     }
