@@ -7,6 +7,8 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.webkit.RenderProcessGoneDetail
+import android.view.ViewGroup
 import java.io.ByteArrayInputStream
 import java.io.FilterInputStream
 import java.net.HttpURLConnection
@@ -19,7 +21,7 @@ object MaiaWebView {
     const val INFERENCE = "$ORIGIN/maia/tools/doppelmaia/inference.html"
 
     @SuppressLint("SetJavaScriptEnabled")
-    fun create(context: Context): WebView = WebView(context).apply {
+    fun create(context: Context, onRendererGone: () -> Unit = {}): WebView = WebView(context).apply {
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
         settings.allowFileAccess = false
@@ -28,6 +30,14 @@ object MaiaWebView {
         settings.javaScriptCanOpenWindowsAutomatically = false
         settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
         webViewClient = object : WebViewClient() {
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                // A dead renderer cannot be reused. Detach and destroy every affected
+                // WebView or Android may terminate the app after an OOM/crash.
+                (view.parent as? ViewGroup)?.removeView(view)
+                view.destroy()
+                onRendererGone()
+                return true
+            }
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = true
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse {
                 val u: Uri = request.url

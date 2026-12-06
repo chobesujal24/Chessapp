@@ -14,6 +14,7 @@ import java.io.OutputStream
 
 class MaiaTrainerActivity : Activity() {
     private lateinit var web: WebView
+    private var rendererGone = false
     private var chooser: ValueCallback<Array<Uri>>? = null
     private val prefs by lazy { getSharedPreferences("neural_maia", MODE_PRIVATE) }
     private val exportLock = Any()
@@ -24,7 +25,11 @@ class MaiaTrainerActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        web = MaiaWebView.create(this)
+        web = MaiaWebView.create(this) {
+            rendererGone = true
+            Toast.makeText(this, "Maia stopped, possibly due to low memory. Try a smaller training run.", Toast.LENGTH_LONG).show()
+            finish()
+        }
         web.addJavascriptInterface(object {
             @JavascriptInterface fun useModel(id: String, elo: Int, opponentElo: Int, target: String) {
                 if ((id != "base" && !id.matches(Regex("(?:(?:maia3|legacy)-[a-f0-9-]{36}|legacy-base-(?:1[1-9]00|2200))"))) || elo !in 600..2600 || opponentElo !in 600..2600 || target !in setOf("reply", "current")) return
@@ -90,7 +95,7 @@ class MaiaTrainerActivity : Activity() {
             exportUri = uri
             if (uri == null) exportId = null
         }
-        if (!isFinishing && !isDestroyed) web.evaluateJavascript("window.maiaExportReady($id,${uri != null})", null)
+        if (!rendererGone && !isFinishing && !isDestroyed) web.evaluateJavascript("window.maiaExportReady($id,${uri != null})", null)
     }
     @Deprecated("Activity result")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -104,6 +109,6 @@ class MaiaTrainerActivity : Activity() {
     override fun onDestroy() {
         chooser?.onReceiveValue(null)
         synchronized(exportLock) { runCatching { exportStream?.close() }; exportStream = null; exportId = null; exportUri = null }
-        web.destroy(); super.onDestroy()
+        if (!rendererGone) web.destroy(); super.onDestroy()
     }
 }
