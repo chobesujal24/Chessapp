@@ -1913,6 +1913,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun checkForAppUpdates(silent: Boolean = false) {
+        if (!silent) requestNotificationPermission()
         val prefs = settings.value.updatePrefs
         updateManager.checkForUpdates(
             manifestUrl = prefs.customManifestUrl,
@@ -1942,8 +1943,10 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     private val _notificationPermissionRequest = kotlinx.coroutines.flow.MutableStateFlow(0)
     val notificationPermissionRequest = _notificationPermissionRequest.asStateFlow()
 
+    private fun requestNotificationPermission() { _notificationPermissionRequest.value += 1 }
+
     private fun startBackgroundDownload(action: String, id: String = "", url: String = "") {
-        _notificationPermissionRequest.value += 1
+        requestNotificationPermission()
         try {
             com.example.download.DownloadService.start(getApplication(), action, id, url)
         } catch (e: Exception) {
@@ -2513,7 +2516,13 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         startGameReview(parsed, flipForBlack = studio.boardFlipped)
     }
 
+    private val _openImportRequested = MutableStateFlow(false)
+    val openImportRequested = _openImportRequested.asStateFlow()
+    fun requestChessComImport() { _openImportRequested.value = true }
+    fun consumeChessComImportRequest() { _openImportRequested.value = false }
+
     fun fetchChessComRecentGames(rawUsername: String) {
+        requestNotificationPermission()
         val clean = rawUsername.trim()
         chessComFetchJob?.cancel()
         _chessComSyncState.update {
@@ -2521,6 +2530,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         }
         chessComFetchJob = viewModelScope.launch {
             val result = chessComApi.fetchRecentGames(clean)
+            currentCoroutineContext().ensureActive()
             result.fold(
                 onSuccess = { list ->
                     // Persist only after a valid, successful account lookup, including empty accounts.
@@ -2530,12 +2540,14 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                             errorMessage = if (list.isEmpty()) "No recent supported games found for $clean." else null,
                             games = list, lastSyncedEpochMs = System.currentTimeMillis())
                     }
+                    com.example.notifications.AppNotifications.syncResult(getApplication(), list.size)
                 },
                 onFailure = { err ->
                     _chessComSyncState.update {
                         it.copy(username = clean, isLoading = false,
                             errorMessage = err.message ?: "Unable to fetch games from Chess.com.", games = emptyList())
                     }
+                    com.example.notifications.AppNotifications.syncResult(getApplication(), null)
                 }
             )
         }
@@ -2586,6 +2598,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun startGameReview(game: ParsedPgnGame, flipForBlack: Boolean = false) {
+        requestNotificationPermission()
         gameReviewJob?.cancel()
         val sessionId = System.nanoTime()
         _gameReviewState.value = GameReviewUiState(
@@ -2618,11 +2631,20 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                         }
                     }
                 )
+                currentCoroutineContext().ensureActive()
+                val review = _gameReviewState.value
+                if (review.sessionId == sessionId && review.isActive && !review.analysisCancelled) {
+                    com.example.notifications.AppNotifications.reviewResult(getApplication(), true)
+                }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 _gameReviewState.update { prev ->
                     if (prev.sessionId != sessionId || !prev.isActive || prev.analysisCancelled) prev else prev.copy(
                         isAnalyzing = false, analysisError = e.message ?: "Game review failed.")
+                }
+                val review = _gameReviewState.value
+                if (review.sessionId == sessionId && review.isActive && !review.analysisCancelled) {
+                    com.example.notifications.AppNotifications.reviewResult(getApplication(), false)
                 }
             }
         }

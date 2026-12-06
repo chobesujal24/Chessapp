@@ -84,6 +84,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -153,6 +154,13 @@ fun AnalysisStudioScreen(
     val isMuted by viewModel.isVoiceMuted.collectAsStateWithLifecycle()
 
     var showImportSheet by remember { mutableStateOf(false) }
+    val openImportRequested by viewModel.openImportRequested.collectAsStateWithLifecycle()
+    LaunchedEffect(openImportRequested) {
+        if (openImportRequested) {
+            showImportSheet = true
+            viewModel.consumeChessComImportRequest()
+        }
+    }
     var showOverlaysSheet by remember { mutableStateOf(false) }
 
     val persona = viewModel.currentPersona()

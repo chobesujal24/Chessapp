@@ -223,6 +223,8 @@ class AppUpdateManager(
                                     statusMessage = "New A.C.A.S Mobile ${st.versionName} available!"
                                 )
                             }
+                            com.example.notifications.AppNotifications.updateAvailable(context,
+                                "apk:${manifest.appVersionCode}", "App update available")
                         }
                         hasHotPatch -> {
                             val notes = manifest.hotPatchNotes.ifBlank {
@@ -241,6 +243,8 @@ class AppUpdateManager(
                                     statusMessage = "Instant OTA Hot-Patch v${manifest.hotPatchVersion} ready: $notes"
                                 )
                             }
+                            com.example.notifications.AppNotifications.updateAvailable(context,
+                                "ota:${manifest.hotPatchVersion}", "Quick update available")
                         }
                         else -> {
                             _state.update {
