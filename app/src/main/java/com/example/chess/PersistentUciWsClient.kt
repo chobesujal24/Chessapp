@@ -70,6 +70,9 @@ class PersistentUciWsClient(
         internal fun contemptOptionCommand(current: Int, previous: Int): String? =
             if (current != 0 || previous != 0) "setoption name Contempt value ${current.coerceIn(-100, 100)}" else null
 
+        internal fun requiresOptionReset(previousKeys: Set<String>, currentKeys: Set<String>): Boolean =
+            previousKeys.any { old -> currentKeys.none { it.equals(old, ignoreCase = true) } }
+
         private val DEPTH_REGEX = Regex("\\bdepth\\s+(\\d+)")
         private val NODES_REGEX = Regex("\\bnodes\\s+(\\d+)")
         private val MULTIPV_REGEX = Regex("\\bmultipv\\s+(\\d+)")
@@ -162,9 +165,7 @@ class PersistentUciWsClient(
         val legalMoves: List<ChessMove>,
         val sourceEngine: String,
         val multiPvTarget: Int,
-        val parsedByRank: LinkedHashMap<Int, PvLine> = LinkedHashMap(),
-        var maxDepth: Int = 0,
-        var maxNodes: Long = 0L,
+        val tracker: UciPvTracker = UciPvTracker(multiPvTarget),
         var lastEmittedDepth: Int = 0,
         var lastEmitTimeMs: Long = 0L,
         val onSnapshot: (UciStreamSnapshot) -> Unit,
@@ -184,6 +185,7 @@ class PersistentUciWsClient(
     private var lastAppliedOptionsKey: String = ""
     private var lastAppliedVariant: ChessVariant? = null
     private var lastAppliedContempt: Int = 0
+    private var lastCustomOptionKeys: Set<String> = emptySet()
     private val advertisedOptions = mutableMapOf<String, String>()
 
     private var openDeferred: CompletableDeferred<Boolean>? = null
@@ -218,6 +220,12 @@ class PersistentUciWsClient(
         val url = profile.wsUrl.trim()
         if (!url.startsWith("ws://") && !url.startsWith("wss://")) return null
 
+        // UCI has no universal reset-to-default command for an individual option.
+        // Reconnect when an option is removed so its old value cannot leak forward.
+        val removedOption = synchronized(stateLock) {
+            requiresOptionReset(lastCustomOptionKeys, profile.customUciOptions.keys)
+        }
+        if (removedOption) resetSessionInternal()
         val existing = synchronized(stateLock) {
             if (activeSocket != null && activeUrl == url && connectionState != UciWsConnectionState.DISCONNECTED) {
                 activeSocket
@@ -292,6 +300,7 @@ class PersistentUciWsClient(
                 }
             }
             lastAppliedOptionsKey = optKey
+            lastCustomOptionKeys = profile.customUciOptions.keys.toSet()
             lastAppliedVariant = variant
             lastAppliedContempt = contemptCp
         }
@@ -336,7 +345,7 @@ class PersistentUciWsClient(
             pos = pos,
             legalMoves = legalMoves,
             sourceEngine = "${profile.name} (WS)",
-            multiPvTarget = profile.multiPv.coerceIn(1, 5),
+            multiPvTarget = minOf(profile.multiPv.coerceIn(1, 5), legalMoves.size),
             onSnapshot = { snap -> trySend(snap) }
         )
 
@@ -355,11 +364,10 @@ class PersistentUciWsClient(
                     connectionState = UciWsConnectionState.SEARCHING
                 }
                 val clampedBudget = moveBudgetMs.coerceIn(150, 15_000)
-                val clampedDepth = profile.depth.coerceIn(1, 30)
                 val history = UciPositionHistory.from(pos, positionHistory)
                 val moves = if (history.moves.isEmpty()) "" else " moves ${history.moves.joinToString(" ")}"
                 ws.send("position fen ${history.rootFen}$moves")
-                ws.send("go movetime $clampedBudget depth $clampedDepth")
+                ws.send(UciSearchSettings.goCommand(profile.depth, clampedBudget))
                 true
             }
         }
@@ -374,21 +382,11 @@ class PersistentUciWsClient(
             } ?: false
 
             if (!finishedNormally) {
-                // Ask remote server to halt and flush whatever depth we already received
+                // Stop the remote server and discard unconfirmed results.
                 synchronized(stateLock) {
                     if (currentSearch?.genId == myGen) {
                         searchSocket?.send("stop")
-                        val collected = activeSearch.parsedByRank.values.sortedBy { it.rank }
-                        if (collected.isNotEmpty()) {
-                            trySend(
-                                UciStreamSnapshot(
-                                    depth = activeSearch.maxDepth.coerceAtLeast(1),
-                                    nodes = activeSearch.maxNodes,
-                                    pvLines = collected,
-                                    isFinal = true
-                                )
-                            )
-                        }
+                        // A timeout has no confirmed bestmove: discard partial scores.
                         resetSessionInternal()
                     }
                 }
@@ -427,6 +425,7 @@ class PersistentUciWsClient(
             lastAppliedOptionsKey = ""
             lastAppliedVariant = null
             lastAppliedContempt = 0
+            lastCustomOptionKeys = emptySet()
             advertisedOptions.clear()
             connectionState = UciWsConnectionState.DISCONNECTED
             runCatching { ws?.close(1000, "session_reset") }
@@ -461,7 +460,7 @@ class PersistentUciWsClient(
                         if (webSocket === activeSocket) readyOkDeferred?.complete(true)
                     }
                     line.startsWith("info ") && line.contains(" pv ") -> {
-                        val snapshotToEmit: UciStreamSnapshot? = synchronized(stateLock) {
+                        val output = synchronized(stateLock) {
                             if (webSocket !== activeSocket) return@synchronized null
                             val search = currentSearch ?: return@synchronized null
                             val parsed = parseUciInfoLine(
@@ -471,44 +470,25 @@ class PersistentUciWsClient(
                                 legalFirstMoves = search.legalMoves
                             ) ?: return@synchronized null
 
-                            search.parsedByRank[parsed.rank] = parsed.pvLine
-                            if (parsed.depth > search.maxDepth) search.maxDepth = parsed.depth
-                            if (parsed.nodes > search.maxNodes) search.maxNodes = parsed.nodes
-
+                            if (!search.tracker.accept(line, parsed)) return@synchronized null
+                            val candidate = search.tracker.snapshot() ?: return@synchronized null
                             val now = System.currentTimeMillis()
-                            val hasEnoughPvs = search.parsedByRank.size >= search.multiPvTarget || parsed.rank == 1
-                            val depthAdvanced = search.maxDepth > search.lastEmittedDepth
+                            val depthAdvanced = candidate.depth > search.lastEmittedDepth
                             val enoughElapsed = (now - search.lastEmitTimeMs) >= 90L
-                            if (hasEnoughPvs && (depthAdvanced || enoughElapsed)) {
-                                search.lastEmittedDepth = search.maxDepth
+                            if (depthAdvanced || enoughElapsed) {
+                                search.lastEmittedDepth = candidate.depth
                                 search.lastEmitTimeMs = now
-                                UciStreamSnapshot(
-                                    depth = search.maxDepth.coerceAtLeast(1),
-                                    nodes = search.maxNodes,
-                                    pvLines = search.parsedByRank.values.sortedBy { it.rank }.toList(),
-                                    isFinal = false
-                                )
-                            } else {
-                                null
-                            }
+                                search.onSnapshot to candidate
+                            } else null
                         }
-                        if (snapshotToEmit != null) {
-                            synchronized(stateLock) { currentSearch }?.onSnapshot?.invoke(snapshotToEmit)
-                        }
+                        output?.first?.invoke(output.second)
                     }
                     line.startsWith("bestmove") -> {
                         val (callback, finalSnap, doneSignal) = synchronized(stateLock) {
                             if (webSocket !== activeSocket) return@synchronized Triple(null, null, null)
                             val search = currentSearch ?: return@synchronized Triple(null, null, null)
-                            val sorted = search.parsedByRank.values.sortedBy { it.rank }.toList()
-                            val snap = if (sorted.isNotEmpty()) {
-                                UciStreamSnapshot(
-                                    depth = search.maxDepth.coerceAtLeast(1),
-                                    nodes = search.maxNodes,
-                                    pvLines = sorted,
-                                    isFinal = true
-                                )
-                            } else null
+                            val bestMove = line.split(Regex("\\s+")).getOrNull(1)
+                            val snap = bestMove?.let(search.tracker::snapshot)
                             currentSearch = null
                             connectionState = UciWsConnectionState.READY
                             Triple(search.onSnapshot, snap, search.completed)

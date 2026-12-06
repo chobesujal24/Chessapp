@@ -95,3 +95,10 @@ hidden when comparable searches are unavailable or interrupted.
 Board themes and synthesized sound packs are app-created alternatives, not
 licensed Chess.com artwork or audio. Club Green uses a familiar flat green
 palette but is not a 1:1 copy of textured boards or piece assets.
+
+AI Lab's **No depth cap** setting removes the UCI depth limit for local Stockfish
+and external UCI engines; the configured move-time budget still stops the search.
+The Kotlin fallback has its own maximum depth of 16 and a 6-second time budget;
+cloud-cache depth is determined by the cached result, not the slider. Completed
+MultiPV lines are kept at the same depth and bounded scores are not shown as
+exact evaluations. Search progress may appear before the final best move.
