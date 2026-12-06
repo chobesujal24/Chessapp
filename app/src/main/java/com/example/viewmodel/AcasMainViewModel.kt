@@ -21,6 +21,7 @@ import com.example.chess.EngineEvaluation
 import com.example.chess.EngineKind
 import com.example.chess.EngineProfile
 import com.example.chess.EvalBarSource
+import com.example.chess.formatMaiaWinProb
 import com.example.chess.GameReviewAnalyzer
 import com.example.chess.GameReviewSubMode
 import com.example.chess.GameReviewUiState
@@ -365,6 +366,11 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 )
             }
             delay(320L)
+            if (neuralMaia.selected()) {
+                neuralMaia.warmUp(force = false) { status ->
+                    maiaAvailability.value = status.availability
+                }
+            }
             evaluateStudioPosition(speakAlert = false)
             updateThreatAsync(_studioState.value.position)
             delay(650L)
@@ -409,16 +415,27 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             }
         }
 
-        // Keep voice engine & sprite cache synced with live settings changes
+        // Keep voice engine, sound packs, and sprite cache synced only when their specific settings change
         viewModelScope.launch {
-            settings.collectLatest { s ->
-                voiceEngine.applyConfig(s.voiceAdvanced, s.selectedLocaleCode)
-                soundEngine.preloadPack(s.selectedSoundPackId)
-                pieceSpriteCache.prefetchStyle(
-                    PieceVisualStyle.fromId(s.selectedPieceStyleId),
-                    s.engineBoardTweaks.enableOnlineSprites
-                )
-            }
+            settings.map { it.voiceAdvanced to it.selectedLocaleCode }
+                .distinctUntilChanged()
+                .collectLatest { (voiceCfg, localeCode) ->
+                    voiceEngine.applyConfig(voiceCfg, localeCode)
+                }
+        }
+        viewModelScope.launch {
+            settings.map { it.selectedSoundPackId }
+                .distinctUntilChanged()
+                .collectLatest { packId ->
+                    soundEngine.preloadPack(packId)
+                }
+        }
+        viewModelScope.launch {
+            settings.map { it.selectedPieceStyleId to it.engineBoardTweaks.enableOnlineSprites }
+                .distinctUntilChanged()
+                .collectLatest { (styleId, onlineSprites) ->
+                    pieceSpriteCache.prefetchStyle(PieceVisualStyle.fromId(styleId), onlineSprites)
+                }
         }
     }
 
@@ -2436,9 +2453,30 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         sourceEval: EngineEvaluation?
     ) {
         val evalObj = sourceEval ?: _studioState.value.evaluation ?: _liveState.value.evaluation
+        val matchingBar = when (evalObj?.fen) {
+            null -> null
+            _liveState.value.barEvaluation?.fen -> _liveState.value.barEvaluation
+            _studioState.value.barEvaluation?.fen -> _studioState.value.barEvaluation
+            else -> null
+        }
+        val hudEvalText = when {
+            evalObj == null -> "+0.00"
+            settings.value.evalBarSource == EvalBarSource.MAIA_WIN_PROB && evalObj.maiaWinProbWhite != null ->
+                formatMaiaWinProb(evalObj.maiaWinProbWhite)
+            evalObj.isMaiaPrimary ->
+                matchingBar?.pvLines?.firstOrNull()?.formattedScore
+                    ?: evalObj.maiaWinProbWhite?.let { formatMaiaWinProb(it) }
+                    ?: evalObj.pvLines.firstOrNull()?.formattedScore
+                    ?: "+0.00"
+            else ->
+                evalObj.pvLines.firstOrNull()?.formattedScore
+                    ?: matchingBar?.pvLines?.firstOrNull()?.formattedScore
+                    ?: evalObj.maiaWinProbWhite?.let { formatMaiaWinProb(it) }
+                    ?: "+0.00"
+        }
         LiveHudTelemetryBus.update { hud ->
             hud.copy(
-                evalText = evalObj?.pvLines?.firstOrNull()?.formattedScore ?: "+0.00",
+                evalText = hudEvalText,
                 bestMoveSan = payload.bestMoveSan,
                 bestMoveSpoken = payload.bestMoveSpoken,
                 maiaReplySan = evalObj?.maiaPredictionSan ?: "",

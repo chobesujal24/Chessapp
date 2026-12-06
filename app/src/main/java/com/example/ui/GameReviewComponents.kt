@@ -304,7 +304,7 @@ fun InteractiveAdvantageGraph(
                     if (reviewedMoves.isEmpty()) return@pointerInput
                     detectTapGestures { offset ->
                         val ratio = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                        val ply = (ratio * reviewedMoves.size).roundToInt().coerceIn(1, reviewedMoves.size)
+                        val ply = if (reviewedMoves.size <= 1) 1 else (1 + (ratio * (reviewedMoves.size - 1)).roundToInt()).coerceIn(1, reviewedMoves.size)
                         onJumpToPly(ply)
                     }
                 }
@@ -313,7 +313,7 @@ fun InteractiveAdvantageGraph(
                     detectHorizontalDragGestures { change, _ ->
                         change.consume()
                         val ratio = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                        val ply = (ratio * reviewedMoves.size).roundToInt().coerceIn(1, reviewedMoves.size)
+                        val ply = if (reviewedMoves.size <= 1) 1 else (1 + (ratio * (reviewedMoves.size - 1)).roundToInt()).coerceIn(1, reviewedMoves.size)
                         onJumpToPly(ply)
                     }
                 }
