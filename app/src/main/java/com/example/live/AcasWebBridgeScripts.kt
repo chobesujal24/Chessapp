@@ -1,5 +1,6 @@
 package com.example.live
 
+import com.example.chess.formatMaiaBadge
 import com.example.chess.predictionArrows
 import com.example.chess.EngineEvaluation
 import com.example.chess.Square
@@ -941,7 +942,7 @@ object AcasWebBridgeScripts {
                     obj.put("width", baseW.toInt().coerceIn(10, 30))
                     obj.put("dashed", false)
                     val badge = when {
-                        showArrowEvalLabels && idx == 0 -> pv.formattedScore
+                        showArrowEvalLabels && (idx == 0 || pv.policyProbability != null) -> pv.formattedScore
                         showArrowRankBadges && pvList.size > 1 -> "${pv.rank}"
                         else -> ""
                     }
@@ -967,7 +968,7 @@ object AcasWebBridgeScripts {
 
             val humanUci = predictions.humanStyle
             if (!humanUci.isNullOrBlank() && humanUci.length >= 4 && humanUci[1] != '@') {
-                val col = palette.maiaPrediction.copy(alpha = (palette.maiaPrediction.alpha * arrowOpacity).coerceIn(0.32f, 0.94f))
+                val col = palette.humanPrediction.copy(alpha = (palette.humanPrediction.alpha * arrowOpacity).coerceIn(0.32f, 0.94f))
                 val obj = JSONObject()
                 obj.put("from", humanUci.substring(0, 2))
                 obj.put("to", humanUci.substring(2, 4))
@@ -975,7 +976,7 @@ object AcasWebBridgeScripts {
                 obj.put("tailColor", colorToRgbaCss(col.copy(alpha = col.alpha * 0.65f)))
                 obj.put("width", (13f * arrowThicknessScale).toInt().coerceIn(8, 22))
                 obj.put("dashed", true)
-                obj.put("badge", if (showArrowRankBadges) "HUM" else "")
+                obj.put("badge", if (showArrowRankBadges || showArrowEvalLabels) formatMaiaBadge(evaluation.maiaConfidence) else "")
                 arrowsArr.put(obj)
             }
 

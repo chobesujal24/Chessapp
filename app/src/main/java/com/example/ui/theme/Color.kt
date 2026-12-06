@@ -821,7 +821,8 @@ data class ArrowStylePalette(
     val pv3: Color,
     val maiaPrediction: Color,
     val premove: Color,
-    val threat: Color
+    val threat: Color,
+    val humanPrediction: Color = Color(0xDE8B5CF6)
 )
 
 val AcasArrowPalettes = listOf(
@@ -833,7 +834,8 @@ val AcasArrowPalettes = listOf(
         pv3 = Color(0xCCF59E0B),
         maiaPrediction = Color(0xDEEA580C),
         premove = Color(0xE638BDF8),
-        threat = Color(0xEBE11D48)
+        threat = Color(0xEBE11D48),
+        humanPrediction = Color(0xDE7C3AED)
     ),
     ArrowStylePalette(
         id = "chesscom_vivid",
@@ -843,7 +845,8 @@ val AcasArrowPalettes = listOf(
         pv3 = Color(0xCC06B6D4),
         maiaPrediction = Color(0xDEE86E58),
         premove = Color(0xE638BDF8),
-        threat = Color(0xE8DC3D38)
+        threat = Color(0xE8DC3D38),
+        humanPrediction = Color(0xDEA855F7)
     ),
     ArrowStylePalette(
         id = "lichess_traditional",
@@ -853,7 +856,8 @@ val AcasArrowPalettes = listOf(
         pv3 = Color(0xCCE68F00),
         maiaPrediction = Color(0xDEEA580C),
         premove = Color(0xE638BDF8),
-        threat = Color(0xE8DC2626)
+        threat = Color(0xE8DC2626),
+        humanPrediction = Color(0xDE9333EA)
     ),
     ArrowStylePalette(
         id = "emerald_tactical",
@@ -863,7 +867,8 @@ val AcasArrowPalettes = listOf(
         pv3 = Color(0xBFA882DD),
         maiaPrediction = Color(0xDBE8A849),
         premove = Color(0xE6B474D8),
-        threat = Color(0xE6DC5B54)
+        threat = Color(0xE6DC5B54),
+        humanPrediction = Color(0xDE10B981)
     ),
     ArrowStylePalette(
         id = "high_contrast",
@@ -873,7 +878,8 @@ val AcasArrowPalettes = listOf(
         pv3 = Color(0xCC7FB8E0),
         maiaPrediction = Color(0xDEF08C6A),
         premove = Color(0xE6CC84E0),
-        threat = Color(0xEBEE5652)
+        threat = Color(0xEBEE5652),
+        humanPrediction = Color(0xDE34D399)
     )
 )
 

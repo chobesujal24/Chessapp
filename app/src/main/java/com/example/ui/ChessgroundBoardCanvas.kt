@@ -76,6 +76,8 @@ import com.example.chess.GameReviewAnalyzer
 import com.example.chess.MoveQuality
 import com.example.chess.Piece
 import com.example.chess.PieceColor
+import com.example.chess.formatMaiaBadge
+import com.example.chess.formatMaiaWinProb
 import com.example.chess.predictionArrows
 import com.example.chess.Square
 import com.example.chess.SquareControlStatus
@@ -109,12 +111,15 @@ fun HorizontalEvalBar(
     mateIn: Int?,
     isEvalFresh: Boolean = true,
     maxPawnsScale: Int = 8,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    winProbWhite: Float? = null
 ) {
     val appTheme = LocalAcasTheme.current
     val scaleCp = (maxPawnsScale.coerceIn(4, 15) * 52.5).coerceAtLeast(210.0)
+    val clampedWinProb = winProbWhite?.takeIf { it.isFinite() }?.coerceIn(0f, 1f)
     val targetFraction = when {
         !isEvalFresh -> 0.5f
+        clampedWinProb != null -> clampedWinProb.coerceIn(0.04f, 0.96f)
         mateIn != null -> if (GameReviewAnalyzer.mateIsWhiteWin(scoreCpWhite, mateIn)) 0.96f else 0.04f
         else -> (0.5 + 0.46 * tanh(scoreCpWhite / scaleCp)).toFloat().coerceIn(0.04f, 0.96f)
     }
@@ -125,6 +130,7 @@ fun HorizontalEvalBar(
     )
     val label = when {
         !isEvalFresh -> "…"
+        clampedWinProb != null -> formatMaiaWinProb(clampedWinProb)
         mateIn != null -> GameReviewAnalyzer.formatCp(scoreCpWhite, mateIn)
         scoreCpWhite >= 0 -> "+${String.format(Locale.US, "%.2f", scoreCpWhite / 100.0)}"
         else -> String.format(Locale.US, "%.2f", scoreCpWhite / 100.0)
@@ -172,13 +178,14 @@ fun HorizontalEvalBar(
                     .fillMaxHeight(0.45f)
                     .background(Brush.verticalGradient(listOf(appTheme.glassInnerSheen, Color.Transparent)))
             )
+            val labelOnWhiteSide = if (clampedWinProb != null) clampedWinProb >= 0.5f else whiteFraction >= 0.55f
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
                 fontWeight = FontWeight.Bold,
-                color = if (whiteFraction >= 0.55f) Color(0xFF16161A) else Color(0xFFF2F1EE),
+                color = if (labelOnWhiteSide) Color(0xFF16161A) else Color(0xFFF2F1EE),
                 modifier = Modifier
-                    .align(if (whiteFraction >= 0.55f) Alignment.CenterStart else Alignment.CenterEnd)
+                    .align(if (labelOnWhiteSide) Alignment.CenterStart else Alignment.CenterEnd)
                     .padding(horizontal = 10.dp)
             )
         }
@@ -192,12 +199,15 @@ fun VerticalEvalBar(
     orientationWhite: Boolean = true,
     isLiveActive: Boolean = true,
     maxPawnsScale: Int = 8,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    winProbWhite: Float? = null
 ) {
     val appTheme = LocalAcasTheme.current
     val scaleCp = (maxPawnsScale.coerceIn(4, 15) * 52.5).coerceAtLeast(210.0)
+    val clampedWinProb = winProbWhite?.takeIf { it.isFinite() }?.coerceIn(0f, 1f)
     val targetWhiteFraction = when {
         !isLiveActive -> 0.50f
+        clampedWinProb != null -> clampedWinProb.coerceIn(0.04f, 0.96f)
         mateIn != null -> if (GameReviewAnalyzer.mateIsWhiteWin(scoreCpWhite, mateIn)) 0.96f else 0.04f
         else -> (0.5 + 0.46 * tanh(scoreCpWhite / scaleCp)).toFloat().coerceIn(0.04f, 0.96f)
     }
@@ -208,11 +218,17 @@ fun VerticalEvalBar(
     )
     val shortLabel = when {
         !isLiveActive -> "0.0"
+        clampedWinProb != null -> formatMaiaWinProb(clampedWinProb, short = true)
         mateIn != null -> "M${abs(mateIn)}"
         abs(scoreCpWhite) >= 1000 -> String.format(Locale.US, "%.0f", abs(scoreCpWhite) / 100.0)
         else -> String.format(Locale.US, "%.1f", abs(scoreCpWhite) / 100.0)
     }
-    val whiteWinning = !isLiveActive || (mateIn != null && GameReviewAnalyzer.mateIsWhiteWin(scoreCpWhite, mateIn)) || (mateIn == null && scoreCpWhite >= 0)
+    val whiteWinning = when {
+        !isLiveActive -> true
+        clampedWinProb != null -> clampedWinProb >= 0.5f
+        mateIn != null -> GameReviewAnalyzer.mateIsWhiteWin(scoreCpWhite, mateIn)
+        else -> scoreCpWhite >= 0
+    }
     val topIsBlack = orientationWhite
     val topFraction = if (topIsBlack) (1f - whiteFraction) else whiteFraction
     val topBg = if (topIsBlack) {
@@ -965,14 +981,15 @@ fun ChessgroundBoardCanvas(
 
                 val humanMove = predictions.humanStyle?.let { ChessMove.fromUci(it) }
                 if (humanMove != null && humanMove.dropPiece == null) {
-                    val humanColor = arrowPalette.maiaPrediction.copy(
-                        alpha = (arrowPalette.maiaPrediction.alpha * arrowOpacity).coerceIn(0.32f, 0.94f)
+                    val humanColor = arrowPalette.humanPrediction.copy(
+                        alpha = (arrowPalette.humanPrediction.alpha * arrowOpacity).coerceIn(0.32f, 0.94f)
                     )
                     drawAcasBoardArrow(
                         from = humanMove.from, to = humanMove.to, flipped = flipped, sqSize = sqSize,
                         color = humanColor, strokeWidth = sqSize * 0.13f * arrowThicknessScale,
                         style = arrowStyle, progress = arrowProgress, curvedKnight = curvedKnightArrows,
-                        dashed = true, badgeText = if (showArrowRankBadges) "HUM" else null,
+                        dashed = true,
+                        badgeText = if (showArrowRankBadges || showArrowEvalLabels) formatMaiaBadge(evaluation.maiaConfidence) else null,
                         path = reusablePath, badgePaint = badgePaint
                     )
                 }
@@ -1038,7 +1055,7 @@ fun ChessgroundBoardCanvas(
                         else -> sqSize * 0.12f * arrowThicknessScale
                     }
                     val label = when {
-                        showArrowEvalLabels && pv.rank == 1 -> pv.formattedScore
+                        showArrowEvalLabels && (pv.rank == 1 || pv.policyProbability != null) -> pv.formattedScore
                         showArrowRankBadges && visiblePvs.size > 1 -> "${pv.rank}"
                         else -> null
                     }

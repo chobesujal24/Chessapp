@@ -8,6 +8,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -32,13 +34,18 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -52,11 +59,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.chess.EngineKind
 import com.example.chess.EngineProfile
+import com.example.chess.EvalBarSource
+import com.example.chess.NeuralMaiaRole
 import com.example.coach.ModelCategory
+import com.example.maia.MaiaAvailability
+import com.example.maia.NeuralMaia
+import com.example.maia.NeuralMaiaSelection
 import com.example.ui.components.GlassCard
 import com.example.ui.components.GlassTextField
 import com.example.ui.components.NeumorphicButton
@@ -86,13 +99,17 @@ import com.example.ui.debug.recompositionDebugger
 @Composable
 fun EnginesModelsScreen(
     viewModel: AcasMainViewModel,
-    onOpenAdvancedHub: () -> Unit = {}
+    onOpenAdvancedHub: () -> Unit = {},
+    onOpenDoppelMaia: () -> Unit = {}
 ) {
     val cs = MaterialTheme.colorScheme
     val theme = LocalAcasTheme.current
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val modelStates by viewModel.modelStates.collectAsStateWithLifecycle()
     val customLlms by viewModel.customLlms.collectAsStateWithLifecycle()
+    val maiaSelection by viewModel.neuralMaiaSelection.collectAsStateWithLifecycle()
+    val maiaAvailability by viewModel.maiaAvailability.collectAsStateWithLifecycle()
+    val maiaStatusLine by viewModel.maiaStatusLine.collectAsStateWithLifecycle()
     val customLlmDownload by viewModel.customLlmDownload.collectAsStateWithLifecycle()
     val voiceBackend by viewModel.voiceBackendLabel.collectAsStateWithLifecycle()
 
@@ -138,7 +155,7 @@ fun EnginesModelsScreen(
                 Column {
                     Text("AI Lab • Engines & LLMs", style = MaterialTheme.typography.titleLarge, color = theme.textPrimary)
                     Text(
-                        "Arrow analysis uses the enabled engine and its limits. The evaluation bar and game review use Stockfish 19 Full independently. Bot opponents use their own strength settings. The optional neural Maia prediction is separate from the heuristic human-style predictor.",
+                        "Choose Neural Maia as your primary arrow engine (with % move probabilities) or as a companion overlay alongside Stockfish. Eval bars can run on objective Stockfish 19 Full (cp/mate + Best/Blunder labels) or Maia's own human win %. Game review always uses Stockfish 19 Full.",
                         style = MaterialTheme.typography.bodySmall,
                         color = theme.textSecondary
                     )
@@ -166,10 +183,29 @@ fun EnginesModelsScreen(
                 }
             }
 
+            NeuralMaiaEngineCard(
+                selection = maiaSelection,
+                availability = maiaAvailability,
+                statusLine = maiaStatusLine,
+                role = settings.neuralMaiaRole,
+                evalBarSource = settings.evalBarSource,
+                expanded = expandedProfileId == "neural_maia",
+                onToggleExpand = { expandedProfileId = if (expandedProfileId == "neural_maia") null else "neural_maia" },
+                onSelectRole = { viewModel.setNeuralMaiaRole(it) },
+                onSelectEvalBarSource = { viewModel.setEvalBarSource(it) },
+                onSelectTarget = { viewModel.setNeuralMaiaPredictionTarget(it) },
+                onSelectBundledLegacy = { viewModel.selectBundledLegacyMaia(it) },
+                onDisable = { viewModel.disableNeuralMaia() },
+                onRetry = { viewModel.retryNeuralMaia() },
+                onOpenDoppelMaia = onOpenDoppelMaia
+            )
+
             settings.engineProfiles.forEach { profile ->
                 val isExpanded = expandedProfileId == profile.id
                 EngineProfileCard(
                     profile = profile,
+                    neuralMaiaActive = maiaSelection.isSelected,
+                    neuralMaiaPrimary = maiaSelection.isSelected && settings.neuralMaiaRole == NeuralMaiaRole.PRIMARY,
                     expanded = isExpanded,
                     onToggleExpand = { expandedProfileId = if (isExpanded) null else profile.id },
                     onUpdate = { viewModel.updateEngineProfile(it) }
@@ -548,9 +584,214 @@ fun EnginesModelsScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun NeuralMaiaEngineCard(
+    selection: NeuralMaiaSelection,
+    availability: MaiaAvailability,
+    statusLine: String?,
+    role: NeuralMaiaRole,
+    evalBarSource: EvalBarSource,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit,
+    onSelectRole: (NeuralMaiaRole) -> Unit,
+    onSelectEvalBarSource: (EvalBarSource) -> Unit,
+    onSelectTarget: (Boolean) -> Unit,
+    onSelectBundledLegacy: (Int) -> Unit,
+    onDisable: () -> Unit,
+    onRetry: () -> Unit,
+    onOpenDoppelMaia: () -> Unit
+) {
+    val theme = LocalAcasTheme.current
+    val statusText = when {
+        !selection.isSelected -> "Off · tap to pick a bundled network or open DoppelMaia"
+        availability == MaiaAvailability.LOADING -> "${selection.label} · Loading…"
+        availability == MaiaAvailability.FAILED -> "${selection.label} · Unavailable"
+        else -> "${selection.label} · ${role.label} · Bar: ${evalBarSource.label}"
+    }
+    GlassCard(
+        cornerRadius = 22.dp,
+        accentGlow = if (selection.isSelected) theme.secondary else null,
+        contentPadding = PaddingValues(16.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("engine_card_neural_maia")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .clickable(onClick = onToggleExpand),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(
+                Icons.Filled.Psychology,
+                contentDescription = null,
+                tint = if (selection.isSelected) theme.secondary else theme.textSecondary,
+                modifier = Modifier.size(22.dp)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    "Neural Maia (ONNX / Lc0)",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = theme.textPrimary
+                )
+                Text(
+                    statusText,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (availability == MaiaAvailability.FAILED && selection.isSelected) theme.danger else theme.textSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            NeumorphicIconButton(
+                icon = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                contentDescription = "Expand Neural Maia options",
+                tint = theme.textSecondary,
+                size = 48.dp,
+                onClick = onToggleExpand
+            )
+        }
+
+        if (selection.isSelected && !statusLine.isNullOrBlank()) {
+            Spacer(Modifier.height(6.dp))
+            OutlinedButton(
+                onClick = onRetry,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("ailab_maia_retry")
+            ) {
+                Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    "Retry Maia: $statusLine",
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        AnimatedVisibility(visible = expanded || selection.isSelected) {
+            Column(
+                modifier = Modifier.padding(top = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (selection.isSelected) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Arrow role (standard chess)", style = MaterialTheme.typography.labelMedium, color = theme.textPrimary)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            NeuralMaiaRole.entries.forEach { option ->
+                                FilterChip(
+                                    selected = role == option,
+                                    onClick = { onSelectRole(option) },
+                                    label = { Text(option.label) },
+                                    modifier = Modifier.testTag("maia_role_${option.name.lowercase()}")
+                                )
+                            }
+                        }
+                        Text(role.summary, style = MaterialTheme.typography.bodySmall, color = theme.textSecondary)
+                    }
+
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Eval bar & move quality", style = MaterialTheme.typography.labelMedium, color = theme.textPrimary)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            EvalBarSource.entries.forEach { source ->
+                                FilterChip(
+                                    selected = evalBarSource == source,
+                                    onClick = { onSelectEvalBarSource(source) },
+                                    label = { Text(source.label) },
+                                    modifier = Modifier.testTag("eval_bar_source_${source.name.lowercase()}")
+                                )
+                            }
+                        }
+                        Text(evalBarSource.summary, style = MaterialTheme.typography.bodySmall, color = theme.textSecondary)
+                    }
+
+                    if (role == NeuralMaiaRole.OVERLAY) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("Overlay arrow predicts", style = MaterialTheme.typography.labelMedium, color = theme.textPrimary)
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                FilterChip(
+                                    selected = selection.predictsCurrent,
+                                    onClick = { onSelectTarget(true) },
+                                    label = { Text("Side to move") },
+                                    modifier = Modifier.testTag("maia_target_current")
+                                )
+                                FilterChip(
+                                    selected = !selection.predictsCurrent,
+                                    onClick = { onSelectTarget(false) },
+                                    label = { Text("Opponent reply") },
+                                    modifier = Modifier.testTag("maia_target_reply")
+                                )
+                            }
+                        }
+                    }
+                }
+
+                AnimatedVisibility(visible = expanded || !selection.isSelected) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            "Quick-pick bundled Original Maia (offline)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = theme.textPrimary
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            NeuralMaia.BUNDLED_LEGACY_RATINGS.forEach { rating ->
+                                val id = "legacy-base-$rating"
+                                FilterChip(
+                                    selected = selection.modelId == id,
+                                    onClick = { onSelectBundledLegacy(rating) },
+                                    label = { Text("$rating") },
+                                    modifier = Modifier.testTag("maia_quick_$rating")
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        onClick = onOpenDoppelMaia,
+                        modifier = Modifier.testTag("open_doppelmaia_button")
+                    ) {
+                        Text("Maia 3 / Train in DoppelMaia")
+                    }
+                    if (selection.isSelected) {
+                        TextButton(
+                            onClick = onDisable,
+                            modifier = Modifier.testTag("disable_neural_maia_button")
+                        ) {
+                            Text("Disable", color = theme.danger)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun EngineProfileCard(
     profile: EngineProfile,
+    neuralMaiaActive: Boolean = false,
+    neuralMaiaPrimary: Boolean = false,
     expanded: Boolean,
     onToggleExpand: () -> Unit,
     onUpdate: (EngineProfile) -> Unit
@@ -558,10 +799,17 @@ private fun EngineProfileCard(
     val theme = LocalAcasTheme.current
     var customKey by remember { mutableStateOf("") }
     var customVal by remember { mutableStateOf("") }
+    val pausedNote = when {
+        profile.kind == EngineKind.MAIA_HUMAN && neuralMaiaActive ->
+            " · Paused while Neural Maia is active"
+        profile.kind != EngineKind.MAIA_HUMAN && profile.enabled && neuralMaiaPrimary ->
+            " · Standby (Maia Primary on standard chess)"
+        else -> ""
+    }
 
     GlassCard(
         cornerRadius = 22.dp,
-        accentGlow = if (profile.enabled) theme.accentPrimary else null,
+        accentGlow = if (profile.enabled && pausedNote.isEmpty()) theme.accentPrimary else null,
         contentPadding = PaddingValues(16.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -577,7 +825,8 @@ private fun EngineProfileCard(
                 Text(profile.name, style = MaterialTheme.typography.titleSmall, color = theme.textPrimary)
                 Text(
                     "${profile.kind.displayName} • MultiPV ${profile.multiPv} • " +
-                        if (profile.depth <= 0) "Depth uncapped (time-limited)" else "Depth ${profile.depth}",
+                        (if (profile.depth <= 0) "Depth uncapped (time-limited)" else "Depth ${profile.depth}") +
+                        pausedNote,
                     style = MaterialTheme.typography.labelSmall,
                     color = theme.textSecondary
                 )

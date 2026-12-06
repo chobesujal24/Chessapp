@@ -111,10 +111,13 @@ import com.example.R
 import com.example.chess.ChessBoardEngine
 import com.example.chess.ChessBotRoster
 import com.example.chess.ChessVariant
+import com.example.chess.EvalBarSource
 import com.example.chess.Piece
 import com.example.chess.PieceColor
 import com.example.chess.PieceType
 import com.example.chess.StudioPlayMode
+import com.example.chess.formatMaiaBadge
+import com.example.chess.formatMaiaWinProb
 import com.example.coach.CoachToolAction
 import com.example.ui.ChessPieceRenderer.drawChessComPiece
 import com.example.ui.components.PastelBentoCard
@@ -149,6 +152,7 @@ fun AnalysisStudioScreen(
     val chessComSync by viewModel.chessComSyncState.collectAsStateWithLifecycle()
     val isFullscreen by viewModel.isFullscreen.collectAsStateWithLifecycle()
     val maiaStatusLine by viewModel.maiaStatusLine.collectAsStateWithLifecycle()
+    val neuralMaiaSelection by viewModel.neuralMaiaSelection.collectAsStateWithLifecycle()
     val latestCoachAlert by viewModel.latestCoachAlert.collectAsStateWithLifecycle()
     val coachMessages by viewModel.coachMessages.collectAsStateWithLifecycle()
     val coachQuestionStatus by viewModel.coachQuestionStatus.collectAsStateWithLifecycle()
@@ -471,12 +475,18 @@ fun AnalysisStudioScreen(
                         }
 
                         // Clean Material 3 Eval Bar + Compact Status
+                        val useMaiaBar = neuralMaiaSelection.isSelected &&
+                            studio.position.variant == ChessVariant.STANDARD &&
+                            settings.evalBarSource == EvalBarSource.MAIA_WIN_PROB
+                        val maiaWinProb = if (useMaiaBar && isEvalFresh) studio.evaluation?.maiaWinProbWhite else null
+                        val stockfishBarFresh = studio.barEvaluation?.let { it.fen == currentFen && it.variant == studio.position.variant } == true
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             MaterialEvalBar(
                                 scoreCpWhite = studio.barEvaluation?.scoreCpWhite ?: 0,
                                 mateIn = studio.barEvaluation?.mateIn,
-                                isEvalFresh = studio.barEvaluation?.let { it.fen == currentFen && it.variant == studio.position.variant } == true,
-                                maxPawnsScale = settings.engineBoardTweaks.evalBarMaxPawns
+                                isEvalFresh = if (useMaiaBar) maiaWinProb != null else stockfishBarFresh,
+                                maxPawnsScale = settings.engineBoardTweaks.evalBarMaxPawns,
+                                winProbWhite = maiaWinProb
                             )
                             Row(
                                 modifier = Modifier
@@ -759,27 +769,65 @@ fun AnalysisStudioScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
+                                    val isMaiaPrimary = isEvalFresh && studio.evaluation?.isMaiaPrimary == true
                                     Text(
-                                        text = "Engine Lines",
+                                        text = if (isMaiaPrimary) "Maia Policy Moves" else "Engine Lines",
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.SemiBold,
                                         color = cs.onSurface
                                     )
-                                    val oppSan = if (isEvalFresh && settings.showOpponentMoveGuess) {
-                                        studio.evaluation?.opponentReplySan ?: studio.evaluation?.maiaPredictionSan
-                                    } else null
-                                    if (!oppSan.isNullOrBlank()) {
-                                        Surface(
-                                            shape = RoundedCornerShape(8.dp),
-                                            color = cs.secondaryContainer
-                                        ) {
-                                            Text(
-                                                text = "Opp Guess: $oppSan",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = cs.onSecondaryContainer,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                            )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        val maiaWin = if (isEvalFresh) studio.evaluation?.maiaWinProbWhite else null
+                                        if (maiaWin != null && settings.evalBarSource != EvalBarSource.MAIA_WIN_PROB) {
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = cs.tertiaryContainer
+                                            ) {
+                                                Text(
+                                                    text = formatMaiaWinProb(maiaWin),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = cs.onTertiaryContainer,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                )
+                                            }
+                                        }
+                                        val maiaSan = if (isEvalFresh && !isMaiaPrimary && settings.showMaiaArrow) {
+                                            studio.evaluation?.maiaPredictionSan
+                                        } else null
+                                        if (!maiaSan.isNullOrBlank()) {
+                                            val confText = formatMaiaBadge(studio.evaluation?.maiaConfidence ?: 0f)
+                                            val prefix = if (studio.evaluation?.maiaPredictsCurrent == true) "Maia" else "Maia opp"
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = cs.secondaryContainer
+                                            ) {
+                                                Text(
+                                                    text = "$prefix: $maiaSan ($confText)",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = cs.onSecondaryContainer,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                )
+                                            }
+                                        } else {
+                                            val oppSan = if (isEvalFresh && settings.showOpponentMoveGuess) {
+                                                studio.evaluation?.opponentReplySan
+                                            } else null
+                                            if (!oppSan.isNullOrBlank()) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(8.dp),
+                                                    color = cs.secondaryContainer
+                                                ) {
+                                                    Text(
+                                                        text = "Opp Guess: $oppSan",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = cs.onSecondaryContainer,
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -787,7 +835,8 @@ fun AnalysisStudioScreen(
                                 val lines = if (isEvalFresh) studio.evaluation?.pvLines.orEmpty() else emptyList()
                                 if (lines.isNotEmpty()) {
                                     Text(
-                                        text = "Analysis: ${studio.evaluation?.activeEngineNames?.joinToString().orEmpty()} · depth ${studio.evaluation?.depth}" +
+                                        text = "Analysis: ${studio.evaluation?.activeEngineNames?.joinToString().orEmpty()} · " +
+                                            (if (studio.evaluation?.isMaiaPrimary == true) "neural policy" else "depth ${studio.evaluation?.depth}") +
                                             if (!studio.position.externalStateComplete) " · incomplete variant state" else "",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = cs.onSurfaceVariant
@@ -1154,6 +1203,9 @@ fun AnalysisStudioScreen(
             onTogglePremove = { viewModel.setShowPremoveArrow(!settings.showPremoveArrow) },
             onToggleOppGuess = { viewModel.setShowOpponentMoveGuess(!settings.showOpponentMoveGuess) },
             onToggleHuman = { viewModel.toggleShowMaiaArrow() },
+            neuralMaiaSelection = neuralMaiaSelection,
+            onSelectMaiaRole = { viewModel.setNeuralMaiaRole(it) },
+            onSelectEvalBarSource = { viewModel.setEvalBarSource(it) },
             maiaStatusLine = maiaStatusLine,
             onRetryMaia = { viewModel.retryNeuralMaia() },
             onToggleThreat = { viewModel.toggleShowThreatArrow() },
@@ -1494,11 +1546,18 @@ private fun FullscreenStudioBoard(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                val fsMaiaSelection by viewModel.neuralMaiaSelection.collectAsStateWithLifecycle()
+                val fsUseMaiaBar = fsMaiaSelection.isSelected &&
+                    studio.position.variant == ChessVariant.STANDARD &&
+                    settings.evalBarSource == EvalBarSource.MAIA_WIN_PROB
+                val fsMaiaWin = if (fsUseMaiaBar && isEvalFresh) studio.evaluation?.maiaWinProbWhite else null
+                val fsStockfishFresh = studio.barEvaluation?.let { it.fen == studio.position.toFen() && it.variant == studio.position.variant } == true
                 MaterialEvalBar(
                     scoreCpWhite = studio.barEvaluation?.scoreCpWhite ?: 0,
                     mateIn = studio.barEvaluation?.mateIn,
-                    isEvalFresh = studio.barEvaluation?.let { it.fen == studio.position.toFen() && it.variant == studio.position.variant } == true,
-                    maxPawnsScale = settings.engineBoardTweaks.evalBarMaxPawns
+                    isEvalFresh = if (fsUseMaiaBar) fsMaiaWin != null else fsStockfishFresh,
+                    maxPawnsScale = settings.engineBoardTweaks.evalBarMaxPawns,
+                    winProbWhite = fsMaiaWin
                 )
                 ChessgroundBoardCanvas(
                     position = studio.position,

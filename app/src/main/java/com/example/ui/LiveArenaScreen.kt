@@ -60,6 +60,7 @@ import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.PowerSettingsNew
+import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shield
@@ -110,6 +111,10 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.ui.debug.recompositionDebugger
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.chess.EvalBarSource
+import com.example.chess.NeuralMaiaRole
+import com.example.chess.formatMaiaBadge
+import com.example.chess.formatMaiaWinProb
 import com.example.live.AcasWebBridgeScripts
 import com.example.live.LiveChessSite
 import com.example.service.FloatingHudService
@@ -255,6 +260,7 @@ fun LiveArenaScreen(
     val isMuted by viewModel.isVoiceMuted.collectAsStateWithLifecycle()
     val overlaySnap by viewModel.overlayHudSnapshot.collectAsStateWithLifecycle()
     val liveFinishedGame by viewModel.liveFinishedGame.collectAsStateWithLifecycle()
+    val neuralMaiaSelection by viewModel.neuralMaiaSelection.collectAsStateWithLifecycle()
     val cs = MaterialTheme.colorScheme
     val theme = LocalAcasTheme.current
     val persona = viewModel.currentPersona()
@@ -577,6 +583,48 @@ fun LiveArenaScreen(
                                 },
                                 modifier = Modifier.testTag("live_overlay_service_toggle")
                             )
+                            if (neuralMaiaSelection.isSelected) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            if (settings.neuralMaiaRole == NeuralMaiaRole.PRIMARY)
+                                                "Maia: Primary → Switch to Overlay"
+                                            else
+                                                "Maia: Overlay → Switch to Primary",
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    leadingIcon = { Icon(Icons.Filled.Psychology, contentDescription = null) },
+                                    onClick = {
+                                        showLiveMenu = false
+                                        val next = if (settings.neuralMaiaRole == NeuralMaiaRole.PRIMARY)
+                                            NeuralMaiaRole.OVERLAY else NeuralMaiaRole.PRIMARY
+                                        viewModel.setNeuralMaiaRole(next)
+                                    },
+                                    modifier = Modifier.testTag("live_maia_role_toggle")
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            if (settings.evalBarSource == EvalBarSource.MAIA_WIN_PROB)
+                                                "Eval bar: Maia % → Switch to Stockfish"
+                                            else
+                                                "Eval bar: Stockfish → Switch to Maia %",
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    leadingIcon = { Icon(Icons.Filled.BarChart, contentDescription = null) },
+                                    onClick = {
+                                        showLiveMenu = false
+                                        val next = if (settings.evalBarSource == EvalBarSource.MAIA_WIN_PROB)
+                                            EvalBarSource.STOCKFISH else EvalBarSource.MAIA_WIN_PROB
+                                        viewModel.setEvalBarSource(next)
+                                    },
+                                    modifier = Modifier.testTag("live_eval_bar_source_toggle")
+                                )
+                            }
                             if (!live.maiaStatusLine.isNullOrBlank()) {
                                 DropdownMenuItem(
                                     text = { Text("Retry Neural Maia", maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -636,7 +684,9 @@ fun LiveArenaScreen(
 
         // WebView Viewport + Live Vertical Eval Bar (No rounded RenderNode clip directly over WebView)
         val viewportContent: @Composable () -> Unit = {
-            val isFreshEvalForBar = live.barEvaluation != null && live.barEvaluation?.fen == live.detectedFen
+            val useMaiaBar = neuralMaiaSelection.isSelected && settings.evalBarSource == EvalBarSource.MAIA_WIN_PROB
+            val liveMaiaWin = if (useMaiaBar && live.evaluation?.fen == live.detectedFen) live.evaluation?.maiaWinProbWhite else null
+            val isFreshEvalForBar = if (useMaiaBar) liveMaiaWin != null else (live.barEvaluation != null && live.barEvaluation?.fen == live.detectedFen)
             Row(modifier = Modifier.fillMaxSize()) {
                 if (showLiveEvalBar && !rendererCrashed) {
                     VerticalEvalBar(
@@ -645,7 +695,8 @@ fun LiveArenaScreen(
                         orientationWhite = live.orientationWhite,
                         isLiveActive = live.boardDetected && isFreshEvalForBar,
                         maxPawnsScale = settings.engineBoardTweaks.evalBarMaxPawns,
-                        modifier = Modifier.padding(end = 3.dp, top = 2.dp, bottom = 2.dp)
+                        modifier = Modifier.padding(end = 3.dp, top = 2.dp, bottom = 2.dp),
+                        winProbWhite = liveMaiaWin
                     )
                 }
                 Box(
@@ -1062,14 +1113,16 @@ fun LiveArenaScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         val isFresh = live.evaluation != null && live.evaluation?.fen == live.detectedFen
+                        val isMaiaPrimary = isFresh && live.evaluation?.isMaiaPrimary == true
                         val hasEngineLine = isFresh && (live.evaluation?.depth ?: 0) > 0
                         val top = if (hasEngineLine) live.evaluation?.pvLines?.firstOrNull() else null
                         Text(
                             text = when {
                                 !live.boardDetected -> "Ad-Shielded • ${live.activeSite.displayName}"
+                                isMaiaPrimary -> "Maia: ${top?.movesSan?.firstOrNull() ?: "—"} (${top?.formattedScore ?: "—"})"
                                 hasEngineLine -> "${locale.bestMove}: ${top?.movesSan?.firstOrNull() ?: "—"} (${top?.formattedScore ?: "+0.00"})"
                                 isFresh && !live.evaluation?.maiaPredictionSan.isNullOrBlank() ->
-                                    "${locale.humanReply}: ${live.evaluation?.maiaPredictionSan}"
+                                    "Maia: ${live.evaluation?.maiaPredictionSan} (${formatMaiaBadge(live.evaluation?.maiaConfidence ?: 0f)})"
                                 else -> "Syncing live position..."
                             },
                             style = MaterialTheme.typography.labelLarge,
@@ -1078,23 +1131,32 @@ fun LiveArenaScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        val maiaSan = if (isFresh && settings.showOpponentMoveGuess) {
-                            live.evaluation?.opponentReplySan ?: live.evaluation?.maiaPredictionSan
+                        val overlayMaiaSan = if (isFresh && !isMaiaPrimary && settings.showMaiaArrow) {
+                            live.evaluation?.maiaPredictionSan
                         } else null
+                        val maiaLabel = if (!overlayMaiaSan.isNullOrBlank()) {
+                            val prefix = if (live.evaluation?.maiaPredictsCurrent == true) "Maia" else "Maia opp"
+                            "$prefix: $overlayMaiaSan (${formatMaiaBadge(live.evaluation?.maiaConfidence ?: 0f)})"
+                        } else null
+                        val oppSan = if (isFresh && settings.showOpponentMoveGuess) live.evaluation?.opponentReplySan else null
+                        val maiaWinText = if (isFresh) live.evaluation?.maiaWinProbWhite?.let { formatMaiaWinProb(it) } else null
                         val premoveSan = if (isFresh && settings.showPremoveArrow) live.evaluation?.premoveSan else null
                         val premoveSafeTag = if (live.evaluation?.premoveIsSafe == true) "Safe" else "Spec"
-                        val showingMaiaError = premoveSan.isNullOrBlank() && maiaSan.isNullOrBlank() &&
+                        val secondaryReply = maiaLabel ?: oppSan?.let { "Opp: $it" }
+                        val showingMaiaError = premoveSan.isNullOrBlank() && secondaryReply.isNullOrBlank() &&
                             !live.maiaStatusLine.isNullOrBlank()
                         Text(
                             text = when {
-                                !premoveSan.isNullOrBlank() && !maiaSan.isNullOrBlank() ->
-                                    "Opp: $maiaSan  •  ⚡ Premove: $premoveSan ($premoveSafeTag)"
+                                !premoveSan.isNullOrBlank() && !secondaryReply.isNullOrBlank() ->
+                                    "$secondaryReply  •  ⚡ Premove: $premoveSan ($premoveSafeTag)"
                                 !premoveSan.isNullOrBlank() ->
                                     "⚡ Premove: $premoveSan ($premoveSafeTag)  •  ${persona.name}"
-                                !maiaSan.isNullOrBlank() ->
-                                    "${locale.humanReply}: $maiaSan  •  ${persona.name} (${persona.titleBadge})"
+                                !secondaryReply.isNullOrBlank() ->
+                                    "$secondaryReply  •  ${persona.name} (${persona.titleBadge})"
                                 showingMaiaError ->
                                     "Neural Maia unavailable — retry in menu"
+                                isMaiaPrimary && maiaWinText != null ->
+                                    "$maiaWinText  •  ${neuralMaiaSelection.label}"
                                 else ->
                                     "${persona.name} (${persona.titleBadge} ${persona.rating})"
                             },
@@ -1150,15 +1212,20 @@ fun LiveArenaScreen(
                 }
 
                 AnimatedVisibility(visible = live.isHudExpanded) {
-                    val drawerEval = live.evaluation?.takeIf { it.fen == live.detectedFen && it.depth > 0 }
-                        ?: live.barEvaluation?.takeIf { it.fen == live.detectedFen }
-                    val isFreshDrawerEval = drawerEval != null
+                    val drawerUseMaiaBar = neuralMaiaSelection.isSelected && settings.evalBarSource == EvalBarSource.MAIA_WIN_PROB
+                    val drawerMaiaWin = if (drawerUseMaiaBar && live.evaluation?.fen == live.detectedFen) {
+                        live.evaluation?.maiaWinProbWhite
+                    } else null
+                    val drawerEval = live.barEvaluation?.takeIf { it.fen == live.detectedFen }
+                        ?: live.evaluation?.takeIf { it.fen == live.detectedFen && it.depth > 0 && !it.isMaiaPrimary }
+                    val isFreshDrawerEval = if (drawerUseMaiaBar) drawerMaiaWin != null else drawerEval != null
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         HorizontalEvalBar(
                             scoreCpWhite = drawerEval?.scoreCpWhite ?: 0,
                             mateIn = drawerEval?.mateIn,
                             isEvalFresh = isFreshDrawerEval,
-                            maxPawnsScale = settings.engineBoardTweaks.evalBarMaxPawns
+                            maxPawnsScale = settings.engineBoardTweaks.evalBarMaxPawns,
+                            winProbWhite = drawerMaiaWin
                         )
 
                         NeumorphicWell(

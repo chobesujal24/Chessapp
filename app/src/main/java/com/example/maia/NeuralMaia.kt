@@ -24,9 +24,29 @@ enum class MaiaAvailability { IDLE, LOADING, READY, FAILED }
 
 data class MaiaStatus(val availability: MaiaAvailability, val message: String = "")
 
+/** One ranked legal move from Maia's policy head. */
+data class MaiaPolicyMove(val uci: String, val confidence: Float)
+
+/** Snapshot of the currently selected Neural Maia model preferences for UI display. */
+data class NeuralMaiaSelection(
+    val modelId: String? = null,
+    val label: String = "Not selected",
+    val predictsCurrent: Boolean = false,
+    val selfElo: Int = 1500,
+    val opponentElo: Int = 1500
+) {
+    val isSelected: Boolean get() = !modelId.isNullOrEmpty()
+    val isLegacy: Boolean get() = modelId?.startsWith("legacy-") == true
+}
+
 /** A prediction the caller can distinguish from "no model", cancellation, and "broken model". */
 sealed interface MaiaPrediction {
-    data class Ready(val uci: String, val confidence: Float) : MaiaPrediction
+    data class Ready(
+        val uci: String,
+        val confidence: Float,
+        val topMoves: List<MaiaPolicyMove> = listOf(MaiaPolicyMove(uci, confidence)),
+        val winProbWhite: Float? = null
+    ) : MaiaPrediction
     data class Unavailable(val reason: String) : MaiaPrediction
     data object Cancelled : MaiaPrediction
 }
@@ -61,6 +81,32 @@ class NeuralMaia(private val context: Context) {
     fun selectedModel(): String? = prefs.getString("model", null)?.takeIf { it.isNotEmpty() }
 
     fun predictsCurrentPosition(): Boolean = prefs.getString("prediction_target", "reply") == "current"
+
+    fun selectionSnapshot(): NeuralMaiaSelection {
+        val id = selectedModel()
+        val selfElo = prefs.getInt("elo", 1500)
+        val oppElo = prefs.getInt("opponent_elo", selfElo)
+        return NeuralMaiaSelection(
+            modelId = id,
+            label = formatModelLabel(id),
+            predictsCurrent = predictsCurrentPosition(),
+            selfElo = selfElo,
+            opponentElo = oppElo
+        )
+    }
+
+    fun setPredictionTarget(currentPosition: Boolean) {
+        prefs.edit().putString("prediction_target", if (currentPosition) "current" else "reply").apply()
+    }
+
+    fun selectBundledLegacyModel(rating: Int) {
+        if (rating !in BUNDLED_LEGACY_RATINGS) return
+        prefs.edit().putString("model", "legacy-base-$rating").apply()
+    }
+
+    fun clearSelectedModel() {
+        prefs.edit().putString("model", "").apply()
+    }
 
     private fun runOnMain(block: () -> Unit) {
         if (Looper.myLooper() == Looper.getMainLooper()) block() else handler.post(block)
@@ -136,7 +182,57 @@ class NeuralMaia(private val context: Context) {
                             error == SUPERSEDED_ERROR -> waiter.complete(MaiaPrediction.Cancelled)
                             error.isNotEmpty() -> waiter.complete(MaiaPrediction.Unavailable(error.take(300)))
                             move.isBlank() -> waiter.complete(MaiaPrediction.Unavailable("Maia returned no move."))
-                            else -> waiter.complete(MaiaPrediction.Ready(move, confidence.toFloat().coerceIn(0f, 1f)))
+                            else -> {
+                                val conf = if (confidence.isFinite()) confidence.toFloat().coerceIn(0f, 1f) else 0f
+                                waiter.complete(MaiaPrediction.Ready(move, conf))
+                            }
+                        }
+                    }
+                }
+
+                @JavascriptInterface fun resultDetail(id: Int, payloadJson: String) {
+                    handler.post {
+                        val waiter = pending.remove(id) ?: return@post
+                        if (payloadJson.length !in 2..16_384) {
+                            waiter.complete(MaiaPrediction.Unavailable("Maia returned an invalid payload."))
+                            return@post
+                        }
+                        val parsed = runCatching { JSONObject(payloadJson) }.getOrNull()
+                        if (parsed == null) {
+                            waiter.complete(MaiaPrediction.Unavailable("Maia returned unreadable output."))
+                            return@post
+                        }
+                        val error = parsed.optString("error", "")
+                        val move = parsed.optString("move", "")
+                        val confidence = parsed.optDouble("confidence", Double.NaN)
+                        when {
+                            error == SUPERSEDED_ERROR -> waiter.complete(MaiaPrediction.Cancelled)
+                            error.isNotEmpty() -> waiter.complete(MaiaPrediction.Unavailable(error.take(300)))
+                            move.isBlank() -> waiter.complete(MaiaPrediction.Unavailable("Maia returned no move."))
+                            else -> {
+                                val topConf = if (confidence.isFinite()) confidence.toFloat().coerceIn(0f, 1f) else 0f
+                                val rawMoves = parsed.optJSONArray("moves")
+                                val topMoves = buildList {
+                                    if (rawMoves != null) {
+                                        for (i in 0 until minOf(rawMoves.length(), 8)) {
+                                            val item = rawMoves.optJSONObject(i) ?: continue
+                                            val uci = item.optString("move", "").trim()
+                                            val prob = item.optDouble("confidence", Double.NaN)
+                                            if (uci.length in 4..5 && prob.isFinite()) {
+                                                add(MaiaPolicyMove(uci, prob.toFloat().coerceIn(0f, 1f)))
+                                            }
+                                        }
+                                    }
+                                    if (isEmpty()) add(MaiaPolicyMove(move, topConf))
+                                }
+                                val winProb = if (parsed.has("value") && !parsed.isNull("value")) {
+                                    parsed.optDouble("value", Double.NaN)
+                                        .takeIf { it.isFinite() }
+                                        ?.toFloat()
+                                        ?.coerceIn(0f, 1f)
+                                } else null
+                                waiter.complete(MaiaPrediction.Ready(move, topConf, topMoves, winProb))
+                            }
                         }
                     }
                 }
@@ -286,10 +382,20 @@ class NeuralMaia(private val context: Context) {
         // The scope stays alive: the next prediction (or warm-up) recreates the page.
     }
 
-    private companion object {
-        const val SUPERSEDED_ERROR = "Prediction superseded."
-        const val PAGE_START_TIMEOUT_MS = 30_000L
+    companion object {
+        val BUNDLED_LEGACY_RATINGS = listOf(1100, 1200, 1300, 1400, 1500, 1600, 1700, 1800, 1900, 2200)
+
+        fun formatModelLabel(id: String?): String = when {
+            id.isNullOrBlank() -> "Not selected"
+            id == "base" -> "Maia 3 (Base)"
+            id.startsWith("legacy-base-") -> "Original Maia ${id.removePrefix("legacy-base-")}"
+            id.startsWith("legacy-") -> "Custom Original Maia (${id.removePrefix("legacy-").take(18)})"
+            else -> "Custom Maia 3 (${id.take(22)})"
+        }
+
+        private const val SUPERSEDED_ERROR = "Prediction superseded."
+        private const val PAGE_START_TIMEOUT_MS = 30_000L
         // Slightly above inference.js's 180 s LOAD_TIMEOUT_MS so the JS diagnostic fires first.
-        const val LOAD_WATCHDOG_TIMEOUT_MS = 185_000L
+        private const val LOAD_WATCHDOG_TIMEOUT_MS = 185_000L
     }
 }
