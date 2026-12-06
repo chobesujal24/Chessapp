@@ -56,6 +56,9 @@ fun BoardOverlaysSheet(
     onTogglePremove: () -> Unit,
     onToggleOppGuess: () -> Unit,
     onToggleHuman: () -> Unit,
+    /** Why the neural helper is unavailable, or null when it is fine/idle. */
+    maiaStatusLine: String? = null,
+    onRetryMaia: () -> Unit = {},
     onToggleThreat: () -> Unit,
     onToggleHeatmap: () -> Unit,
     onToggleSquares: () -> Unit,
@@ -122,6 +125,18 @@ fun BoardOverlaysSheet(
                         label = { Text("Human prediction") },
                         modifier = Modifier.testTag("studio_human_prediction_toggle")
                     )
+                    if (!maiaStatusLine.isNullOrBlank()) {
+                        // The neural helper is selected but could not load: say why and
+                        // let the user retry instead of silently showing no arrow.
+                        OutlinedButton(
+                            onClick = onRetryMaia,
+                            modifier = Modifier.testTag("studio_maia_retry")
+                        ) {
+                            Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Retry Maia: ${maiaStatusLine.take(48)}")
+                        }
+                    }
                     FilterChip(
                         selected = settings.showThreatArrow,
                         onClick = onToggleThreat,

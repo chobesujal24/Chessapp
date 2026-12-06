@@ -13,12 +13,26 @@
  *   { type: 'inference-result', id, logitsMove, logitsValue }
  */
 
-import * as wasmOrt from '../libraries/onnxruntime-web/ort.wasm.bundle.min.js';
 import { getPersonalModel } from './personal-models.js';
 import { float32Maia3 } from './float32.js';
 import { loadBase } from '../../../../tools/doppelmaia/base-model.js';
-let ort = wasmOrt;
+// The only ONNX Runtime bundle shipped with its matching WASM binary. The smaller
+// wasm bundle intentionally excluded the emscripten runtime, so importing it here
+// made every Maia model fail with "failed to load wasm" before any inference ran.
+// Loaded lazily so the worker starts instantly and the ~28 MB runtime is only
+// fetched when a model is actually selected.
+let ort = null;
 let provider = 'wasm';
+const ORT_MODULE = '../lc0/dist/ort.webgpu.bundle.min.mjs';
+
+async function loadOrt() {
+	if(ort) return ort;
+	const module = await import(ORT_MODULE);
+	module.env.wasm.numThreads = 1;
+	module.env.wasm.wasmPaths = new URL('../lc0/dist/', import.meta.url).href;
+	ort = module;
+	return ort;
+}
 
 const DB_NAME = 'MaiaModels';
 const STORE_NAME = 'models';
@@ -96,17 +110,34 @@ let modelUrl = null;
 let modelVersion = null;
 let tokenChannels;
 
+// ONNX Runtime exposes metadata as an array in current releases and as a name-keyed
+// record in older ones; support both instead of assuming `.find` exists.
+function inputByName(runtime, name) {
+	const meta = runtime?.inputMetadata;
+	if(!meta) return undefined;
+	if(Array.isArray(meta)) return meta.find(item => item?.name === name);
+	return meta[name];
+}
+
 async function initSession(buffer, bundled = true) {
-	ort.env.wasm.numThreads = 1;
+	const runtime = await loadOrt();
 	// Preserve the bundled weights, but avoid half-precision GPU accumulation.
 	if(provider === 'webgpu' && bundled) buffer = float32Maia3(new Uint8Array(buffer));
-	session = await ort.InferenceSession.create(buffer, {
+	session = await runtime.InferenceSession.create(buffer, {
 		executionProviders: [provider]
 	});
-	const input = session.inputMetadata.find(item => item.name === 'tokens');
-	tokenChannels = input?.shape?.[2];
-	if(!input?.isTensor || input.type !== 'float32' || input.shape.length !== 3 || input.shape[1] !== 64
-		|| ![12, 96].includes(tokenChannels) || !session.inputNames.includes('elo_self') || !session.inputNames.includes('elo_oppo')
+	const input = inputByName(session, 'tokens');
+	// Metadata is authoritative when present; when a runtime omits it, infer the
+	// board width from the first inference result instead of refusing the model.
+	if(input) {
+		if(!input.isTensor || input.type !== 'float32' || input.shape?.length !== 3 || input.shape[1] !== 64
+			|| ![12, 96].includes(input.shape?.[2]))
+			throw new Error('The ONNX file needs supported Maia 3 board inputs, Elo inputs and policy and value outputs.');
+		tokenChannels = input.shape[2];
+	} else {
+		tokenChannels = undefined;
+	}
+	if(!session.inputNames.includes('elo_self') || !session.inputNames.includes('elo_oppo')
 		|| !session.outputNames.includes('logits_move') || !session.outputNames.includes('logits_value'))
 		throw new Error('The ONNX file needs supported Maia 3 board inputs, Elo inputs and policy and value outputs.');
 }
@@ -122,10 +153,6 @@ self.onmessage = async (e) => {
 				postMessage({ type: 'status', status: 'loading' });
 				if(!['wasm', 'webgpu'].includes(msg.provider || 'wasm')) throw new Error('Invalid Maia 3 inference provider.');
 				provider = msg.provider || 'wasm';
-				if(msg.modelId || provider === 'webgpu') {
-					ort = await import('../lc0/dist/ort.webgpu.bundle.min.mjs');
-					ort.env.wasm.wasmPaths = new URL('../lc0/dist/', import.meta.url).href;
-				}
 				if(msg.modelId) {
 					const buffer = msg.modelId === 'base' ? await loadBase() : await (await getPersonalModel(msg.modelId)).file.arrayBuffer();
 					await initSession(buffer, false);
@@ -209,14 +236,23 @@ self.onmessage = async (e) => {
 				}
 
 				const { id, tokens, eloSelfs, eloOppos, batchSize } = msg;
-				if(!Number.isInteger(batchSize) || batchSize < 1 || tokens.byteLength !== batchSize * 64 * tokenChannels * 4
+				// If metadata was unavailable, derive the width from the buffer itself.
+				const bytesPerBoard = batchSize > 0 ? tokens.byteLength / batchSize : 0;
+				const width = tokenChannels ?? (bytesPerBoard === 64 * 96 * 4 ? 96 : bytesPerBoard === 64 * 12 * 4 ? 12 : 0);
+				if(!Number.isInteger(batchSize) || batchSize < 1 || ![12, 96].includes(width)
+					|| tokens.byteLength !== batchSize * 64 * width * 4
 					|| eloSelfs.byteLength !== batchSize * 4 || eloOppos.byteLength !== batchSize * 4)
 					throw new Error('Maia 3 inference inputs do not match the loaded model.');
+				if(tokenChannels !== width) {
+					tokenChannels = width;
+					postMessage({ type: 'status', status: 'ready', tokenChannels });
+				}
 
+				const runtime = await loadOrt();
 				const feeds = {
-					tokens: new ort.Tensor('float32', new Float32Array(tokens), [batchSize, 64, tokenChannels]),
-					elo_self: new ort.Tensor('float32', new Float32Array(eloSelfs), [batchSize]),
-					elo_oppo: new ort.Tensor('float32', new Float32Array(eloOppos), [batchSize])
+					tokens: new runtime.Tensor('float32', new Float32Array(tokens), [batchSize, 64, width]),
+					elo_self: new runtime.Tensor('float32', new Float32Array(eloSelfs), [batchSize]),
+					elo_oppo: new runtime.Tensor('float32', new Float32Array(eloOppos), [batchSize])
 				};
 
 				let result;

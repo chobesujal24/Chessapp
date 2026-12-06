@@ -111,6 +111,12 @@ class MaiaTrainerHost(
             prefs.edit().putString("model", id).putInt("elo", elo).putInt("opponent_elo", opponentElo).putString("prediction_target", target).apply()
             handler.post { if (!disposed) onModelChanged() }
         }
+        /**
+         * The inference page reports model state here so a warm-up or a failure is
+         * visible from the UI. The trainer page does not predict, so it only has to
+         * accept the call and ignore it (the bridge stays identical on both pages).
+         */
+        @JavascriptInterface fun status(state: String, detail: String) { }
         @JavascriptInterface fun selectedModel(): String = prefs.getString("model", "") ?: ""
         @JavascriptInterface fun selfElo(): Int = prefs.getInt("elo", 1500)
         @JavascriptInterface fun opponentElo(): Int = prefs.getInt("opponent_elo", prefs.getInt("elo", 1500))

@@ -1065,6 +1065,8 @@ fun LiveArenaScreen(
                         val premoveSafeTag = if (live.evaluation?.premoveIsSafe == true) "Safe" else "Spec"
                         Text(
                             text = when {
+                                !live.maiaStatusLine.isNullOrBlank() ->
+                                    "Neural Maia unavailable: ${live.maiaStatusLine}"
                                 !premoveSan.isNullOrBlank() && !maiaSan.isNullOrBlank() ->
                                     "Opp: $maiaSan  •  ⚡ Premove: $premoveSan ($premoveSafeTag)"
                                 !premoveSan.isNullOrBlank() ->
@@ -1075,7 +1077,11 @@ fun LiveArenaScreen(
                                     "${persona.name} (${persona.titleBadge} ${persona.rating})"
                             },
                             style = MaterialTheme.typography.labelSmall,
-                            color = if (!premoveSan.isNullOrBlank()) theme.premoveAccent else theme.textSecondary,
+                            color = when {
+                                !live.maiaStatusLine.isNullOrBlank() -> theme.danger
+                                !premoveSan.isNullOrBlank() -> theme.premoveAccent
+                                else -> theme.textSecondary
+                            },
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )

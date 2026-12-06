@@ -1,4 +1,7 @@
-import { Tensor } from '../libraries/onnxruntime-web/ort.wasm.bundle.min.js';
+// Policy/value logits travel between the worker and this class as plain typed
+// arrays, so the page never needs an ONNX Runtime instance of its own. Importing
+// one here pulled a second copy of the runtime into the main thread (and the copy
+// shipped without its WASM binary).
 
 import {
 	mirrorMove,
@@ -17,6 +20,9 @@ class Maia {
 		this.downloadPromise = null;
 		this.nextRequestId = 0;
 		this.ready = false;
+		this.tokenChannels = undefined;
+		this.assumedChannels = undefined;
+		this.channelsConfident = false;
 		this.initialization = new Promise((resolve, reject) => {
 			this.resolveInitialization = resolve;
 			this.rejectInitialization = reject;
@@ -36,7 +42,9 @@ class Maia {
 			switch(msg.type) {
 				case 'status':
 					if(msg.status === 'ready') {
-						if(![12, 96].includes(msg.tokenChannels)) {
+						// Older runtimes report no metadata; the worker then derives the
+						// width from the first inference and re-reports it.
+						if(msg.tokenChannels !== undefined && ![12, 96].includes(msg.tokenChannels)) {
 							this.fail(new Error('The Maia 3 worker did not report a supported board format.'));
 							break;
 						}
@@ -163,8 +171,27 @@ class Maia {
 	}
 
 	async evaluateMaia3(board, eloSelf, eloOppo, history) {
+		// The worker reports the board width from the ONNX metadata. If a runtime ever
+		// fails to expose metadata, fall back to trying both widths once instead of
+		// declaring the model unusable.
+		const width = this.tokenChannels ?? this.assumedChannels ?? 12;
+		try {
+			return await this.evaluateAt(board, eloSelf, eloOppo, history, width);
+		} catch (e) {
+			if(this.tokenChannels || this.channelsConfident) throw e;
+			const message = String(e?.message || e);
+			if(!/do not match|board format|shape|tokens/i.test(message)) throw e;
+			const other = width === 96 ? 12 : 96;
+			this.assumedChannels = other;
+			const result = await this.evaluateAt(board, eloSelf, eloOppo, history, other);
+			this.channelsConfident = true;
+			return result;
+		}
+	}
+
+	async evaluateAt(board, eloSelf, eloOppo, history, width) {
 		const { boardTokens, legalMoves } = preprocessMaia3(board,
-			this.tokenChannels === 96 ? history ?? [board] : undefined);
+			width === 96 ? history ?? [board] : undefined);
 
 		const { logitsMove, logitsValue } = await this.runInference(
 			boardTokens,
@@ -173,10 +200,7 @@ class Maia {
 			1
 		);
 
-		const policyTensor = new Tensor('float32', logitsMove, [logitsMove.length]);
-		const valueTensor = new Tensor('float32', logitsValue, [logitsValue.length]);
-
-		return processOutputsMaia3(board, policyTensor, valueTensor, legalMoves);
+		return processOutputsMaia3(board, logitsMove, logitsValue, legalMoves);
 	}
 
 	async batchEvaluateMaia3(boards, eloSelfs, eloOppos, histories) {
@@ -188,14 +212,17 @@ class Maia {
 
 		for(let i = 0; i < batchSize; i++) {
 			const { boardTokens, legalMoves } = preprocessMaia3(boards[i],
-				this.tokenChannels === 96 ? histories?.[i] ?? [boards[i]] : undefined);
+				(this.tokenChannels ?? (histories !== undefined ? 96 : 12)) === 96
+					? histories?.[i] ?? [boards[i]] : undefined);
 			boardInputs.push(boardTokens);
 			legalMovesArr.push(legalMoves);
 		}
 
-		const combinedTokens = new Float32Array(batchSize * 64 * this.tokenChannels);
+		// Board width is known from metadata, or from what preprocessMaia3 just produced.
+		const width = this.tokenChannels ?? boardInputs[0].length / 64;
+		const combinedTokens = new Float32Array(batchSize * 64 * width);
 		for(let i = 0; i < batchSize; i++)
-			combinedTokens.set(boardInputs[i], i * 64 * this.tokenChannels);
+			combinedTokens.set(boardInputs[i], i * 64 * width);
 
 		const start = performance.now();
 
@@ -216,17 +243,13 @@ class Maia {
 			const moveStart = i * moveLogitsPerItem;
 			const policyLogits = logitsMove.slice(moveStart, moveStart + moveLogitsPerItem);
 
-			const policyTensor = new Tensor('float32', policyLogits, [moveLogitsPerItem]);
-
 			const valueStart = i * valueLogitsPerItem;
 			const valueLogitsSlice = logitsValue.slice(valueStart, valueStart + valueLogitsPerItem);
 
-			const valueTensor = new Tensor('float32', valueLogitsSlice, [valueLogitsPerItem]);
-
 			const { policy, value } = processOutputsMaia3(
 				boards[i],
-				policyTensor,
-				valueTensor,
+				policyLogits,
+				valueLogitsSlice,
 				legalMovesArr[i]
 			);
 
@@ -238,8 +261,8 @@ class Maia {
 }
 
 function processOutputsMaia3(fen, logits_move, logits_value, legalMoves) {
-	const logits = logits_move.data;
-	const wdl = logits_value.data;
+	const logits = logits_move?.data ?? logits_move;
+	const wdl = logits_value?.data ?? logits_value;
 
 	const maxWdl = Math.max(wdl[0], wdl[1], wdl[2]);
 	const expL = Math.exp(wdl[0] - maxWdl);

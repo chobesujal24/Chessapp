@@ -5,7 +5,7 @@ internal class UciPvTracker(private val targetLines: Int) {
     private val depths = sortedMapOf<Int, MutableMap<Int, ParsedUciInfo>>()
 
     fun accept(raw: String, parsed: ParsedUciInfo): Boolean {
-        if (Regex("\\b(?:lowerbound|upperbound)\\b").containsMatchIn(raw)) return false
+        if (BOUNDED.containsMatchIn(raw)) return false
         depths.getOrPut(parsed.depth) { mutableMapOf() }[parsed.rank] = parsed
         while (depths.size > 12) depths.remove(depths.firstKey())
         return true
@@ -21,6 +21,12 @@ internal class UciPvTracker(private val targetLines: Int) {
             UciStreamSnapshot(depth, consecutive.maxOf { it.nodes }, consecutive.map { it.pvLine }, bestMove != null)
         }
         return candidates.firstOrNull { it.pvLines.size >= targetLines } ?: candidates.firstOrNull()
+    }
+
+    private companion object {
+        // One compiled pattern for the life of the class: UCI emits these on every
+        // info line and recompiling per line was measurable on long searches.
+        private val BOUNDED = Regex("\\b(?:lowerbound|upperbound)\\b")
     }
 }
 

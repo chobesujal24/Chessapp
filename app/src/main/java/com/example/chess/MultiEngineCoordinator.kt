@@ -118,16 +118,26 @@ class MultiEngineCoordinator(
         var searchAborted: Boolean = false,
         val contemptCp: Int = 0,
         val gameHistoryHashes: Map<Long, Int> = emptyMap(),
-        val searchPathHashes: MutableMap<Long, Int> = HashMap(),
-        val ttKeys: LongArray = LongArray(TT_SIZE),
-        val ttScores: IntArray = IntArray(TT_SIZE),
-        val ttDepths: ByteArray = ByteArray(TT_SIZE),
-        val ttFlags: ByteArray = ByteArray(TT_SIZE),
-        val ttBestMoves: IntArray = IntArray(TT_SIZE),
-        val killer1: IntArray = IntArray(40),
-        val killer2: IntArray = IntArray(40),
-        val history: IntArray = IntArray(64 * 64)
-    )
+        val searchPathHashes: MutableMap<Long, Int> = HashMap()
+        // The transposition/killer/history tables below are only meaningful for a
+        // local search. Every other snapshot (cloud cache, external UCI, bar display)
+        // used to allocate ~1.1 MB of them just to read a few eval numbers, which was
+        // the single biggest allocation on the live board. They are created on first
+        // use, so only the code paths that actually search ever pay for them.
+    ) {
+        val ttKeys: LongArray by lazy(NONE) { LongArray(TT_SIZE) }
+        val ttScores: IntArray by lazy(NONE) { IntArray(TT_SIZE) }
+        val ttDepths: ByteArray by lazy(NONE) { ByteArray(TT_SIZE) }
+        val ttFlags: ByteArray by lazy(NONE) { ByteArray(TT_SIZE) }
+        val ttBestMoves: IntArray by lazy(NONE) { IntArray(TT_SIZE) }
+        val killer1: IntArray by lazy(NONE) { IntArray(40) }
+        val killer2: IntArray by lazy(NONE) { IntArray(40) }
+        val history: IntArray by lazy(NONE) { IntArray(64 * 64) }
+
+        private companion object {
+            val NONE = kotlin.LazyThreadSafetyMode.NONE
+        }
+    }
 
     private fun packMove(m: ChessMove): Int {
         val promo = when (m.promotion) {
@@ -508,7 +518,6 @@ class MultiEngineCoordinator(
         }
         bestCompleted.sortByDescending { it.second }
         var completedDepth = 1
-        var emittedAtLeastOne = false
 
         // Emit depth-1 progressive update if we're going deeper
         if (maxDepth > 1 && System.currentTimeMillis() < ctx.deadlineMs) {
@@ -530,7 +539,6 @@ class MultiEngineCoordinator(
                 includeFullIntelligence = false
             )
             emit(StreamingEvalUpdate(evaluation = d1Eval, isFinal = false))
-            emittedAtLeastOne = true
         }
 
         for (d in 2..maxDepth) {
@@ -592,7 +600,6 @@ class MultiEngineCoordinator(
                         includeFullIntelligence = false
                     )
                     emit(StreamingEvalUpdate(evaluation = progEval, isFinal = false))
-                    emittedAtLeastOne = true
                 }
                 if (foundForcedMate) break
             } else {
@@ -633,9 +640,17 @@ class MultiEngineCoordinator(
             activeNames = localNames,
             includeFullIntelligence = true
         )
-        if (emittedAtLeastOne || finalPvs.isNotEmpty() || true) {
-            emit(StreamingEvalUpdate(evaluation = finalEval, isFinal = true))
-        }
+        // Always emit the terminal snapshot, but only call it a real evaluation when
+        // the depth-1 pass actually produced a legal line. Otherwise it is reported as
+        // a rules-only snapshot so the UI never shows a fabricated 0.00 as an engine
+        // result (the old `|| true` made even an empty search look successful).
+        val finalUpdate = if (finalPvs.isNotEmpty()) finalEval
+        else finalEval.copy(
+            depth = 0,
+            nodesEvaluated = ctx.nodes,
+            activeEngineNames = listOf("Local rules")
+        )
+        emit(StreamingEvalUpdate(evaluation = finalUpdate, isFinal = true))
     }.flowOn(Dispatchers.Default)
 
     suspend fun evaluatePosition(
