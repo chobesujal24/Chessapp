@@ -308,6 +308,10 @@ data class AcasSettings(
     val puzzleBestStreak: Int = 0
 ) {
     companion object {
+        /**
+         * CPU-only fallback used where no Context is available (tests, pure defaults).
+         * [AcasPreferencesStore] replaces it with [EngineBudget.detect] at startup.
+         */
         fun defaultEngineBudget(): EngineBudget =
             EngineBudget.compute(0L, 192, false, Runtime.getRuntime().availableProcessors())
 
@@ -819,7 +823,7 @@ class AcasPreferencesStore(private val context: Context) {
      * 4-thread / 256 MB defaults because they were only ever stored as profiles, so
      * those exact values are treated as "still on the old default" and replaced.
      */
-    suspend fun adoptDeviceBudgetOnce(budget: EngineBudget = AcasSettings.defaultEngineBudget()) {
+    suspend fun adoptDeviceBudgetOnce(budget: EngineBudget = EngineBudget.detect(context)) {
         val seeded = context.acasDataStore.data.catch { emit(emptyPreferences()) }.first()[Keys.BUDGET_ADOPTED] ?: false
         if (seeded) return
         context.acasDataStore.edit { prefs ->
@@ -833,7 +837,7 @@ class AcasPreferencesStore(private val context: Context) {
     }
 
     suspend fun resetEngineBudgetToDevice() {
-        val budget = AcasSettings.defaultEngineBudget()
+        val budget = EngineBudget.detect(context)
         context.acasDataStore.edit { prefs ->
             val existing = parseEngineProfiles(prefs[Keys.ENGINE_PROFILES_JSON], budget)
             prefs[Keys.ENGINE_PROFILES_JSON] = serializeEngineProfiles(budget.rebase(existing, force = true))
@@ -842,7 +846,7 @@ class AcasPreferencesStore(private val context: Context) {
         }
     }
 
-    private fun parseEngineProfiles(json: String?, budget: EngineBudget = AcasSettings.defaultEngineBudget()): List<EngineProfile> {
+    private fun parseEngineProfiles(json: String?, budget: EngineBudget = EngineBudget.detect(context)): List<EngineProfile> {
         if (json.isNullOrBlank()) return AcasSettings.defaultEngineProfiles(budget)
         return try {
             val arr = JSONArray(json)
