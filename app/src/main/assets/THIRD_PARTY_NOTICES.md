@@ -1,12 +1,15 @@
 # Third-party engine
 
-The app depends on Stockfish Multiplatform 0.1.0, which bundles Stockfish 18 and its NNUE networks. Stockfish and the wrapper are licensed under GNU GPL version 3. Source and license:
+The app bundles native Stockfish 19 Full and Stockfish 19 Lite based on lichess-org/dart-multistockfish commit `94b39d644267e0c5599569d8f7a0dae37d3f2c9f`. Stockfish is GPL-3.0-or-later. Both modified engine sources and the Lite P_hm NNUE are in `third_party/stockfish19`; the full NNUE is fetched at build time and packaged in the APK. The GPL text is also packaged as `stockfish/COPYING.txt`.
 
-- https://github.com/Axl-Lvy/Stockfish-Multiplatform/tree/v0.1.0
-- https://github.com/official-stockfish/Stockfish/tree/sf_18
-- https://www.gnu.org/licenses/gpl-3.0.html
+- Corresponding modified source and build integration: this repository, `third_party/stockfish19` and `app/src/main/cpp`.
+- Upstream adapter and modifications: https://github.com/lichess-org/dart-multistockfish/tree/94b39d644267e0c5599569d8f7a0dae37d3f2c9f
+- Upstream Stockfish 19: https://github.com/official-stockfish/Stockfish/tree/sf_19
+- Full NNUE `nn-1a298aa575a0.nnue` SHA-256 `1a298aa575a085434d29027978dc36867fe9c5bcea9376654b7a8eba1e52dfc2`: https://tests.stockfishchess.org/api/nn/nn-1a298aa575a0.nnue
+- Lite NNUE `nn-61e7af4bb97d.nnue` SHA-256 `61e7af4bb97d51eeeb25d322916f86513b5cd3a827ce189c98c6e31946f99e5b`; the P_hm patch is documented in `third_party/stockfish19/LITE-UPDATING.md`.
+- GPL text: https://www.gnu.org/licenses/gpl-3.0.html
 
-Redistributors must comply with the applicable GPL terms, including corresponding-source and license-notice requirements. The bundled engine is used for standard chess and Chess960; variants use the configured external engine or the app's Kotlin fallback.
+Redistributors must comply with all GPL requirements, including providing corresponding source, network weights and license notices. The app's JNI integration and one local failure-handling change are described in `third_party/stockfish19/README.md`. Android device behavior and resource limits must be verified independently.
 
 ## Embedded local inference and speech
 

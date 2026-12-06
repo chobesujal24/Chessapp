@@ -28,6 +28,7 @@ data class StreamingEvalUpdate(
 )
 
 class MultiEngineCoordinator(
+    private val context: android.content.Context? = null,
     okHttpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(3, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
@@ -36,10 +37,11 @@ class MultiEngineCoordinator(
 ) {
     private val uciWsClient = PersistentUciWsClient(okHttpClient)
     private val lichessCloudClient = LichessCloudEvalClient()
-    private val nativeStockfishClient = NativeStockfishClient()
+    private val nativeStockfishClient = NativeStockfishClient(context)
 
     fun close() {
         uciWsClient.close()
+        nativeStockfishClient.close()
     }
 
     val wsConnectionState: UciWsConnectionState
@@ -461,7 +463,7 @@ class MultiEngineCoordinator(
                     pvLines = snap.pvLines, depth = snap.depth, nodes = snap.nodes,
                     bookMove = bookMove, maiaProfile = maiaProfile, maiaConfig = maiaConfig,
                     perspective = perspective, clampedPremoveThreshold = clampedPremoveThreshold,
-                    heatmap = heatmap, activeNames = listOf("Stockfish 18 (local)"),
+                    heatmap = heatmap, activeNames = listOf(StockfishProfiles.name(stockfishProfile)),
                     includeFullIntelligence = snap.isFinal
                 )
                 emit(StreamingEvalUpdate(evaluation = eval, isFinal = snap.isFinal))
