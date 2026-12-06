@@ -202,6 +202,13 @@ class MultiEngineCoordinatorTest {
     }
 
     @Test
+    fun removedCustomOptionsForceFreshUciSession() {
+        assertTrue(PersistentUciWsClient.requiresOptionReset(setOf("Contempt", "Style"), setOf("Style")))
+        assertFalse(PersistentUciWsClient.requiresOptionReset(setOf("Style"), setOf("style", "Contempt")))
+        assertFalse(PersistentUciWsClient.requiresOptionReset(emptySet(), setOf("Style")))
+    }
+
+    @Test
     fun contemptIsResetWhenReturningToZero() {
         assertEquals("setoption name Contempt value 0", PersistentUciWsClient.contemptOptionCommand(0, 35))
         assertEquals("setoption name Contempt value -100", PersistentUciWsClient.contemptOptionCommand(-150, 0))

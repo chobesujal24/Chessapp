@@ -216,9 +216,10 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     private val localGgufCoach = LocalGgufCoach()
     private val geminiCoach = GeminiChessCoach()
     private val customLlmClient = CustomLlmEndpointClient()
-    val modelManager = ModelAssetManager(application, viewModelScope)
+    private val downloadRuntime = com.example.download.DownloadRuntime.get(application)
+    val modelManager = downloadRuntime.models
     val pieceSpriteCache = ChessComPieceSpriteCache(application)
-    val updateManager = AppUpdateManager(application, viewModelScope)
+    val updateManager = downloadRuntime.updates
     private val voiceEngine = StreamingVoiceEngine(application)
 
     val settings: StateFlow<AcasSettings> = prefsStore.settingsFlow.stateIn(
@@ -365,6 +366,14 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                         evaluateLiveFen(live.detectedFen, live.orientationWhite, live.detectedHost, speakAlert = false)
                     }
                 }
+        }
+
+        // Downloads can finish after the initiating Activity has gone away.
+        viewModelScope.launch {
+            settings.map { it.activeSherpaVoicePath }.distinctUntilChanged().collectLatest { path ->
+                voiceEngine.updateSherpaPackStatus(path.takeIf { it.endsWith(".tar.bz2", true) && java.io.File(it).isFile }
+                    ?: modelManager.findBestInstalledSherpaVoicePath())
+            }
         }
 
         // Keep voice engine & sprite cache synced with live settings changes
@@ -1904,6 +1913,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun checkForAppUpdates(silent: Boolean = false) {
+        if (!silent) requestNotificationPermission()
         val prefs = settings.value.updatePrefs
         updateManager.checkForUpdates(
             manifestUrl = prefs.customManifestUrl,
@@ -1913,11 +1923,11 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun applyOtaHotPatch() {
-        updateManager.applyOtaHotPatch()
+        startBackgroundDownload(com.example.download.DownloadService.OTA)
     }
 
     fun downloadApkUpdate() {
-        updateManager.downloadApkUpdate()
+        startBackgroundDownload(com.example.download.DownloadService.APK)
     }
 
     fun cancelUpdateDownload() {
@@ -1930,19 +1940,22 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
 
     fun canInstallApkPackages(): Boolean = updateManager.canInstallPackages()
 
-    fun downloadModel(modelId: String) {
-        modelManager.startDownload(modelId) { path ->
-            viewModelScope.launch {
-                val lower = path.lowercase()
-                if (lower.endsWith(".litertlm") || lower.endsWith(".gguf") || lower.endsWith(".bin") || lower.endsWith(".task")) {
-                    prefsStore.setLfm3ModelPath(path)
-                } else {
-                    prefsStore.setSherpaVoicePath(path)
-                    voiceEngine.updateSherpaPackStatus(path)
-                }
-                _statusBanner.value = if (lower.endsWith(".tar.bz2")) "Neural voice pack saved. Choose neural voice in settings." else "Model file saved. Select on-device GGUF in coach settings to use it."
-            }
+    private val _notificationPermissionRequest = kotlinx.coroutines.flow.MutableStateFlow(0)
+    val notificationPermissionRequest = _notificationPermissionRequest.asStateFlow()
+
+    private fun requestNotificationPermission() { _notificationPermissionRequest.value += 1 }
+
+    private fun startBackgroundDownload(action: String, id: String = "", url: String = "") {
+        requestNotificationPermission()
+        try {
+            com.example.download.DownloadService.start(getApplication(), action, id, url)
+        } catch (e: Exception) {
+            _statusBanner.value = "Couldn't start background download: ${e.localizedMessage}"
         }
+    }
+
+    fun downloadModel(modelId: String) {
+        startBackgroundDownload(com.example.download.DownloadService.MODEL, modelId)
     }
 
     fun cancelModelDownload(modelId: String) {
@@ -1982,13 +1995,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun downloadCustomLlmFromUrl(displayName: String, url: String) {
-        modelManager.downloadCustomLlmFromUrl(displayName, url) { path ->
-            viewModelScope.launch {
-                prefsStore.setLfm3ModelPath(path)
-                val name = java.io.File(path).name
-                _statusBanner.value = if (name.endsWith(".gguf", true)) "Model saved: $name. Choose on-device GGUF in settings." else "Model saved: $name. Only GGUF runs locally."
-            }
-        }
+        startBackgroundDownload(com.example.download.DownloadService.CUSTOM, displayName, url)
     }
 
     fun cancelCustomLlmDownload() {
@@ -2509,7 +2516,13 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         startGameReview(parsed, flipForBlack = studio.boardFlipped)
     }
 
+    private val _openImportRequested = MutableStateFlow(false)
+    val openImportRequested = _openImportRequested.asStateFlow()
+    fun requestChessComImport() { _openImportRequested.value = true }
+    fun consumeChessComImportRequest() { _openImportRequested.value = false }
+
     fun fetchChessComRecentGames(rawUsername: String) {
+        requestNotificationPermission()
         val clean = rawUsername.trim()
         chessComFetchJob?.cancel()
         _chessComSyncState.update {
@@ -2517,6 +2530,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         }
         chessComFetchJob = viewModelScope.launch {
             val result = chessComApi.fetchRecentGames(clean)
+            currentCoroutineContext().ensureActive()
             result.fold(
                 onSuccess = { list ->
                     // Persist only after a valid, successful account lookup, including empty accounts.
@@ -2526,12 +2540,14 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                             errorMessage = if (list.isEmpty()) "No recent supported games found for $clean." else null,
                             games = list, lastSyncedEpochMs = System.currentTimeMillis())
                     }
+                    com.example.notifications.AppNotifications.syncResult(getApplication(), list.size)
                 },
                 onFailure = { err ->
                     _chessComSyncState.update {
                         it.copy(username = clean, isLoading = false,
                             errorMessage = err.message ?: "Unable to fetch games from Chess.com.", games = emptyList())
                     }
+                    com.example.notifications.AppNotifications.syncResult(getApplication(), null)
                 }
             )
         }
@@ -2582,6 +2598,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun startGameReview(game: ParsedPgnGame, flipForBlack: Boolean = false) {
+        requestNotificationPermission()
         gameReviewJob?.cancel()
         val sessionId = System.nanoTime()
         _gameReviewState.value = GameReviewUiState(
@@ -2614,11 +2631,20 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                         }
                     }
                 )
+                currentCoroutineContext().ensureActive()
+                val review = _gameReviewState.value
+                if (review.sessionId == sessionId && review.isActive && !review.analysisCancelled) {
+                    com.example.notifications.AppNotifications.reviewResult(getApplication(), true)
+                }
             } catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 _gameReviewState.update { prev ->
                     if (prev.sessionId != sessionId || !prev.isActive || prev.analysisCancelled) prev else prev.copy(
                         isAnalyzing = false, analysisError = e.message ?: "Game review failed.")
+                }
+                val review = _gameReviewState.value
+                if (review.sessionId == sessionId && review.isActive && !review.analysisCancelled) {
+                    com.example.notifications.AppNotifications.reviewResult(getApplication(), false)
                 }
             }
         }

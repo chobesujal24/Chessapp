@@ -555,7 +555,8 @@ private fun EngineProfileCard(
             Column(modifier = Modifier.weight(1f)) {
                 Text(profile.name, style = MaterialTheme.typography.titleSmall, color = theme.textPrimary)
                 Text(
-                    "${profile.kind.displayName} • MultiPV ${profile.multiPv} • Depth ${profile.depth}",
+                    "${profile.kind.displayName} • MultiPV ${profile.multiPv} • " +
+                        if (profile.depth <= 0) "Depth uncapped (time-limited)" else "Depth ${profile.depth}",
                     style = MaterialTheme.typography.labelSmall,
                     color = theme.textSecondary
                 )
@@ -581,7 +582,7 @@ private fun EngineProfileCard(
             ) {
                 Text(
                     when (profile.kind) {
-                        EngineKind.MAIA_HUMAN -> "This switch enables the heuristic prediction overlay; tune its style in DoppelMaia. The search controls below do not change this predictor."
+                        EngineKind.MAIA_HUMAN -> "This switch enables the heuristic prediction overlay; tune its style in DoppelMaia."
                         EngineKind.LICHESS_CLOUD -> "Cloud cache uses MultiPV only; other search options do not control the cache."
                         EngineKind.NATIVE_STOCKFISH_UCI -> "Local Stockfish uses the standard search controls; custom UCI options are only sent to external servers."
                         EngineKind.EXTERNAL_WS -> "The external server receives these UCI options."
@@ -620,6 +621,7 @@ private fun EngineProfileCard(
                     )
                 }
 
+                if (profile.kind != EngineKind.MAIA_HUMAN) {
                 NeumorphicSliderRow(
                     label = "MultiPV Lines",
                     valueText = "${profile.multiPv}",
@@ -628,14 +630,29 @@ private fun EngineProfileCard(
                     steps = 3,
                     onValueChange = { onUpdate(profile.copy(multiPv = it.roundToInt())) }
                 )
-                NeumorphicSliderRow(
-                    label = "Search Depth",
-                    valueText = "${profile.depth}",
-                    value = profile.depth.toFloat(),
-                    range = 1f..30f,
-                    steps = 28,
-                    onValueChange = { onUpdate(profile.copy(depth = it.roundToInt())) }
-                )
+                }
+                if (profile.kind != EngineKind.MAIA_HUMAN && profile.kind != EngineKind.LICHESS_CLOUD) {
+                if (profile.kind == EngineKind.NATIVE_STOCKFISH_UCI || profile.kind == EngineKind.EXTERNAL_WS) {
+                    Row(modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("No depth cap (time limit still applies)", style = MaterialTheme.typography.labelMedium,
+                            color = theme.textPrimary, modifier = Modifier.weight(1f))
+                        NeumorphicToggle(checked = profile.depth <= 0,
+                            onCheckedChange = { onUpdate(profile.copy(depth = if (it) 0 else 30)) },
+                            modifier = Modifier.testTag("engine_uncapped_depth_${profile.id}"))
+                    }
+                }
+                if (profile.depth > 0 || (profile.kind != EngineKind.NATIVE_STOCKFISH_UCI && profile.kind != EngineKind.EXTERNAL_WS)) {
+                    NeumorphicSliderRow(
+                        label = "Search Depth",
+                        valueText = "${profile.depth}",
+                        value = profile.depth.coerceIn(1, if (profile.kind == EngineKind.FAIRY_VARIANT || profile.kind == EngineKind.WASM_FALLBACK) 16 else 128).toFloat(),
+                        range = if (profile.kind == EngineKind.FAIRY_VARIANT || profile.kind == EngineKind.WASM_FALLBACK) 1f..16f else 1f..128f,
+                        steps = if (profile.kind == EngineKind.FAIRY_VARIANT || profile.kind == EngineKind.WASM_FALLBACK) 14 else 126,
+                        onValueChange = { onUpdate(profile.copy(depth = it.roundToInt())) }
+                    )
+                }
                 NeumorphicSliderRow(
                     label = "Skill Level",
                     valueText = "${profile.skillLevel}",
@@ -658,15 +675,19 @@ private fun EngineProfileCard(
                     )
                 }
                 if (profile.limitStrength) {
+                    val minElo = if (profile.kind == EngineKind.NATIVE_STOCKFISH_UCI) 1320 else 800
+                    val maxElo = if (profile.kind == EngineKind.NATIVE_STOCKFISH_UCI) 3190 else 3200
+                    val effectiveElo = profile.uciElo.coerceIn(minElo, maxElo)
                     NeumorphicSliderRow(
                         label = "UCI_Elo",
-                        valueText = "${profile.uciElo} ELO",
-                        value = profile.uciElo.toFloat(),
-                        range = 1000f..3600f,
-                        steps = 25,
-                        onValueChange = { onUpdate(profile.copy(uciElo = ((it / 100f).roundToInt() * 100).coerceIn(1000, 3600))) }
+                        valueText = "$effectiveElo ELO",
+                        value = effectiveElo.toFloat(),
+                        range = minElo.toFloat()..maxElo.toFloat(),
+                        steps = 0,
+                        onValueChange = { onUpdate(profile.copy(uciElo = it.roundToInt().coerceIn(minElo, maxElo))) }
                     )
                 }
+                if (profile.kind == EngineKind.NATIVE_STOCKFISH_UCI || profile.kind == EngineKind.EXTERNAL_WS) {
                 NeumorphicSliderRow(
                     label = "Threads",
                     valueText = "${profile.threads}",
@@ -686,18 +707,22 @@ private fun EngineProfileCard(
                         onUpdate(profile.copy(hashMb = snapped))
                     }
                 )
+                }
                 NeumorphicSliderRow(
                     label = "Move Time (ms)",
                     valueText = "${profile.moveTimeMs} ms",
                     value = profile.moveTimeMs.toFloat(),
-                    range = 150f..15000f,
+                    range = if (profile.kind == EngineKind.FAIRY_VARIANT || profile.kind == EngineKind.WASM_FALLBACK) 150f..6000f else 150f..15000f,
                     steps = 0,
                     onValueChange = {
-                        val snapped = ((it / 100f).roundToInt() * 100).coerceIn(150, 15000)
+                        val snapped = ((it / 100f).roundToInt() * 100).coerceIn(150,
+                            if (profile.kind == EngineKind.FAIRY_VARIANT || profile.kind == EngineKind.WASM_FALLBACK) 6000 else 15000)
                         onUpdate(profile.copy(moveTimeMs = snapped))
                     }
                 )
 
+                }
+                if (profile.kind == EngineKind.EXTERNAL_WS) {
                 // Custom Raw UCI Options
                 Text("Custom Raw UCI Options", style = MaterialTheme.typography.labelMedium, color = theme.secondary)
                 profile.customUciOptions.forEach { (k, v) ->
@@ -764,6 +789,7 @@ private fun EngineProfileCard(
                             }
                         }
                     )
+                }
                 }
             }
         }

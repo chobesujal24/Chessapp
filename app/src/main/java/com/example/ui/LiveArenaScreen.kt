@@ -1145,9 +1145,9 @@ fun LiveArenaScreen(
                                     contentDescription = persona.name,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier
-                                        .size(34.dp)
-                                        .clip(CircleShape)
-                                        .border(1.dp, cs.outlineVariant, CircleShape)
+                                        .size(42.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .border(1.dp, cs.outlineVariant, RoundedCornerShape(8.dp))
                                 )
                                 Spacer(Modifier.width(10.dp))
                                 Text(

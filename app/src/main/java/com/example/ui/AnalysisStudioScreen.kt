@@ -84,6 +84,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -153,6 +154,13 @@ fun AnalysisStudioScreen(
     val isMuted by viewModel.isVoiceMuted.collectAsStateWithLifecycle()
 
     var showImportSheet by remember { mutableStateOf(false) }
+    val openImportRequested by viewModel.openImportRequested.collectAsStateWithLifecycle()
+    LaunchedEffect(openImportRequested) {
+        if (openImportRequested) {
+            showImportSheet = true
+            viewModel.consumeChessComImportRequest()
+        }
+    }
     var showOverlaysSheet by remember { mutableStateOf(false) }
 
     val persona = viewModel.currentPersona()
@@ -972,14 +980,6 @@ fun AnalysisStudioScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Image(
-                                        painter = painterResource(id = persona.avatarRes),
-                                        contentDescription = persona.name,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .size(40.dp)
-                                            .clip(CircleShape)
-                                    )
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = "${persona.titleBadge} ${persona.name} (${persona.rating})",
@@ -1024,17 +1024,30 @@ fun AnalysisStudioScreen(
                                     }
                                 }
 
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = cs.surfaceContainerLow,
-                                    modifier = Modifier.fillMaxWidth()
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.Bottom,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Text(
-                                        text = latestCoachAlert,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = cs.onSurface,
-                                        modifier = Modifier.padding(12.dp)
+                                    Image(
+                                        painter = painterResource(id = persona.avatarRes),
+                                        contentDescription = persona.name,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.size(width = 84.dp, height = 90.dp)
+                                            .clip(RoundedCornerShape(12.dp))
                                     )
+                                    Surface(
+                                        shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomEnd = 18.dp, bottomStart = 2.dp),
+                                        color = cs.surfaceContainerLowest,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text(
+                                            text = latestCoachAlert,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = cs.onSurface,
+                                            modifier = Modifier.padding(16.dp)
+                                        )
+                                    }
                                 }
 
                                 Row(
@@ -1548,7 +1561,7 @@ private fun FullscreenStudioBoard(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .size(32.dp)
-                            .clip(CircleShape)
+                            .clip(RoundedCornerShape(6.dp))
                     )
                     Text(
                         text = latestCoachAlert,

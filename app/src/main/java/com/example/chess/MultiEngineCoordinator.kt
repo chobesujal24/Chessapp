@@ -393,7 +393,6 @@ class MultiEngineCoordinator(
         if (wsProfile != null && (wsProfile.wsUrl.startsWith("ws://") || wsProfile.wsUrl.startsWith("wss://"))) {
             val wsBudget = (wsProfile.moveTimeMs.coerceIn(150, 15_000) - moveOverheadMs.coerceIn(0, 300))
                 .coerceAtLeast(120)
-            var lastWsSnapshot: UciStreamSnapshot? = null
             var emittedFinalFromWs = false
             val lightCtx = SearchContext(contemptCp = clampedContempt)
 
@@ -406,7 +405,6 @@ class MultiEngineCoordinator(
             ).collect { snap ->
                 currentCoroutineContext().ensureActive()
                 if (snap.pvLines.isNotEmpty()) {
-                    lastWsSnapshot = snap
                     val eval = buildEvaluationSnapshot(
                         ctx = lightCtx,
                         pos = pos,
@@ -431,27 +429,7 @@ class MultiEngineCoordinator(
             if (emittedFinalFromWs) {
                 return@flow
             }
-            val salvaged = lastWsSnapshot
-            if (salvaged != null && salvaged.pvLines.isNotEmpty()) {
-                val finalEval = buildEvaluationSnapshot(
-                    ctx = lightCtx,
-                    pos = pos,
-                    legal = legal,
-                    pvLines = salvaged.pvLines.take(wsProfile.multiPv.coerceIn(1, 5)),
-                    depth = salvaged.depth,
-                    nodes = salvaged.nodes,
-                    bookMove = bookMove,
-                    maiaProfile = maiaProfile,
-                    maiaConfig = maiaConfig,
-                    perspective = perspective,
-                    clampedPremoveThreshold = clampedPremoveThreshold,
-                    heatmap = heatmap,
-                    activeNames = listOf("${wsProfile.name} (WS)"),
-                    includeFullIntelligence = true
-                )
-                emit(StreamingEvalUpdate(evaluation = finalEval, isFinal = true))
-                return@flow
-            }
+            // Unconfirmed / timed-out WS output cannot be treated as a completed search.
             // External WS was unreachable or returned nothing -> fall through cleanly to local engine
         }
 
@@ -476,23 +454,24 @@ class MultiEngineCoordinator(
 
         // Native Stockfish supports standard chess and Chess960 only.
         if (stockfishProfile != null && pos.variant in setOf(ChessVariant.STANDARD, ChessVariant.CHESS960)) {
-            val snap = nativeStockfishClient.search(pos, stockfishProfile, positionHistory)
-            if (snap != null) {
+            var nativeFinal = false
+            nativeStockfishClient.searchStream(pos, stockfishProfile, positionHistory).collect { snap ->
                 val eval = buildEvaluationSnapshot(
                     ctx = SearchContext(contemptCp = clampedContempt), pos = pos, legal = legal,
                     pvLines = snap.pvLines, depth = snap.depth, nodes = snap.nodes,
                     bookMove = bookMove, maiaProfile = maiaProfile, maiaConfig = maiaConfig,
                     perspective = perspective, clampedPremoveThreshold = clampedPremoveThreshold,
                     heatmap = heatmap, activeNames = listOf("Stockfish 18 (local)"),
-                    includeFullIntelligence = true
+                    includeFullIntelligence = snap.isFinal
                 )
-                emit(StreamingEvalUpdate(evaluation = eval, isFinal = true))
-                return@flow
+                emit(StreamingEvalUpdate(evaluation = eval, isFinal = snap.isFinal))
+                if (snap.isFinal) nativeFinal = true
             }
+            if (nativeFinal) return@flow
         }
 
         // 2. Local Progressive Iterative Deepening Search
-        val requestedDepth = primaryProfile.depth.coerceIn(1, 16)
+        val requestedDepth = if (primaryProfile.depth <= 0) 16 else primaryProfile.depth.coerceIn(1, 16)
         val multiPv = primaryProfile.multiPv.coerceIn(1, 5)
         val rawBudget = primaryProfile.moveTimeMs.coerceIn(150, 6000)
         val effectiveBudget = (rawBudget - moveOverheadMs.coerceIn(0, 300)).coerceAtLeast(120)
@@ -695,7 +674,7 @@ class MultiEngineCoordinator(
         profile.limitStrength && profile.uciElo < 2100 -> requestedDepth.coerceAtMost(4)
         profile.skillLevel < 6 -> 1
         profile.skillLevel < 12 -> requestedDepth.coerceAtMost(3)
-        else -> requestedDepth.coerceIn(2, 16)
+        else -> requestedDepth.coerceIn(1, 16)
     }
 
     private fun resolveNoiseAmp(profile: EngineProfile): Int = when {

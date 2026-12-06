@@ -925,11 +925,11 @@ private fun CoachProfilesGalleryModule(viewModel: AcasMainViewModel) {
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .size(58.dp)
-                        .clip(CircleShape)
+                        .clip(RoundedCornerShape(10.dp))
                         .border(
                             width = if (isActive) 2.dp else 1.dp,
                             color = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
-                            shape = CircleShape
+                            shape = RoundedCornerShape(10.dp)
                         )
                 )
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {

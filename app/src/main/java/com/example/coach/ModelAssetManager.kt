@@ -13,6 +13,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.currentCoroutineContext
+import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -118,6 +121,7 @@ class ModelAssetManager(
     )
 
     private val activeJobs = ConcurrentHashMap<String, Job>()
+    private val activeCalls = ConcurrentHashMap<String, Call>()
     private val _states = MutableStateFlow<Map<String, ModelDownloadState>>(emptyMap())
     val states: StateFlow<Map<String, ModelDownloadState>> = _states.asStateFlow()
 
@@ -146,7 +150,7 @@ class ModelAssetManager(
                 localPath = if (exists) file.absolutePath else ""
             )
         }
-        _states.value = map
+        _states.value = map.mapValues { (id, state) -> _states.value[id]?.takeIf { it.isDownloading } ?: state }
 
         val llmDir = File(context.filesDir, "models/llm")
         val customList = llmDir.listFiles()
@@ -166,9 +170,9 @@ class ModelAssetManager(
         _customLlms.value = customList
     }
 
-    fun startDownload(modelId: String, onCompleted: (String) -> Unit = {}) {
-        val spec = catalog.firstOrNull { it.id == modelId } ?: return
-        if (activeJobs[modelId]?.isActive == true) return
+    fun startDownload(modelId: String, onCompleted: (String) -> Unit = {}): Job? {
+        val spec = catalog.firstOrNull { it.id == modelId } ?: return null
+        if (activeJobs[modelId]?.isActive == true) return null
 
         val job = scope.launch(Dispatchers.IO) {
             val outFile = targetFileFor(spec)
@@ -183,12 +187,15 @@ class ModelAssetManager(
                     .header("User-Agent", "ACAS-Mobile-Android/1.0")
                     .build()
 
-                client.newCall(request).execute().use { response ->
+                val call = client.newCall(request)
+                activeCalls[modelId] = call
+                currentCoroutineContext().ensureActive()
+                call.execute().use { response ->
                     if (!response.isSuccessful) {
                         throw IllegalStateException("HTTP ${response.code}: Use SAF Import or verify model URL access.")
                     }
                     val body = response.body ?: throw IllegalStateException("Empty response body")
-                    val total = body.contentLength().takeIf { it > 0L } ?: (spec.approxSizeMb * 1024L * 1024L)
+                    val total = body.contentLength().coerceAtLeast(0L)
 
                     body.byteStream().use { input ->
                         FileOutputStream(partFile).use { output ->
@@ -196,6 +203,7 @@ class ModelAssetManager(
                             var copied = 0L
                             var lastReport = 0L
                             while (true) {
+                                currentCoroutineContext().ensureActive()
                                 val read = input.read(buffer)
                                 if (read == -1) break
                                 output.write(buffer, 0, read)
@@ -211,14 +219,16 @@ class ModelAssetManager(
                         }
                     }
 
+                    currentCoroutineContext().ensureActive()
                     spec.sha256?.let { expected ->
                         val digest = java.security.MessageDigest.getInstance("SHA-256")
                         partFile.inputStream().use { input ->
                             val buffer = ByteArray(64 * 1024)
-                            while (true) { val count = input.read(buffer); if (count < 0) break; digest.update(buffer, 0, count) }
+                            while (true) { currentCoroutineContext().ensureActive(); val count = input.read(buffer); if (count < 0) break; digest.update(buffer, 0, count) }
                         }
                         check(digest.digest().joinToString("") { "%02x".format(it) } == expected) { "Model checksum mismatch" }
                     }
+                    currentCoroutineContext().ensureActive()
                     if (outFile.exists()) check(outFile.delete()) { "Could not replace model" }
                     check(partFile.renameTo(outFile)) { "Could not save model" }
                     updateState(modelId) {
@@ -239,19 +249,25 @@ class ModelAssetManager(
                 throw ce
             } catch (e: Exception) {
                 partFile.delete()
+                if (!currentCoroutineContext()[Job]!!.isActive) {
+                    updateState(modelId) { it.copy(isDownloading = false, errorMessage = "Download cancelled") }
+                    return@launch
+                }
                 updateState(modelId) {
                     it.copy(isDownloading = false, errorMessage = e.message ?: "Download failed. Use SAF Import.")
                 }
             } finally {
-                activeJobs.remove(modelId)
+                activeCalls.remove(modelId)
             }
         }
         activeJobs[modelId] = job
+        job.invokeOnCompletion { activeJobs.remove(modelId, job) }
+        return job
     }
 
     fun cancelDownload(modelId: String) {
         activeJobs[modelId]?.cancel()
-        activeJobs.remove(modelId)
+        activeCalls[modelId]?.cancel()
     }
 
     fun deleteModel(modelId: String) {
@@ -300,7 +316,7 @@ class ModelAssetManager(
         displayName: String,
         url: String,
         onCompleted: (String) -> Unit = {}
-    ) {
+    ): Job? {
         val cleanUrl = url.trim()
         if (!cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://")) {
             _customDownloadState.value = ModelDownloadState(
@@ -308,9 +324,9 @@ class ModelAssetManager(
                 isDownloading = false,
                 errorMessage = "URL must start with https:// or http://"
             )
-            return
+            return null
         }
-        if (activeJobs[CUSTOM_URL_JOB_KEY]?.isActive == true) return
+        if (activeJobs[CUSTOM_URL_JOB_KEY]?.isActive == true) return null
 
         val urlFile = cleanUrl.substringBefore('?').substringAfterLast('/').ifBlank { "custom_llm.gguf" }
         val ext = urlFile.substringAfterLast('.', "gguf").lowercase().take(12).ifBlank { "gguf" }
@@ -338,7 +354,10 @@ class ModelAssetManager(
                     .header("User-Agent", "Acas-Android/1.0")
                     .build()
 
-                client.newCall(request).execute().use { response ->
+                val call = client.newCall(request)
+                activeCalls[CUSTOM_URL_JOB_KEY] = call
+                currentCoroutineContext().ensureActive()
+                call.execute().use { response ->
                     if (!response.isSuccessful) {
                         throw IllegalStateException("HTTP ${response.code}: Check direct file URL or auth requirements.")
                     }
@@ -351,6 +370,7 @@ class ModelAssetManager(
                             var copied = 0L
                             var lastReport = 0L
                             while (true) {
+                                currentCoroutineContext().ensureActive()
                                 val read = input.read(buffer)
                                 if (read == -1) break
                                 output.write(buffer, 0, read)
@@ -362,15 +382,16 @@ class ModelAssetManager(
                                         modelId = finalFileName,
                                         isDownloading = true,
                                         downloadedBytes = copied,
-                                        totalBytes = if (total > 0L) total else copied
+                                        totalBytes = total
                                     )
                                 }
                             }
                         }
                     }
 
-                    if (outFile.exists()) outFile.delete()
-                    partFile.renameTo(outFile)
+                    currentCoroutineContext().ensureActive()
+                    if (outFile.exists()) check(outFile.delete()) { "Could not replace model" }
+                    check(partFile.renameTo(outFile)) { "Could not save model" }
                     _customDownloadState.value = null
                     refreshInstalledStates()
                     onCompleted(outFile.absolutePath)
@@ -381,22 +402,27 @@ class ModelAssetManager(
                 throw ce
             } catch (e: Exception) {
                 partFile.delete()
+                if (!currentCoroutineContext()[Job]!!.isActive) {
+                    _customDownloadState.value = null
+                    return@launch
+                }
                 _customDownloadState.value = ModelDownloadState(
                     modelId = finalFileName,
                     isDownloading = false,
                     errorMessage = e.message ?: "Download failed"
                 )
             } finally {
-                activeJobs.remove(CUSTOM_URL_JOB_KEY)
+                activeCalls.remove(CUSTOM_URL_JOB_KEY)
             }
         }
         activeJobs[CUSTOM_URL_JOB_KEY] = job
+        job.invokeOnCompletion { activeJobs.remove(CUSTOM_URL_JOB_KEY, job) }
+        return job
     }
 
     fun cancelCustomUrlDownload() {
         activeJobs[CUSTOM_URL_JOB_KEY]?.cancel()
-        activeJobs.remove(CUSTOM_URL_JOB_KEY)
-        _customDownloadState.value = null
+        activeCalls[CUSTOM_URL_JOB_KEY]?.cancel()
     }
 
     fun deleteCustomLlm(localPath: String) {

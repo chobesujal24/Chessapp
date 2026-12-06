@@ -19,6 +19,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.currentCoroutineContext
 import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -137,6 +139,7 @@ class AppUpdateManager(
         channel: String,
         silent: Boolean = false
     ) {
+        if (_state.value.isDownloading) return
         cancelDownload()
         val baseUrl = manifestUrl.trim().ifBlank { BuildConfig.UPDATE_MANIFEST_URL }
         val resolvedUrl = if (channel.equals("beta", ignoreCase = true) && !baseUrl.contains("channel=")) {
@@ -220,6 +223,8 @@ class AppUpdateManager(
                                     statusMessage = "New A.C.A.S Mobile ${st.versionName} available!"
                                 )
                             }
+                            com.example.notifications.AppNotifications.updateAvailable(context,
+                                "apk:${manifest.appVersionCode}", "App update available")
                         }
                         hasHotPatch -> {
                             val notes = manifest.hotPatchNotes.ifBlank {
@@ -238,6 +243,8 @@ class AppUpdateManager(
                                     statusMessage = "Instant OTA Hot-Patch v${manifest.hotPatchVersion} ready: $notes"
                                 )
                             }
+                            com.example.notifications.AppNotifications.updateAvailable(context,
+                                "ota:${manifest.hotPatchVersion}", "Quick update available")
                         }
                         else -> {
                             _state.update {
@@ -279,9 +286,10 @@ class AppUpdateManager(
         }
     }
 
-    fun applyOtaHotPatch() {
-        val manifest = _state.value.latestManifest ?: return
+    fun applyOtaHotPatch(): Job? {
+        val manifest = _state.value.latestManifest ?: return null
         cancelDownload()
+        _state.update { it.copy(isDownloading = true, errorMessage = null, statusMessage = "Preparing download…") }
         activeJob = scope.launch(Dispatchers.IO) {
             val otaDir = File(context.filesDir, "ota").apply { mkdirs() }
             val tmpDir = File(otaDir, "tmp").apply {
@@ -322,6 +330,7 @@ class AppUpdateManager(
                     }
                 }
 
+                currentCoroutineContext().ensureActive()
                 for ((fileName, _, _) in tasks) {
                     val src = File(tmpDir, fileName)
                     val dst = File(otaDir, fileName)
@@ -358,18 +367,24 @@ class AppUpdateManager(
                 throw ce
             } catch (e: Exception) {
                 tmpDir.deleteRecursively()
+                if (!currentCoroutineContext()[Job]!!.isActive) {
+                    _state.update { it.copy(status = AppUpdateState.Idle, isDownloading = false, downloadProgress = 0f) }
+                    return@launch
+                }
                 val msg = e.localizedMessage ?: "Hot-patch update failed."
                 _state.update { it.copy(status = AppUpdateState.Error(msg), isDownloading = false, errorMessage = msg, statusMessage = msg) }
             } finally {
                 activeCall.set(null)
             }
         }
+        return activeJob
     }
 
-    fun downloadApkUpdate() {
-        val manifest = _state.value.latestManifest ?: return
-        if (manifest.apkUrl.isBlank()) return
+    fun downloadApkUpdate(): Job? {
+        val manifest = _state.value.latestManifest ?: return null
+        if (manifest.apkUrl.isBlank()) return null
         cancelDownload()
+        _state.update { it.copy(isDownloading = true, errorMessage = null, statusMessage = "Preparing download…") }
         activeJob = scope.launch(Dispatchers.IO) {
             val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
             val partFile = File(updatesDir, "acas-${manifest.appVersionCode}.apk.part")
@@ -392,6 +407,7 @@ class AppUpdateManager(
                         throw IllegalStateException("APK SHA-256 verification failed! Update aborted for safety.")
                     }
                 }
+                currentCoroutineContext().ensureActive()
                 if (apkFile.exists()) apkFile.delete()
                 if (!partFile.renameTo(apkFile)) {
                     partFile.copyTo(apkFile, overwrite = true)
@@ -414,12 +430,17 @@ class AppUpdateManager(
                 throw ce
             } catch (e: Exception) {
                 partFile.delete()
+                if (!currentCoroutineContext()[Job]!!.isActive) {
+                    _state.update { it.copy(status = AppUpdateState.Idle, isDownloading = false, downloadProgress = 0f) }
+                    return@launch
+                }
                 val msg = e.localizedMessage ?: "APK download failed."
                 _state.update { it.copy(status = AppUpdateState.Error(msg), isDownloading = false, errorMessage = msg, statusMessage = msg) }
             } finally {
                 activeCall.set(null)
             }
         }
+        return activeJob
     }
 
     fun cancelDownload() {
@@ -484,6 +505,7 @@ class AppUpdateManager(
                     var copied = 0L
                     var lastReport = 0L
                     while (true) {
+                        currentCoroutineContext().ensureActive()
                         val n = input.read(buf)
                         if (n == -1) break
                         output.write(buf, 0, n)
@@ -538,11 +560,12 @@ class AppUpdateManager(
         )
     }
 
-    private fun sha256Of(file: File): String {
+    private suspend fun sha256Of(file: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
         FileInputStream(file).use { fis ->
             val buf = ByteArray(16 * 1024)
             while (true) {
+                currentCoroutineContext().ensureActive()
                 val n = fis.read(buf)
                 if (n <= 0) break
                 digest.update(buf, 0, n)
