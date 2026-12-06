@@ -89,8 +89,9 @@ position; the budget is not a guarantee of a particular or maximum depth.
 Reviews of long games can take tens of minutes; the single-line search cannot assign Great labels that require a second-best gap. Review reports an error rather than
 silently treating a Kotlin fallback as Stockfish. The bar is unavailable for
 variants other than standard chess and Chess960 or if Full fails. AI Lab's
-selected source still supplies other analysis such as coach hints and move
-labels. The separate neural or heuristic human prediction is not Stockfish.
+selected source supplies arrow analysis; Studio and Live coach hints and Studio
+move labels use the independent profile (local fallback for unsupported variants).
+The separate neural or heuristic human prediction is not Stockfish.
 Use assistance only where the chess service's fair-play rules permit it.
 
 AI Lab includes native **Stockfish 19 Full** and **Stockfish 19 Lite**. Enabling one disables the other; existing local Stockfish settings migrate to Full. Lite uses the smaller P_hm neural network and is weaker. Both support standard chess and Chess960; other variants use the configured external engine or Kotlin fallback. The Full network is downloaded and checksum-verified when building the app, packaged in the APK, and copied to private storage on first use. This requires about 100 MB of additional free storage and substantial memory. If native initialization fails, analysis falls back to local Kotlin search; check the displayed engine source.

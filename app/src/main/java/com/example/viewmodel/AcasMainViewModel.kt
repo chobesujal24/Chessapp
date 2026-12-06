@@ -520,7 +520,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         _studioState.update { it.copy(barEvaluation = null) }
         if (pos.variant !in setOf(ChessVariant.STANDARD, ChessVariant.CHESS960)) return
         studioBarJob = viewModelScope.launch {
-            engineCoordinator.evaluatePositionStream(pos, listOf(barProfile), positionHistory = history).collect { update ->
+            engineCoordinator.evaluatePositionStream(pos, listOf(barProfile), bookHitUci = repository.lookupBookMoveUci(pos.toFen()), positionHistory = history).collect { update ->
                 val eval = update.evaluation
                 if (eval.activeEngineNames.any { it == StockfishProfiles.FULL_NAME || it == "Local rules" }) {
                     _studioState.update { current ->
@@ -624,7 +624,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         host: String,
         speakAlert: Boolean
     ) {
-        val prevEvalCpWhite = _liveState.value.evaluation?.scoreCpWhite ?: 0
+        val prevEvalCpWhite = _liveState.value.barEvaluation?.scoreCpWhite ?: 0
         _liveState.update {
             it.copy(
                 boardDetected = true,
@@ -706,20 +706,26 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 }
             }
 
+            liveBarJob?.join()
+            if (_liveState.value.detectedFen != fen) return@launch
+            val coachEval = _liveState.value.barEvaluation?.takeIf { it.fen == fen }
+                ?: engineCoordinator.evaluatePosition(pos = pos, profiles = listOf(barProfile),
+                    bookHitUci = bookHit, perspective = perspective, positionHistory = historySnapshot)
+            if (_liveState.value.detectedFen != fen) return@launch
             val payload = buildCoachPayload(
                 pos = pos,
-                eval = eval,
+                eval = coachEval,
                 prevEvalCpWhite = prevEvalCpWhite,
                 lastMoveSan = "Live board move",
                 moveQuality = if (bookHit != null) MoveQuality.BOOK else MoveQuality.GOOD
             )
             _latestPayload.value = payload
 
-            if ((s.ttsAnnouncePremove || s.voiceAdvanced.autoSpeakPremove) && !eval.premoveSpoken.isNullOrBlank() && speakAlert && !voiceEngine.isMuted.value) {
-                val topSpoken = eval.pvLines.firstOrNull()?.bestMoveSpoken ?: "best move"
+            if ((s.ttsAnnouncePremove || s.voiceAdvanced.autoSpeakPremove) && !coachEval.premoveSpoken.isNullOrBlank() && speakAlert && !voiceEngine.isMuted.value) {
+                val topSpoken = coachEval.pvLines.firstOrNull()?.bestMoveSpoken ?: "best move"
                 val persona = currentPersona()
                 voiceEngine.speakStreamChunk(
-                    sentence = "$topSpoken. Premove ${eval.premoveSpoken}.",
+                    sentence = "$topSpoken. Premove ${coachEval.premoveSpoken}.",
                     flushPrevious = true,
                     pitch = effectivePitchFor(persona),
                     rate = effectiveRateFor(persona),
@@ -730,7 +736,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                     payload = payload,
                     forceSpeak = speakAlert && s.voiceAdvanced.autoSpeakMove,
                     siteLabel = host.ifBlank { _liveState.value.activeSite.displayName },
-                    sourceEval = eval
+                    sourceEval = coachEval
                 )
             }
         }
@@ -1206,7 +1212,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     private fun executeStudioMove(move: ChessMove, fromBot: Boolean = false) {
         val st = _studioState.value
         val prevPos = st.position
-        val prevEval = st.evaluation?.takeIf { !st.isEvaluating && it.fen == prevPos.toFen() }
+        val prevEval = st.barEvaluation?.takeIf { studioBarJob?.isActive != true && it.fen == prevPos.toFen() && it.variant == prevPos.variant }
         val mover = prevPos.sideToMove
         val san = ChessBoardEngine.moveToSan(prevPos, move)
         val isCapture = prevPos.pieceAt(move.to) != null || move.isEnPassant
@@ -1403,12 +1409,9 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             // Obtain a completed before-evaluation instead of inventing a zero baseline.
             val before = if (moverColor != null && beforePosition != null) {
                 beforeEvaluation ?: engineCoordinator.evaluatePosition(
-                    pos = beforePosition, profiles = profiles, maiaConfig = activeMaiaConfig(),
+                    pos = beforePosition, profiles = listOf(barProfile),
                     bookHitUci = repository.lookupBookMoveUci(beforePosition.toFen()),
-                    perspective = perspective, globalContemptCp = s.engineBoardTweaks.globalContemptCp,
-                    moveOverheadMs = s.engineBoardTweaks.moveOverheadMs,
-                    premoveSafetyThresholdCp = s.engineBoardTweaks.premoveSafetyThresholdCp,
-                    positionHistory = beforeHistory
+                    perspective = perspective, positionHistory = beforeHistory
                 )
             } else null
             var finalEval: EngineEvaluation? = null
@@ -1438,10 +1441,18 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             // Guard against stale async result overwriting a newer position
             if (_studioState.value.position.toFen() != targetFen) return@launch
 
+            // Coach and move labels use the independent strong profile, never the
+            // AI Lab arrow engine. The bar job may still be finishing in parallel.
+            studioBarJob?.join()
+            if (_studioState.value.position.toFen() != targetFen) return@launch
+            val coachEval = _studioState.value.barEvaluation?.takeIf { it.fen == targetFen && it.variant == pos.variant }
+                ?: engineCoordinator.evaluatePosition(pos = pos, profiles = listOf(barProfile),
+                    bookHitUci = bookHit, perspective = perspective, positionHistory = stSnapshot.positionHistory)
+            if (_studioState.value.position.toFen() != targetFen) return@launch
             val quality = if (moverColor != null && playedMoveUci != null) {
-                StudioMoveAnalysis.classify(before, eval, moverColor, playedMoveUci)
+                StudioMoveAnalysis.classify(before, coachEval, moverColor, playedMoveUci)
             } else null
-            val prevEvalCpWhite = before?.scoreCpWhite ?: eval.scoreCpWhite
+            val prevEvalCpWhite = before?.scoreCpWhite ?: coachEval.scoreCpWhite
 
             val retryMsg = if (
                 stSnapshot.playMode == StudioPlayMode.PLAY_COACH &&
@@ -1457,7 +1468,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 if (current.position.toFen() != targetFen) return@update current
                 val updatedHistory = if (current.moveHistory.isNotEmpty() && moverColor != null) {
                     val last = current.moveHistory.last().copy(
-                        evalAfterCp = eval.scoreCpWhite,
+                        evalAfterCp = coachEval.scoreCpWhite,
                         quality = quality ?: current.moveHistory.last().quality,
                         qualityConfirmed = quality != null
                     )
@@ -1492,7 +1503,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
 
             val payload = buildCoachPayload(
                 pos = pos,
-                eval = eval,
+                eval = coachEval,
                 prevEvalCpWhite = prevEvalCpWhite,
                 lastMoveSan = lastMoveSan.ifBlank { "Starting position" },
                 moveQuality = quality ?: MoveQuality.GOOD
@@ -1502,7 +1513,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 payload = payload,
                 forceSpeak = speakAlert && if (quality == MoveQuality.BLUNDER) s.voiceAdvanced.autoSpeakBlunder else s.voiceAdvanced.autoSpeakMove,
                 siteLabel = "Studio (${pos.variant.displayName})",
-                sourceEval = eval
+                sourceEval = coachEval
             )
         }
     }
@@ -2317,7 +2328,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 if (!isActive) break
                 val eval = engineCoordinator.evaluatePosition(
                     pos = pos,
-                    profiles = settings.value.engineProfiles,
+                    profiles = listOf(barProfile),
                     maiaConfig = maiaCfg
                 )
                 val bestUci = eval.pvLines.firstOrNull()?.movesUci?.firstOrNull()
