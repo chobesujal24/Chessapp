@@ -291,7 +291,12 @@ data class AcasSettings(
     val activeSherpaVoicePath: String = "",
     val engineProfiles: List<EngineProfile> = defaultEngineProfiles(),
     /** Detected once at startup from RAM/heap/cores; see [EngineBudget]. */
-    val engineBudget: EngineBudget = defaultEngineBudget(),
+    val engineBudget: EngineBudget = EngineBudget.compute(
+        totalRamMb = 0L,
+        memoryClassMb = 192,
+        lowRamDevice = false,
+        cpuCount = Runtime.getRuntime().availableProcessors()
+    ),
     val llmAdvanced: LlmAdvancedConfig = LlmAdvancedConfig(),
     val voiceAdvanced: VoiceAdvancedConfig = VoiceAdvancedConfig(),
     val engineBoardTweaks: EngineBoardTweaksConfig = EngineBoardTweaksConfig(),

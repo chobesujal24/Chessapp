@@ -45,8 +45,9 @@ class NeuralMaia(private val context: Context) {
     @Volatile private var state = MaiaStatus(MaiaAvailability.IDLE)
     @Volatile private var warmedModel: String? = null
     private val inFlightJobs = java.util.concurrent.ConcurrentHashMap.newKeySet<kotlinx.coroutines.Job>()
-    private var warmUpJob: kotlinx.coroutines.Job? = null
-    /** Set while a warm-up is in flight so its owner sees every state transition. */
+    /** The shared, cancellable "load the selected model" work. */
+    private var loadJob: kotlinx.coroutines.Job? = null
+    /** Who is currently interested in state changes (replaced on each warm-up). */
     @Volatile private var observer: ((MaiaStatus) -> Unit)? = null
 
     fun selected(): Boolean = !prefs.getString("model", null).isNullOrEmpty()
@@ -115,9 +116,12 @@ class NeuralMaia(private val context: Context) {
             onState?.invoke(state)
             return
         }
-        warmUpJob?.cancel()
+        loadJob?.cancel()
         observer = onState
-        warmUpJob = scope.launch {
+        // Two jobs on purpose: `loadJob` is cancelled whenever a new model is selected,
+        // while the watcher below must keep running so its owner keeps receiving the
+        // "ready"/"failed" transition even if a newer warm-up supersedes this one.
+        val watcher = scope.launch {
             try {
                 start()
                 withTimeoutOrNull(30_000) { ready.await() }
@@ -137,11 +141,13 @@ class NeuralMaia(private val context: Context) {
                 onState?.invoke(state)
             }
         }
+        loadJob = watcher
     }
 
     /** Releases the loaded model (used when the trainer needs the memory). */
     fun unload() {
-        warmUpJob?.cancel()
+        loadJob?.cancel()
+        loadJob = null
         warmedModel = null
         state = MaiaStatus(MaiaAvailability.IDLE)
         runCatching { web?.evaluateJavascript("window.unloadModel && window.unloadModel()", null) }
@@ -165,8 +171,10 @@ class NeuralMaia(private val context: Context) {
                 withTimeoutOrNull(30_000) { ready.await() }
                     ?: error("Maia page did not start.")
                 warmedModel = model
-                val args = "$id,${JSONObject.quote(model)},$elo,$opponentElo,${JSONObject.quote(fen)}," +
-                    "$JSONArray(history)"
+                // The list constructor is JSONArray(history); interpolating the class
+                // name as if it were a function is what broke the previous build.
+                val frames = JSONArray(history).toString()
+                val args = "$id,${JSONObject.quote(model)},$elo,$opponentElo,${JSONObject.quote(fen)},$frames"
                 web?.evaluateJavascript("window.predict($args)", null)
                     ?: result.complete(MaiaPrediction.Unavailable("Maia WebView is not available."))
             } catch (e: Exception) {
@@ -195,8 +203,8 @@ class NeuralMaia(private val context: Context) {
         pending.clear()
         inFlightJobs.toList().forEach { it.cancel() }
         inFlightJobs.clear()
-        warmUpJob?.cancel()
-        warmUpJob = null
+        loadJob?.cancel()
+        loadJob = null
         warmedModel = null
         state = MaiaStatus(MaiaAvailability.IDLE)
         // Ask the page to release the ORT session before the renderer goes away.

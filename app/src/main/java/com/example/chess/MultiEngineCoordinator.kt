@@ -640,16 +640,10 @@ class MultiEngineCoordinator(
             activeNames = localNames,
             includeFullIntelligence = true
         )
-        // Always emit the terminal snapshot, but only call it a real evaluation when
-        // the depth-1 pass actually produced a legal line. Otherwise it is reported as
-        // a rules-only snapshot so the UI never shows a fabricated 0.00 as an engine
-        // result (the old `|| true` made even an empty search look successful).
-        val finalUpdate = if (finalPvs.isNotEmpty()) finalEval
-        else finalEval.copy(
-            depth = 0,
-            nodesEvaluated = ctx.nodes,
-            activeEngineNames = listOf("Local rules")
-        )
+        // Always emit the terminal snapshot, but report depth 0 when no legal line was
+        // completed, so "no search happened" stays distinguishable from a real
+        // evaluation instead of looking like a finished depth-1 result.
+        val finalUpdate = if (finalPvs.isNotEmpty()) finalEval else finalEval.copy(depth = 0)
         emit(StreamingEvalUpdate(evaluation = finalUpdate, isFinal = true))
     }.flowOn(Dispatchers.Default)
 

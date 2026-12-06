@@ -676,7 +676,11 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         studioBarJob = viewModelScope.launch {
             engineCoordinator.evaluatePositionStream(pos, listOf(barProfile), bookHitUci = repository.lookupBookMoveUci(pos.toFen()), positionHistory = history).collect { update ->
                 val eval = update.evaluation
-                if (eval.activeEngineNames.any { it == StockfishProfiles.FULL_NAME || it == "Local Kotlin search" || it == "Local rules" }) {
+                // Only accept a completed evaluation: a depth-0 snapshot means no
+                // legal line was produced and must not replace the bar.
+                if (eval.depth > 0 && eval.activeEngineNames.any {
+                        it == StockfishProfiles.FULL_NAME || it == "Local Kotlin search" || it == "Local rules"
+                    }) {
                     _studioState.update { current ->
                         if (current.position.toFen() != target.first || current.position.variant != target.second) current
                         else current.copy(barEvaluation = eval)
@@ -695,7 +699,11 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         liveBarJob = viewModelScope.launch {
             engineCoordinator.evaluatePositionStream(pos, listOf(barProfile), positionHistory = history).collect { update ->
                 val eval = update.evaluation
-                if (eval.activeEngineNames.any { it == StockfishProfiles.FULL_NAME || it == "Local Kotlin search" || it == "Local rules" }) {
+                // Only accept a completed evaluation: a depth-0 snapshot means no
+                // legal line was produced and must not replace the bar.
+                if (eval.depth > 0 && eval.activeEngineNames.any {
+                        it == StockfishProfiles.FULL_NAME || it == "Local Kotlin search" || it == "Local rules"
+                    }) {
                     _liveState.update { current ->
                         if (current.detectedFen != target) current else current.copy(barEvaluation = eval)
                     }
