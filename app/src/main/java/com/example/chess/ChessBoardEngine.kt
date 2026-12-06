@@ -266,7 +266,8 @@ object ChessBoardEngine {
                             if (occupant != null && occupant.color != side) {
                                 addPawnMove(moves, from, target, promoRank, pos.variant)
                             } else if (occupant == null && pos.enPassantSquare == target &&
-                                target.rank == (if (side == PieceColor.WHITE) 5 else 2)) {
+                                (target.rank == (if (side == PieceColor.WHITE) 5 else 2) ||
+                                    (pos.variant == ChessVariant.HORDE && side == PieceColor.BLACK && target.rank == 1))) {
                                 val captured = pos.pieceAt(nf, from.rank)
                                 if (captured == Piece(side.opposite(), PieceType.PAWN)) {
                                     moves.add(ChessMove(from, target, isEnPassant = true))

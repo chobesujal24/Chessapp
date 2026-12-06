@@ -35,7 +35,12 @@ internal object FenValidation {
         if (rights != "-" && (rights.isEmpty() || rights.length > 4 ||
                 rights.any { it !in allowedRights } || rights.toSet().size != rights.length)) return null
         val ep = fields[3]
-        if (ep != "-" && (ep.length != 2 || ep[0] !in 'a'..'h' || ep[1] != (if (fields[1] == "w") '6' else '3'))) return null
+        if (ep != "-") {
+            if (ep.length != 2 || ep[0] !in 'a'..'h') return null
+            val validRank = if (fields[1] == "w") ep[1] == '6'
+                else ep[1] == '3' || (variant == ChessVariant.HORDE && ep[1] == '2')
+            if (!validRank) return null
+        }
         val hasChecks = variant == ChessVariant.THREE_CHECK && fields.getOrNull(4)?.contains('+') == true
         if (hasChecks && !fields[4].matches(Regex("[0-3]\\+[0-3]"))) return null
         val counterStart = if (hasChecks) 5 else 4

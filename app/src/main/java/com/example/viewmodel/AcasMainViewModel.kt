@@ -745,8 +745,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
 
     fun syncLiveBoardToStudio() {
         val fen = _liveState.value.detectedFen
-        loadFenIntoStudio(fen)
-        _statusBanner.value = "Loaded live position into Analysis Studio"
+        if (loadFenIntoStudio(fen)) _statusBanner.value = "Loaded live position into Analysis Studio"
     }
 
     // =========================================================================

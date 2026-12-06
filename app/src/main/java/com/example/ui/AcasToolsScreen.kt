@@ -1582,8 +1582,7 @@ private fun MatchArchiveModule(
                         selected = false,
                         accent = theme.accentBright,
                         onClick = {
-                            viewModel.loadFenIntoStudio(g.finalFen)
-                            onOpenLoadedPositionInStudio()
+                            if (viewModel.loadFenIntoStudio(g.finalFen)) onOpenLoadedPositionInStudio()
                         }
                     )
                     NeumorphicIconButton(

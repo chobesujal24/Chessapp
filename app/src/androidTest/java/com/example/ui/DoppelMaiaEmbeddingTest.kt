@@ -14,6 +14,7 @@ import com.example.ui.theme.AcasMobileTheme
 import com.example.viewmodel.AcasMainViewModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -47,4 +48,14 @@ class DoppelMaiaEmbeddingTest {
         compose.onNodeWithTag("doppelmaia_trainer").assertExists()
         compose.runOnIdle { assertTrue(webViews(activity.window.decorView).any { it.parent != null }) }
     }
+    @Test fun invalidFenDoesNotReplaceStudioPosition() {
+        val model = ViewModelProvider(compose.activity)[AcasMainViewModel::class.java]
+        compose.runOnUiThread {
+            val before = model.studioState.value.position.toFen()
+            assertFalse(model.loadFenIntoStudio("not a fen"))
+            assertEquals(before, model.studioState.value.position.toFen())
+            assertTrue(model.statusBanner.value.orEmpty().contains("Invalid FEN"))
+        }
+    }
+
 }
