@@ -145,6 +145,27 @@ fun EnginesModelsScreen(
                 }
             }
 
+            // Explain where the thread/hash defaults came from and let the user go
+            // back to the device's own limits after tuning them.
+            val budget = settings.engineBudget
+            GlassCard(cornerRadius = 18.dp, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                modifier = Modifier.fillMaxWidth()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Device-tuned engine budget", style = MaterialTheme.typography.labelLarge, color = theme.textPrimary)
+                        Text(
+                            "Detected: ${budget.stockfishThreads} threads / ${budget.stockfishHashMb} MB for the local Stockfish, " +
+                                "${budget.stockfishMoveTimeMs} ms per move. Defaults were set from this phone's RAM, heap and cores.",
+                            style = MaterialTheme.typography.bodySmall, color = theme.textSecondary
+                        )
+                    }
+                    androidx.compose.material3.TextButton(
+                        onClick = { viewModel.resetEngineBudgetToDevice() },
+                        modifier = Modifier.testTag("engine_budget_reset")
+                    ) { Text("Re-detect") }
+                }
+            }
+
             settings.engineProfiles.forEach { profile ->
                 val isExpanded = expandedProfileId == profile.id
                 EngineProfileCard(

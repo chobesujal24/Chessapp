@@ -148,6 +148,7 @@ fun AnalysisStudioScreen(
     val puzzleState by viewModel.puzzleState.collectAsStateWithLifecycle()
     val chessComSync by viewModel.chessComSyncState.collectAsStateWithLifecycle()
     val isFullscreen by viewModel.isFullscreen.collectAsStateWithLifecycle()
+    val maiaStatusLine by viewModel.maiaStatusLine.collectAsStateWithLifecycle()
     val latestCoachAlert by viewModel.latestCoachAlert.collectAsStateWithLifecycle()
     val coachMessages by viewModel.coachMessages.collectAsStateWithLifecycle()
     val coachQuestionStatus by viewModel.coachQuestionStatus.collectAsStateWithLifecycle()
@@ -1153,6 +1154,8 @@ fun AnalysisStudioScreen(
             onTogglePremove = { viewModel.setShowPremoveArrow(!settings.showPremoveArrow) },
             onToggleOppGuess = { viewModel.setShowOpponentMoveGuess(!settings.showOpponentMoveGuess) },
             onToggleHuman = { viewModel.toggleShowMaiaArrow() },
+            maiaStatusLine = maiaStatusLine,
+            onRetryMaia = { viewModel.retryNeuralMaia() },
             onToggleThreat = { viewModel.toggleShowThreatArrow() },
             onToggleHeatmap = { viewModel.toggleShowHeatmap() },
             onToggleSquares = { viewModel.setRenderMoveAsSquare(!settings.renderMoveAsSquare) },

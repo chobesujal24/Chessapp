@@ -1,6 +1,5 @@
 package com.example.viewmodel
 
-import com.example.maia.NeuralMaia
 import android.app.Application
 import android.content.Intent
 import android.net.Uri
@@ -81,6 +80,9 @@ import com.example.data.VoiceAdvancedConfig
 import com.example.live.ChessComGameSummary
 import com.example.live.ChessComPubApiClient
 import com.example.live.LiveChessSite
+import com.example.maia.MaiaAvailability
+import com.example.maia.MaiaPrediction
+import com.example.maia.NeuralMaia
 import com.example.service.LiveHudTelemetryBus
 import com.example.ui.ChessComPieceSpriteCache
 import com.example.ui.debug.RecompositionDebugRegistry
@@ -151,7 +153,9 @@ data class StudioUiState(
     val queuedPremove: ChessMove? = null,
     val coachRetryPrompt: String? = null,
     val gameStatus: GameStatus = GameStatus(),
-    val gameResultText: String? = null
+    val gameResultText: String? = null,
+    /** Why the neural helper has no arrow for this position, or null when it is fine. */
+    val maiaStatusLine: String? = null
 )
 
 @Immutable
@@ -165,7 +169,9 @@ data class LiveArenaUiState(
     val evaluation: EngineEvaluation? = null,
     val barEvaluation: EngineEvaluation? = null,
     val isEvaluating: Boolean = false,
-    val isHudExpanded: Boolean = true
+    val isHudExpanded: Boolean = true,
+    /** Why the neural helper has no arrow for this board, or null when it is fine. */
+    val maiaStatusLine: String? = null
 )
 
 @Immutable
@@ -213,6 +219,15 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     private val neuralMaia = NeuralMaia(application)
     private var neuralStudioJob: kotlinx.coroutines.Job? = null
     private var neuralLiveJob: kotlinx.coroutines.Job? = null
+    /**
+     * Last neural result keyed by model + analysed position. Re-running Maia for a
+     * position that already has an answer (every streaming eval tick does this) was
+     * the main source of dropped predictions and wasted battery.
+     */
+    private var neuralMaiaPredictionCache: NeuralPredictionCache? = null
+    /** FEN the current neural job was started for, so one position never asks twice. */
+    private var neuralPredictionRequestedFen: String? = null
+    private var neuralLivePredictionFen: String? = null
     private val chessComApi = ChessComPubApiClient()
     private val puzzleClient = TacticalPuzzleClient()
     private val soundEngine = ChessSoundEngine(application)
@@ -328,6 +343,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
 
     init {
         viewModelScope.launch {
+            // Ask the device how much engine it can afford before anything loads a profile.
+            prefsStore.adoptDeviceBudgetOnce()
             val initialSettings = prefsStore.settingsFlow.first()
             repository.ensureDefaultsSeeded(
                 alreadySeeded = initialSettings.defaultsSeeded,
@@ -465,14 +482,39 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     fun prepareNeuralMaiaTraining() {
         neuralStudioJob?.cancel()
         neuralLiveJob?.cancel()
+        // Free the whole inference WebView (session and renderer) before the
+        // memory-heavy trainer starts; it is recreated on the next selection change.
         neuralMaia.close()
+        maiaAvailability.value = MaiaAvailability.IDLE
     }
 
-    fun refreshNeuralMaiaSelection() {
+    /** True when a neural model is selected and has not failed; drives the UI hint. */
+    val maiaAvailability = MutableStateFlow(MaiaAvailability.IDLE)
+
+    private val _maiaStatusLine = MutableStateFlow<String?>(null)
+
+    /** One-line reason shown next to the Maia arrow toggle ("Failed: wasm missing"). */
+    val maiaStatusLine: StateFlow<String?> = _maiaStatusLine.asStateFlow()
+
+    fun refreshNeuralMaiaSelection(forceReload: Boolean = false) {
         neuralStudioJob?.cancel()
         neuralLiveJob?.cancel()
+        neuralMaiaPredictionCache = null
+        neuralPredictionRequestedFen = null
         viewModelScope.launch {
-            if (neuralMaia.selected()) prefsStore.setShowMaiaArrow(true)
+            if (neuralMaia.selected()) {
+                prefsStore.setShowMaiaArrow(true)
+                // Load the network now so the first arrow on the board is not late,
+                // and mirror the page's own state into the UI.
+                neuralMaia.warmUp(force = forceReload) { status ->
+                    maiaAvailability.value = status.availability
+                    _maiaStatusLine.value = status.message.takeIf { status.availability == MaiaAvailability.FAILED }
+                }
+            } else {
+                neuralMaia.unload()
+                maiaAvailability.value = MaiaAvailability.IDLE
+                _maiaStatusLine.value = null
+            }
             evaluateStudioPosition(speakAlert = false)
             val live = _liveState.value
             if (live.boardDetected && live.detectedFen.isNotBlank())
@@ -480,14 +522,22 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    /** Retry a model that previously failed; exposed for the board overlay. */
+    fun retryNeuralMaia() = refreshNeuralMaiaSelection(forceReload = true)
+
     private suspend fun neuralPrediction(
-        pos: ChessPosition, evaluation: EngineEvaluation, perspective: PieceColor, history: List<ChessPosition>
+        pos: ChessPosition,
+        evaluation: EngineEvaluation?,
+        perspective: PieceColor,
+        history: List<ChessPosition>
     ): Triple<ChessMove, String, Float>? {
         if (pos.variant != ChessVariant.STANDARD) {
             _statusBanner.value = "Neural Maia supports standard chess only."
             return null
         }
-        val best = evaluation.pvLines.firstOrNull()?.movesUci?.firstOrNull()?.let { uci ->
+        // Without an engine line (e.g. the board is set to analyse only our own turn)
+        // the helper predicts the side to move directly instead of doing nothing.
+        val best = evaluation?.pvLines?.firstOrNull()?.movesUci?.firstOrNull()?.let { uci ->
             ChessBoardEngine.generateLegalMoves(pos).firstOrNull { it.uci == uci }
         }
         val target = if (!neuralMaia.predictsCurrentPosition() && pos.sideToMove == perspective && best != null) ChessBoardEngine.applyMoveUnchecked(pos, best) else pos
@@ -496,13 +546,112 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             if (frames.firstOrNull() == pos.toFen()) frames.drop(1) else frames
         }
         val frames = (listOf(targetFen) + (if (targetFen != pos.toFen()) listOf(pos.toFen()) else emptyList()) + previous).take(8)
+        val model = neuralMaia.selectedModel()
+        // Reuse an answer that already describes this exact analysis.
+        neuralMaiaPredictionCache?.let { cached ->
+            if (cached.matches(model, targetFen, frames)) {
+                if (cached.prediction != null) return cached.prediction
+                return null
+            }
+        }
         return try {
-            val (uci, confidence) = neuralMaia.predict(targetFen, frames)
-            val move = ChessBoardEngine.generateLegalMoves(target).firstOrNull { it.uci == uci }
-                ?: error("Maia returned an illegal move.")
-            Triple(move, ChessBoardEngine.moveToSan(target, move), confidence.coerceIn(0f, 1f))
+            val prediction = neuralMaia.predict(targetFen, frames)
+            when (prediction) {
+                is MaiaPrediction.Ready -> {
+                    val move = ChessBoardEngine.generateLegalMoves(target).firstOrNull { it.uci == prediction.uci }
+                        ?: error("Maia returned an illegal move.")
+                    val result = Triple(move, ChessBoardEngine.moveToSan(target, move), prediction.confidence.coerceIn(0f, 1f))
+                    neuralMaiaPredictionCache = NeuralPredictionCache(model, pos.toFen(), targetFen, frames, result)
+                    maiaAvailability.value = MaiaAvailability.READY
+                    _maiaStatusLine.value = null
+                    result
+                }
+                is MaiaPrediction.Unavailable -> {
+                    // Allow a later attempt (e.g. after Retry) for this position.
+                    neuralPredictionRequestedFen = null
+                    neuralLivePredictionFen = null
+                    onNeuralMaiaUnavailable(prediction.reason)
+                    neuralMaiaPredictionCache = NeuralPredictionCache(model, pos.toFen(), targetFen, frames, null)
+                    null
+                }
+            }
         } catch (e: CancellationException) { throw e }
-        catch (e: Exception) { _statusBanner.value = "Neural Maia failed: ${e.message ?: "unknown error"}"; null }
+        catch (e: Exception) {
+            onNeuralMaiaUnavailable(e.message ?: "unknown error")
+            null
+        }
+    }
+
+    /**
+     * Every streaming eval update replaces the whole evaluation object. Re-applying the
+     * cached neural arrow keeps the human prediction visible while the engine keeps
+     * deepening, instead of it flickering away on the next partial update.
+     */
+    private fun EngineEvaluation.withCachedNeuralArrow(): EngineEvaluation {
+        val cached = neuralMaiaPredictionCache ?: return this
+        val predicted = cached.prediction ?: return this
+        // Only merge into the evaluation of the board this arrow belongs to; a stale
+        // cache from another position must never leak an arrow onto the wrong board.
+        if (cached.sourceFen != fen) return this
+        if (cached.model != neuralMaia.selectedModel()) return this
+        return copy(
+            maiaPredictionUci = predicted.first.uci,
+            maiaPredictionSan = predicted.second,
+            maiaPredictionSpoken = ChessBoardEngine.sanToSpoken(predicted.second),
+            maiaConfidence = predicted.third
+        )
+    }
+
+    /** Merges a neural arrow into the studio evaluation of one exact position. */
+    private fun attachStudioNeuralPrediction(targetFen: String, predicted: Triple<ChessMove, String, Float>) {
+        _studioState.update { current ->
+            if (current.position.toFen() != targetFen || current.evaluation?.fen != targetFen) current
+            else current.copy(maiaStatusLine = null, evaluation = current.evaluation?.copy(
+                maiaPredictionUci = predicted.first.uci,
+                maiaPredictionSan = predicted.second,
+                maiaPredictionSpoken = ChessBoardEngine.sanToSpoken(predicted.second),
+                maiaConfidence = predicted.third
+            ))
+        }
+    }
+
+    /** Merges a neural arrow into the live evaluation of one exact observed FEN. */
+    private fun attachLiveNeuralPrediction(fen: String, predicted: Triple<ChessMove, String, Float>) {
+        _liveState.update { current ->
+            if (current.detectedFen != fen || current.evaluation?.fen != fen) current
+            else current.copy(maiaStatusLine = null, evaluation = current.evaluation?.copy(
+                maiaPredictionUci = predicted.first.uci,
+                maiaPredictionSan = predicted.second,
+                maiaPredictionSpoken = ChessBoardEngine.sanToSpoken(predicted.second),
+                maiaConfidence = predicted.third
+            ))
+        }
+    }
+
+    /**
+     * Shows the failure once per cause instead of once per evaluation tick, and keeps
+     * the reason where the board overlay can read it.
+     */
+    private fun onNeuralMaiaUnavailable(reason: String) {
+        maiaAvailability.value = MaiaAvailability.FAILED
+        _maiaStatusLine.value = reason
+        _studioState.update { it.copy(maiaStatusLine = reason) }
+        _liveState.update { if (it.boardDetected) it.copy(maiaStatusLine = reason) else it }
+        val message = "Neural Maia unavailable: $reason"
+        if (_statusBanner.value != message) _statusBanner.value = message
+    }
+
+    private data class NeuralPredictionCache(
+        val model: String?,
+        /** Board shown on screen when the prediction was requested. */
+        val sourceFen: String,
+        /** Board Maia analysed (equal to [sourceFen] unless it predicts the reply). */
+        val fen: String,
+        val frames: List<String>,
+        val prediction: Triple<ChessMove, String, Float>?
+    ) {
+        fun matches(model: String?, fen: String, frames: List<String>) =
+            this.model == model && this.fen == fen && this.frames == frames
     }
 
     // The native engines share one UCI session. Submit the bar first and keep it
@@ -510,7 +659,11 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     private val barProfile = EngineProfile(
         id = StockfishProfiles.FULL_ID, name = StockfishProfiles.FULL_NAME,
         kind = EngineKind.NATIVE_STOCKFISH_UCI, multiPv = 1, depth = 0,
-        skillLevel = 20, limitStrength = false, threads = 1, hashMb = 32, moveTimeMs = 2000
+        skillLevel = 20, limitStrength = false,
+        // The bar is a single-PV sanity check; one thread keeps it from stealing the
+        // cores the main analysis needs.
+        threads = 1, hashMb = AcasSettings.defaultEngineBudget().stockfishHashMb.coerceAtMost(64),
+        moveTimeMs = 2000
     )
 
     private fun evaluateStudioBar(pos: ChessPosition, history: List<ChessPosition>) {
@@ -523,7 +676,11 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         studioBarJob = viewModelScope.launch {
             engineCoordinator.evaluatePositionStream(pos, listOf(barProfile), bookHitUci = repository.lookupBookMoveUci(pos.toFen()), positionHistory = history).collect { update ->
                 val eval = update.evaluation
-                if (eval.activeEngineNames.any { it == StockfishProfiles.FULL_NAME || it == "Local rules" }) {
+                // Only accept a completed evaluation: a depth-0 snapshot means no
+                // legal line was produced and must not replace the bar.
+                if (eval.depth > 0 && eval.activeEngineNames.any {
+                        it == StockfishProfiles.FULL_NAME || it == "Local Kotlin search" || it == "Local rules"
+                    }) {
                     _studioState.update { current ->
                         if (current.position.toFen() != target.first || current.position.variant != target.second) current
                         else current.copy(barEvaluation = eval)
@@ -542,7 +699,11 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         liveBarJob = viewModelScope.launch {
             engineCoordinator.evaluatePositionStream(pos, listOf(barProfile), positionHistory = history).collect { update ->
                 val eval = update.evaluation
-                if (eval.activeEngineNames.any { it == StockfishProfiles.FULL_NAME || it == "Local rules" }) {
+                // Only accept a completed evaluation: a depth-0 snapshot means no
+                // legal line was produced and must not replace the bar.
+                if (eval.depth > 0 && eval.activeEngineNames.any {
+                        it == StockfishProfiles.FULL_NAME || it == "Local Kotlin search" || it == "Local rules"
+                    }) {
                     _liveState.update { current ->
                         if (current.detectedFen != target) current else current.copy(barEvaluation = eval)
                     }
@@ -638,6 +799,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
 
         liveEvalJob?.cancel()
         neuralLiveJob?.cancel()
+        // A new observed board is a new question for the neural helper.
+        neuralLivePredictionFen = null
         liveEvalJob = viewModelScope.launch {
             val s = settings.value
             val pos = ChessBoardEngine.fromFen(fen, ChessVariant.STANDARD)
@@ -665,6 +828,18 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
 
             evaluateLiveBar(pos, historySnapshot)
             if (s.onlyCalculateOwnTurn && pos.sideToMove != perspective && !s.showPremoveArrow) {
+                // The engine deliberately does not run on the opponent's turn, but the
+                // human reply is exactly what Maia is good at there, so ask it on its own.
+                if (neuralMaia.selected()) {
+                    neuralLivePredictionFen = fen
+                    neuralLiveJob = viewModelScope.launch {
+                        // No engine line exists in this mode, so Maia predicts the
+                        // human move for the side to move.
+                        val predicted = neuralPrediction(pos, evaluation = null, perspective, historySnapshot)
+                            ?: return@launch
+                        attachLiveNeuralPrediction(fen, predicted)
+                    }
+                }
                 _liveState.update { it.copy(isEvaluating = false) }
                 return@launch
             }
@@ -672,7 +847,9 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             var finalEval: EngineEvaluation? = null
             engineCoordinator.evaluatePositionStream(
                 pos = pos,
-                profiles = if (neuralMaia.selected()) s.engineProfiles.filterNot { it.kind == EngineKind.MAIA_HUMAN } else s.engineProfiles,
+                // Never add the heuristic predictor here: it would compute a second
+                // human guess inside the search while the neural helper runs beside it.
+                profiles = s.engineProfiles.filterNot { it.kind == EngineKind.MAIA_HUMAN },
                 maiaConfig = activeMaiaConfig(),
                 bookHitUci = bookHit,
                 perspective = perspective,
@@ -683,9 +860,21 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             ).collect { update ->
                 if (_liveState.value.detectedFen != fen) return@collect
                 val eval = update.evaluation
+                // The neural reply is requested beside the running search, not after it.
+                // A Maia failure is not allowed to abort the engine flow below.
+                if (neuralMaia.selected() && neuralLiveJob?.isActive != true && neuralLivePredictionFen != fen &&
+                    update.evaluation.pvLines.isNotEmpty()
+                ) {
+                    neuralLivePredictionFen = fen
+                    neuralLiveJob = viewModelScope.launch {
+                        val predicted = neuralPrediction(pos, update.evaluation, perspective, historySnapshot)
+                            ?: return@launch
+                        attachLiveNeuralPrediction(fen, predicted)
+                    }
+                }
                 _liveState.update {
                     if (it.detectedFen != fen) it
-                    else it.copy(evaluation = eval, isEvaluating = !update.isFinal)
+                    else it.copy(evaluation = eval.withCachedNeuralArrow(), isEvaluating = !update.isFinal)
                 }
                 if (update.isFinal) {
                     finalEval = eval
@@ -694,16 +883,12 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
 
             val eval = finalEval ?: return@launch
             if (_liveState.value.detectedFen != fen) return@launch
-            neuralLiveJob?.cancel()
-            if (neuralMaia.selected()) {
+            if (neuralMaia.selected() && neuralLivePredictionFen != fen) {
+                neuralLivePredictionFen = fen
+                neuralLiveJob?.cancel()
                 neuralLiveJob = viewModelScope.launch {
                     val predicted = neuralPrediction(pos, eval, perspective, historySnapshot) ?: return@launch
-                    _liveState.update { current ->
-                        if (current.detectedFen != fen || current.evaluation?.fen != fen) current
-                        else current.copy(evaluation = current.evaluation?.copy(
-                            maiaPredictionUci = predicted.first.uci, maiaPredictionSan = predicted.second,
-                            maiaPredictionSpoken = ChessBoardEngine.sanToSpoken(predicted.second), maiaConfidence = predicted.third))
-                    }
+                    attachLiveNeuralPrediction(fen, predicted)
                 }
             }
 
@@ -1407,7 +1592,10 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 else -> PieceColor.WHITE
             }
             evaluateStudioBar(pos, stSnapshot.positionHistory)
-            val profiles = if (neuralMaia.selected()) s.engineProfiles.filterNot { it.kind == EngineKind.MAIA_HUMAN } else s.engineProfiles
+            // The neural helper is the human-style predictor. Leaving the heuristic
+            // profile enabled as well made two different "human" arrows fight for the
+            // same overlay slot, so it is always excluded here.
+            val profiles = s.engineProfiles.filterNot { it.kind == EngineKind.MAIA_HUMAN }
             // A fast move may arrive while the previous position is still being searched.
             // Obtain a completed before-evaluation instead of inventing a zero baseline.
             val before = if (moverColor != null && beforePosition != null) {
@@ -1430,10 +1618,23 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 positionHistory = stSnapshot.positionHistory
             ).collect { update ->
                 if (_studioState.value.position.toFen() != targetFen) return@collect
+                // Ask Maia for an arrow as soon as the engine has one line, so the
+                // neural helper runs beside the deepening search (A.C.A.S-style flow)
+                // instead of only after it finishes.
+                if (neuralStudioJob?.isActive != true && update.evaluation.pvLines.isNotEmpty() &&
+                    neuralPredictionRequestedFen != targetFen
+                ) {
+                    neuralPredictionRequestedFen = targetFen
+                    neuralStudioJob = viewModelScope.launch {
+                        val predicted = neuralPrediction(pos, update.evaluation, perspective, stSnapshot.positionHistory)
+                            ?: return@launch
+                        attachStudioNeuralPrediction(targetFen, predicted)
+                    }
+                }
                 if (!update.isFinal) {
                     _studioState.update { current ->
                         if (current.position.toFen() != targetFen) current
-                        else current.copy(evaluation = update.evaluation)
+                        else current.copy(evaluation = update.evaluation.withCachedNeuralArrow())
                     }
                 } else {
                     finalEval = update.evaluation
@@ -1486,18 +1687,9 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 )
             }
 
-            neuralStudioJob?.cancel()
-            if (neuralMaia.selected()) {
-                neuralStudioJob = viewModelScope.launch {
-                    val predicted = neuralPrediction(pos, eval, perspective, stSnapshot.positionHistory) ?: return@launch
-                    _studioState.update { current ->
-                        if (current.position.toFen() != targetFen || current.evaluation?.fen != targetFen) current
-                        else current.copy(evaluation = current.evaluation?.copy(
-                            maiaPredictionUci = predicted.first.uci, maiaPredictionSan = predicted.second,
-                            maiaPredictionSpoken = ChessBoardEngine.sanToSpoken(predicted.second), maiaConfidence = predicted.third))
-                    }
-                }
-            }
+            // Streaming, AI-style flow: the neural arrow was requested as soon as the
+            // first eval line arrived and is merged into every later snapshot by
+            // withCachedNeuralArrow(), so it never blocks or delays the engine.
 
             // In Coach Match, hold the bot turn if we flagged a blunder/mistake so the user can tap Retry!
             if (triggerBotAfterEvalIfClean && retryMsg == null) {
@@ -1956,6 +2148,14 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
 
     fun updateEngineProfile(updated: EngineProfile) {
         viewModelScope.launch { prefsStore.updateEngineProfile(updated) }
+    }
+
+    /** Re-reads this phone's RAM/heap/cores and re-applies it to every profile. */
+    fun resetEngineBudgetToDevice() {
+        viewModelScope.launch {
+            prefsStore.resetEngineBudgetToDevice()
+            _statusBanner.value = "Engine budget reset to this device's limits."
+        }
     }
 
     fun updateLlmAdvancedConfig(config: LlmAdvancedConfig) {

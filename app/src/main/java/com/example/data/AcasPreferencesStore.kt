@@ -290,6 +290,13 @@ data class AcasSettings(
     val activeLfm3ModelPath: String = "",
     val activeSherpaVoicePath: String = "",
     val engineProfiles: List<EngineProfile> = defaultEngineProfiles(),
+    /** Detected once at startup from RAM/heap/cores; see [EngineBudget]. */
+    val engineBudget: EngineBudget = EngineBudget.compute(
+        totalRamMb = 0L,
+        memoryClassMb = 192,
+        lowRamDevice = false,
+        cpuCount = Runtime.getRuntime().availableProcessors()
+    ),
     val llmAdvanced: LlmAdvancedConfig = LlmAdvancedConfig(),
     val voiceAdvanced: VoiceAdvancedConfig = VoiceAdvancedConfig(),
     val engineBoardTweaks: EngineBoardTweaksConfig = EngineBoardTweaksConfig(),
@@ -301,7 +308,14 @@ data class AcasSettings(
     val puzzleBestStreak: Int = 0
 ) {
     companion object {
-        fun defaultEngineProfiles(): List<EngineProfile> = listOf(
+        /**
+         * CPU-only fallback used where no Context is available (tests, pure defaults).
+         * [AcasPreferencesStore] replaces it with [EngineBudget.detect] at startup.
+         */
+        fun defaultEngineBudget(): EngineBudget =
+            EngineBudget.compute(0L, 192, false, Runtime.getRuntime().availableProcessors())
+
+        fun defaultEngineProfiles(budget: EngineBudget = defaultEngineBudget()): List<EngineProfile> = listOf(
             EngineProfile(
                 id = "stockfish_arm64",
                 name = "Stockfish 19 Full (local)",
@@ -312,9 +326,9 @@ data class AcasSettings(
                 skillLevel = 20,
                 limitStrength = false,
                 uciElo = 3600,
-                threads = 4,
-                hashMb = 256,
-                moveTimeMs = 1800
+                threads = budget.stockfishThreads,
+                hashMb = budget.stockfishHashMb,
+                moveTimeMs = budget.stockfishMoveTimeMs
             ),
             EngineProfile(
                 id = "stockfish_19_lite",
@@ -325,9 +339,9 @@ data class AcasSettings(
                 depth = 12,
                 skillLevel = 20,
                 limitStrength = false,
-                threads = 2,
-                hashMb = 64,
-                moveTimeMs = 1800
+                threads = budget.liteThreads,
+                hashMb = budget.liteHashMb,
+                moveTimeMs = budget.liteMoveTimeMs
             ),
             EngineProfile(
                 id = "maia_human",
@@ -353,8 +367,8 @@ data class AcasSettings(
                 skillLevel = 20,
                 limitStrength = false,
                 uciElo = 2200,
-                threads = 2,
-                hashMb = 64,
+                threads = budget.kotlinThreads,
+                hashMb = budget.kotlinHashMb,
                 moveTimeMs = 450
             ),
             EngineProfile(
@@ -367,8 +381,8 @@ data class AcasSettings(
                 skillLevel = 20,
                 limitStrength = false,
                 uciElo = 2800,
-                threads = 4,
-                hashMb = 256,
+                threads = budget.stockfishThreads,
+                hashMb = budget.stockfishHashMb,
                 moveTimeMs = 600,
                 wsUrl = ""
             ),
@@ -390,7 +404,7 @@ data class AcasSettings(
                 limitStrength = false,
                 uciElo = 1900,
                 threads = 1,
-                hashMb = 32,
+                hashMb = budget.liteHashMb,
                 moveTimeMs = 350
             )
         )
@@ -441,6 +455,8 @@ class AcasPreferencesStore(private val context: Context) {
         val LFM3_PATH = stringPreferencesKey("lfm3_model_path")
         val SHERPA_PATH = stringPreferencesKey("sherpa_voice_path")
         val ENGINE_PROFILES_JSON = stringPreferencesKey("engine_profiles_json")
+        val ENGINE_BUDGET_JSON = stringPreferencesKey("engine_budget_json")
+        val BUDGET_ADOPTED = booleanPreferencesKey("engine_budget_adopted")
         val LLM_ADVANCED_JSON = stringPreferencesKey("llm_advanced_json")
         val VOICE_ADVANCED_JSON = stringPreferencesKey("voice_advanced_json")
         val ENGINE_BOARD_TWEAKS_JSON = stringPreferencesKey("engine_board_tweaks_json")
@@ -457,6 +473,8 @@ class AcasPreferencesStore(private val context: Context) {
             if (err is IOException) emit(emptyPreferences()) else throw err
         }
         .map { p ->
+        // Parsed once per emission: both the budget field and the profile fallbacks use it.
+        val storedBudget = parseEngineBudget(p[Keys.ENGINE_BUDGET_JSON])
         AcasSettings(
             fairPlayAccepted = p[Keys.FAIR_PLAY] ?: false,
             defaultsSeeded = p[Keys.DEFAULTS_SEEDED] ?: false,
@@ -501,7 +519,8 @@ class AcasPreferencesStore(private val context: Context) {
             selectedVoiceEngine = p[Keys.VOICE_ENGINE] ?: "auto_fallback",
             activeLfm3ModelPath = p[Keys.LFM3_PATH] ?: "",
             activeSherpaVoicePath = p[Keys.SHERPA_PATH] ?: "",
-            engineProfiles = parseEngineProfiles(p[Keys.ENGINE_PROFILES_JSON]),
+            engineBudget = storedBudget,
+            engineProfiles = parseEngineProfiles(p[Keys.ENGINE_PROFILES_JSON], storedBudget),
             llmAdvanced = LlmAdvancedConfig.fromJson(p[Keys.LLM_ADVANCED_JSON]),
             voiceAdvanced = VoiceAdvancedConfig.fromJson(p[Keys.VOICE_ADVANCED_JSON]),
             engineBoardTweaks = EngineBoardTweaksConfig.fromJson(p[Keys.ENGINE_BOARD_TWEAKS_JSON]),
@@ -516,6 +535,7 @@ class AcasPreferencesStore(private val context: Context) {
 
     suspend fun acceptFairPlay() { context.acasDataStore.edit { it[Keys.FAIR_PLAY] = true } }
     suspend fun markDefaultsSeeded() { context.acasDataStore.edit { it[Keys.DEFAULTS_SEEDED] = true } }
+
     suspend fun setGhostMode(enabled: Boolean) { context.acasDataStore.edit { it[Keys.GHOST_MODE] = enabled } }
     suspend fun setAutoSpeak(enabled: Boolean) { context.acasDataStore.edit { it[Keys.AUTO_SPEAK] = enabled } }
     suspend fun setShowHeatmap(enabled: Boolean) { context.acasDataStore.edit { it[Keys.SHOW_HEATMAP] = enabled } }
@@ -742,6 +762,15 @@ class AcasPreferencesStore(private val context: Context) {
         }
     }
 
+    private fun serializeEngineBudget(budget: EngineBudget): String = JSONObject().apply {
+        put("stockfishThreads", budget.stockfishThreads); put("stockfishHashMb", budget.stockfishHashMb)
+        put("stockfishMoveTimeMs", budget.stockfishMoveTimeMs)
+        put("liteThreads", budget.liteThreads); put("liteHashMb", budget.liteHashMb)
+        put("liteMoveTimeMs", budget.liteMoveTimeMs)
+        put("kotlinThreads", budget.kotlinThreads); put("kotlinHashMb", budget.kotlinHashMb)
+        put("kotlinMoveTimeMs", budget.kotlinMoveTimeMs)
+    }.toString()
+
     private fun serializeEngineProfiles(profiles: List<EngineProfile>): String {
         val arr = JSONArray()
         for (p in profiles) {
@@ -767,8 +796,58 @@ class AcasPreferencesStore(private val context: Context) {
         return arr.toString()
     }
 
-    private fun parseEngineProfiles(json: String?): List<EngineProfile> {
-        if (json.isNullOrBlank()) return AcasSettings.defaultEngineProfiles()
+    /** The budget the profiles were written with; falls back to this device's own limits. */
+    private fun parseEngineBudget(json: String?): EngineBudget {
+        val fresh = AcasSettings.defaultEngineBudget()
+        if (json.isNullOrBlank()) return fresh
+        return try {
+            val o = JSONObject(json)
+            EngineBudget(
+                stockfishThreads = o.optInt("stockfishThreads", fresh.stockfishThreads).coerceIn(EngineBudget.MIN_THREADS, EngineBudget.MAX_THREADS),
+                stockfishHashMb = o.optInt("stockfishHashMb", fresh.stockfishHashMb).coerceIn(8, 512),
+                stockfishMoveTimeMs = o.optInt("stockfishMoveTimeMs", fresh.stockfishMoveTimeMs).coerceIn(150, 15_000),
+                liteThreads = o.optInt("liteThreads", fresh.liteThreads).coerceIn(EngineBudget.MIN_THREADS, EngineBudget.MAX_THREADS),
+                liteHashMb = o.optInt("liteHashMb", fresh.liteHashMb).coerceIn(8, 512),
+                liteMoveTimeMs = o.optInt("liteMoveTimeMs", fresh.liteMoveTimeMs).coerceIn(150, 15_000),
+                kotlinThreads = o.optInt("kotlinThreads", fresh.kotlinThreads).coerceIn(EngineBudget.MIN_THREADS, EngineBudget.MAX_THREADS),
+                kotlinHashMb = o.optInt("kotlinHashMb", fresh.kotlinHashMb).coerceIn(8, 512),
+                kotlinMoveTimeMs = o.optInt("kotlinMoveTimeMs", fresh.kotlinMoveTimeMs).coerceIn(150, 15_000)
+            )
+        } catch (_: Exception) {
+            fresh
+        }
+    }
+
+    /**
+     * Adopts the device's auto budget once. Existing installs kept the old fixed
+     * 4-thread / 256 MB defaults because they were only ever stored as profiles, so
+     * those exact values are treated as "still on the old default" and replaced.
+     */
+    suspend fun adoptDeviceBudgetOnce(budget: EngineBudget = EngineBudget.detect(context)) {
+        val seeded = context.acasDataStore.data.catch { emit(emptyPreferences()) }.first()[Keys.BUDGET_ADOPTED] ?: false
+        if (seeded) return
+        context.acasDataStore.edit { prefs ->
+            val existing = parseEngineProfiles(prefs[Keys.ENGINE_PROFILES_JSON], budget)
+            if (existing.isNotEmpty()) {
+                prefs[Keys.ENGINE_PROFILES_JSON] = serializeEngineProfiles(budget.rebase(existing))
+            }
+            prefs[Keys.ENGINE_BUDGET_JSON] = serializeEngineBudget(budget)
+            prefs[Keys.BUDGET_ADOPTED] = true
+        }
+    }
+
+    suspend fun resetEngineBudgetToDevice() {
+        val budget = EngineBudget.detect(context)
+        context.acasDataStore.edit { prefs ->
+            val existing = parseEngineProfiles(prefs[Keys.ENGINE_PROFILES_JSON], budget)
+            prefs[Keys.ENGINE_PROFILES_JSON] = serializeEngineProfiles(budget.rebase(existing, force = true))
+            prefs[Keys.ENGINE_BUDGET_JSON] = serializeEngineBudget(budget)
+            prefs[Keys.BUDGET_ADOPTED] = true
+        }
+    }
+
+    private fun parseEngineProfiles(json: String?, budget: EngineBudget = EngineBudget.detect(context)): List<EngineProfile> {
+        if (json.isNullOrBlank()) return AcasSettings.defaultEngineProfiles(budget)
         return try {
             val arr = JSONArray(json)
             val list = mutableListOf<EngineProfile>()
@@ -810,18 +889,18 @@ class AcasPreferencesStore(private val context: Context) {
                     )
                 )
             }
-            if (list.isEmpty()) return AcasSettings.defaultEngineProfiles()
+            if (list.isEmpty()) return AcasSettings.defaultEngineProfiles(budget)
             // Add Lite to existing installations without changing their enabled engine.
             if (list.none { it.id == "stockfish_19_lite" }) {
-                list.add(AcasSettings.defaultEngineProfiles().first { it.id == "stockfish_19_lite" })
+                list.add(AcasSettings.defaultEngineProfiles(budget).first { it.id == "stockfish_19_lite" })
             }
             // Existing installs predate the optional cloud profile.
             if (list.none { it.kind == EngineKind.LICHESS_CLOUD }) {
-                list.add(AcasSettings.defaultEngineProfiles().first { it.kind == EngineKind.LICHESS_CLOUD })
+                list.add(AcasSettings.defaultEngineProfiles(budget).first { it.kind == EngineKind.LICHESS_CLOUD })
             }
             list
         } catch (_: Exception) {
-            AcasSettings.defaultEngineProfiles()
+            AcasSettings.defaultEngineProfiles(budget)
         }
     }
 }

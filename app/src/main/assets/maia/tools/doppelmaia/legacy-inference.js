@@ -6,7 +6,7 @@ export class LegacyMaia {
         this.initialization = new Promise((resolve, reject) => { this.resolveInit=resolve; this.rejectInit=reject; });
         this.initialization.catch(() => {});
         this.worker.onmessage = ({data}) => {
-            if(data.type === 'ready') this.resolveInit();
+            if(data.type === 'ready') { this.ready = true; this.resolveInit(); }
             if(data.type === 'error') {
                 const error = new Error(data.message);
                 if(data.id === undefined) this.rejectInit(error);
