@@ -661,10 +661,14 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         kind = EngineKind.NATIVE_STOCKFISH_UCI, multiPv = 1, depth = 0,
         skillLevel = 20, limitStrength = false,
         // The bar is a single-PV sanity check; one thread keeps it from stealing the
-        // cores the main analysis needs.
+        // cores the main analysis needs. Read from the device budget so "Re-detect"
+        // is reflected here too instead of always using the CPU-only fallback.
         threads = 1, hashMb = AcasSettings.defaultEngineBudget().stockfishHashMb.coerceAtMost(64),
         moveTimeMs = 2000
     )
+
+    /** Hash size for [barProfile], taken from the real device budget when it has loaded. */
+    private fun barHashMb(): Int = settings.value.engineBudget.stockfishHashMb.coerceAtMost(64)
 
     private fun evaluateStudioBar(pos: ChessPosition, history: List<ChessPosition>) {
         val target = pos.toFen() to pos.variant
@@ -674,7 +678,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         _studioState.update { it.copy(barEvaluation = null) }
         if (pos.variant !in setOf(ChessVariant.STANDARD, ChessVariant.CHESS960)) return
         studioBarJob = viewModelScope.launch {
-            engineCoordinator.evaluatePositionStream(pos, listOf(barProfile), bookHitUci = repository.lookupBookMoveUci(pos.toFen()), positionHistory = history).collect { update ->
+            engineCoordinator.evaluatePositionStream(pos, listOf(barProfile.copy(hashMb = barHashMb())), bookHitUci = repository.lookupBookMoveUci(pos.toFen()), positionHistory = history).collect { update ->
                 val eval = update.evaluation
                 // Only accept a completed evaluation: a depth-0 snapshot means no
                 // legal line was produced and must not replace the bar.
@@ -697,7 +701,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         liveBarTarget = target
         _liveState.update { it.copy(barEvaluation = null) }
         liveBarJob = viewModelScope.launch {
-            engineCoordinator.evaluatePositionStream(pos, listOf(barProfile), positionHistory = history).collect { update ->
+            engineCoordinator.evaluatePositionStream(pos, listOf(barProfile.copy(hashMb = barHashMb())), positionHistory = history).collect { update ->
                 val eval = update.evaluation
                 // Only accept a completed evaluation: a depth-0 snapshot means no
                 // legal line was produced and must not replace the bar.
@@ -772,12 +776,48 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun onWebViewBoardState(fen: String, orientationChar: String, host: String) {
+        // Everything here originates in third-party site JavaScript, so it is checked
+        // before it reaches the engine. A board with the wrong rank/file count would
+        // otherwise be parsed into a nonsense position (wrong castling rights, a
+        // "king" made of empties) and searched for the full move budget on every tick.
+        if (!isStructurallyValidFen(fen)) return
         val orientWhite = orientationChar != "b"
         val prevFen = _liveState.value.detectedFen
         if (fen == prevFen && _liveState.value.orientationWhite == orientWhite && _liveState.value.boardDetected) {
             return
         }
-        evaluateLiveFen(fen, orientWhite, host, speakAlert = settings.value.autoSpeakCoach)
+        evaluateLiveFen(fen, orientWhite, host.take(120), speakAlert = settings.value.autoSpeakCoach)
+    }
+
+    /**
+     * Cheap shape check for a board FEN: eight ranks, at most eight files each, a
+     * side-to-move field, and the two kings the rest of the engine assumes exist.
+     * Not a legality check — [ChessBoardEngine.generateLegalMoves] still decides that.
+     */
+    private fun isStructurallyValidFen(fen: String): Boolean {
+        if (fen.length !in 5..512) return false
+        val parts = fen.trim().split(' ')
+        if (parts.size < 2 || parts.size > 8) return false
+        val rows = parts[0].substringBefore('[').split('/')
+        if (rows.size != 8) return false
+        var whiteKings = 0
+        var blackKings = 0
+        for (row in rows) {
+            var files = 0
+            for (ch in row) {
+                when {
+                    ch in '1'..'8' -> files += ch - '0'
+                    ch == 'K' -> { whiteKings++; files++ }
+                    ch == 'k' -> { blackKings++; files++ }
+                    ch in "PNBRQpnbrq" -> files++
+                    ch == '~' -> Unit
+                    else -> return false
+                }
+            }
+            if (files != 8) return false
+        }
+        if (whiteKings != 1 || blackKings != 1) return false
+        return parts[1] == "w" || parts[1] == "b"
     }
 
     fun evaluateLiveFen(
@@ -895,7 +935,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             liveBarJob?.join()
             if (_liveState.value.detectedFen != fen) return@launch
             val coachEval = _liveState.value.barEvaluation?.takeIf { it.fen == fen }
-                ?: engineCoordinator.evaluatePosition(pos = pos, profiles = listOf(barProfile),
+                ?: engineCoordinator.evaluatePosition(pos = pos, profiles = listOf(barProfile.copy(hashMb = barHashMb())),
                     bookHitUci = bookHit, perspective = perspective, positionHistory = historySnapshot)
             if (_liveState.value.detectedFen != fen) return@launch
             val payload = buildCoachPayload(
@@ -1600,7 +1640,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             // Obtain a completed before-evaluation instead of inventing a zero baseline.
             val before = if (moverColor != null && beforePosition != null) {
                 beforeEvaluation ?: engineCoordinator.evaluatePosition(
-                    pos = beforePosition, profiles = listOf(barProfile),
+                    pos = beforePosition, profiles = listOf(barProfile.copy(hashMb = barHashMb())),
                     bookHitUci = repository.lookupBookMoveUci(beforePosition.toFen()),
                     perspective = perspective, positionHistory = beforeHistory
                 )
@@ -1650,7 +1690,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             studioBarJob?.join()
             if (_studioState.value.position.toFen() != targetFen) return@launch
             val coachEval = _studioState.value.barEvaluation?.takeIf { it.fen == targetFen && it.variant == pos.variant }
-                ?: engineCoordinator.evaluatePosition(pos = pos, profiles = listOf(barProfile),
+                ?: engineCoordinator.evaluatePosition(pos = pos, profiles = listOf(barProfile.copy(hashMb = barHashMb())),
                     bookHitUci = bookHit, perspective = perspective, positionHistory = stSnapshot.positionHistory)
             if (_studioState.value.position.toFen() != targetFen) return@launch
             val quality = if (moverColor != null && playedMoveUci != null) {
@@ -1680,7 +1720,13 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 } else current.moveHistory
 
                 current.copy(
-                    evaluation = eval.copy(lastMoveQuality = quality),
+                    // The final snapshot replaces the whole evaluation, so the neural
+                    // arrow has to be merged again here. Without this, a prediction
+                    // that finished before the last search depth was dropped the
+                    // moment analysis completed (the arrow vanished ~1 s after
+                    // appearing). `attachStudioNeuralPrediction` covers the reverse
+                    // order, when Maia answers after the final snapshot.
+                    evaluation = eval.withCachedNeuralArrow().copy(lastMoveQuality = quality),
                     moveHistory = updatedHistory,
                     isEvaluating = false,
                     coachRetryPrompt = retryMsg ?: current.coachRetryPrompt
@@ -2531,7 +2577,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 if (!isActive) break
                 val eval = engineCoordinator.evaluatePosition(
                     pos = pos,
-                    profiles = listOf(barProfile),
+                    profiles = listOf(barProfile.copy(hashMb = barHashMb())),
                     maiaConfig = maiaCfg
                 )
                 val bestUci = eval.pvLines.firstOrNull()?.movesUci?.firstOrNull()
@@ -2719,24 +2765,27 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun onWebViewGameFinished(payloadJson: String) {
+        // Page-provided JSON: bound the payload and the move list before parsing so a
+        // broken or hostile page cannot hand the review importer an unbounded game.
+        if (payloadJson.length !in 2..200_000) return
         val parsed = runCatching {
             val obj = JSONObject(payloadJson)
             val arr = obj.optJSONArray("moves")
             val moves = mutableListOf<String>()
             if (arr != null) {
-                for (i in 0 until arr.length()) {
-                    val m = arr.optString(i).trim()
+                for (i in 0 until minOf(arr.length(), 1000)) {
+                    val m = arr.optString(i).trim().take(12)
                     if (m.isNotEmpty()) moves.add(m)
                 }
             }
             if (moves.size < 2) return@runCatching null
             LiveFinishedGameBanner(
-                result = obj.optString("result", "*").ifBlank { "*" },
-                reason = obj.optString("reason", ""),
-                site = obj.optString("site", "chess.com"),
-                url = obj.optString("url", ""),
-                whiteName = obj.optString("white", "White").ifBlank { "White" },
-                blackName = obj.optString("black", "Black").ifBlank { "Black" },
+                result = obj.optString("result", "*").ifBlank { "*" }.take(8),
+                reason = obj.optString("reason", "").take(80),
+                site = obj.optString("site", "chess.com").take(40),
+                url = obj.optString("url", "").take(300),
+                whiteName = obj.optString("white", "White").ifBlank { "White" }.take(48),
+                blackName = obj.optString("black", "Black").ifBlank { "Black" }.take(48),
                 movesSan = moves
             )
         }.getOrNull() ?: return
