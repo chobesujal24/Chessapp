@@ -675,13 +675,16 @@ private fun EngineProfileCard(
                     )
                 }
                 if (profile.limitStrength) {
+                    val minElo = if (profile.kind == EngineKind.NATIVE_STOCKFISH_UCI) 1320 else 800
+                    val maxElo = if (profile.kind == EngineKind.NATIVE_STOCKFISH_UCI) 3190 else 3200
+                    val effectiveElo = profile.uciElo.coerceIn(minElo, maxElo)
                     NeumorphicSliderRow(
                         label = "UCI_Elo",
-                        valueText = "${profile.uciElo} ELO",
-                        value = profile.uciElo.toFloat(),
-                        range = 1000f..3600f,
-                        steps = 25,
-                        onValueChange = { onUpdate(profile.copy(uciElo = ((it / 100f).roundToInt() * 100).coerceIn(1000, 3600))) }
+                        valueText = "$effectiveElo ELO",
+                        value = effectiveElo.toFloat(),
+                        range = minElo.toFloat()..maxElo.toFloat(),
+                        steps = 0,
+                        onValueChange = { onUpdate(profile.copy(uciElo = it.roundToInt().coerceIn(minElo, maxElo))) }
                     )
                 }
                 if (profile.kind == EngineKind.NATIVE_STOCKFISH_UCI || profile.kind == EngineKind.EXTERNAL_WS) {
