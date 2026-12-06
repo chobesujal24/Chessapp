@@ -32,7 +32,7 @@ jobs:
         run: |
           set +e
           set -o pipefail
-          ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8" -Dorg.gradle.parallel=false :app:assembleDebug :app:testDebugUnitTest 2>&1 | tee "$RUNNER_TEMP/android-build.log"
+          ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8" -Dorg.gradle.parallel=false :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest 2>&1 | tee "$RUNNER_TEMP/android-build.log"
           result=${PIPESTATUS[0]}
           if (( result != 0 )); then
             echo "::error::Gradle process exited with status $result"

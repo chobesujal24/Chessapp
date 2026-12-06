@@ -137,7 +137,7 @@ internal class NativeStockfishClient(private val context: Context?) {
                 session?.shutdown(); session = null
             } finally {
                 active.set(null)
-                close()
+                channel.close()
             }
         }
         awaitClose {

@@ -1,0 +1,34 @@
+package com.example.chess
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+
+/** Run on actual supported Android devices; a Kotlin fallback must not pass this test. */
+@RunWith(AndroidJUnit4::class)
+class StockfishDeviceTest {
+    @Test fun bothFlavoursReturnNativeMultipvAndCanBeSwitched() = runBlocking {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val coordinator = MultiEngineCoordinator(context)
+        try {
+            val start = ChessBoardEngine.initialPosition(ChessVariant.STANDARD)
+            for ((id, expected) in listOf("stockfish_arm64" to "Stockfish 19 Full (local)",
+                    "stockfish_19_lite" to "Stockfish 19 Lite (local)",
+                    "stockfish_arm64" to "Stockfish 19 Full (local)")) {
+                val profile = EngineProfile(id, expected, EngineKind.NATIVE_STOCKFISH_UCI,
+                    enabled = true, multiPv = 2, depth = 5, threads = 1, hashMb = 16, moveTimeMs = 5000)
+                val final = withTimeout(180_000) { coordinator.evaluatePositionStream(start, listOf(profile)).toList().last() }
+                assertTrue(final.isFinal)
+                assertEquals(listOf(expected), final.evaluation.activeEngineNames)
+                assertTrue(final.evaluation.pvLines.isNotEmpty())
+                assertTrue(ChessBoardEngine.generateLegalMoves(start).any { it.uci == final.evaluation.pvLines.first().movesUci.first() })
+            }
+        } finally { coordinator.close() }
+    }
+}
