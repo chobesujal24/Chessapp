@@ -2499,42 +2499,45 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         val clean = rawUsername.trim()
         chessComFetchJob?.cancel()
         _chessComSyncState.update {
-            it.copy(username = clean, isLoading = true, errorMessage = null)
+            it.copy(username = clean, isLoading = true, errorMessage = null, games = emptyList())
         }
         chessComFetchJob = viewModelScope.launch {
-            if (clean.isNotEmpty()) {
-                prefsStore.setChessComUsername(clean)
-            }
             val result = chessComApi.fetchRecentGames(clean)
             result.fold(
                 onSuccess = { list ->
+                    // Persist only after a valid, successful account lookup, including empty accounts.
+                    prefsStore.setChessComUsername(clean)
                     _chessComSyncState.update {
-                        it.copy(
-                            username = clean,
-                            isLoading = false,
-                            errorMessage = if (list.isEmpty()) "No recent standard games found for \"$clean\"." else null,
-                            games = list,
-                            lastSyncedEpochMs = System.currentTimeMillis()
-                        )
+                        it.copy(username = clean, isLoading = false,
+                            errorMessage = if (list.isEmpty()) "No recent supported games found for $clean." else null,
+                            games = list, lastSyncedEpochMs = System.currentTimeMillis())
                     }
                 },
                 onFailure = { err ->
                     _chessComSyncState.update {
-                        it.copy(
-                            username = clean,
-                            isLoading = false,
-                            errorMessage = err.message ?: "Unable to fetch games from Chess.com."
-                        )
+                        it.copy(username = clean, isLoading = false,
+                            errorMessage = err.message ?: "Unable to fetch games from Chess.com.", games = emptyList())
                     }
                 }
             )
         }
     }
 
+    fun forgetChessComUsername() {
+        chessComFetchJob?.cancel()
+        _chessComSyncState.value = ChessComSyncUiState()
+        viewModelScope.launch { prefsStore.setChessComUsername("") }
+    }
+
     fun importChessComGameForReview(summary: ChessComGameSummary) {
-        val parsed = PgnParser.parsePgn(summary.pgn, summary.url)
+        val parsed = PgnParser.parsePgn(summary.pgn, summary.url, strict = true)
         if (parsed == null || parsed.plies.isEmpty()) {
             _statusBanner.value = "Could not parse PGN for this Chess.com game."
+            return
+        }
+        if (summary.rules == "chess960" && (parsed.variant != ChessVariant.CHESS960 ||
+                !Regex("""(?im)^\s*\[FEN\s+"[^"]+"\s*]""").containsMatchIn(summary.pgn))) {
+            _statusBanner.value = "Chess960 game is missing its starting-position metadata; cannot safely review it."
             return
         }
         val activeUser = _chessComSyncState.value.username.ifBlank { settings.value.chessComUsername }
@@ -2545,6 +2548,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             whiteElo = summary.whiteRating.takeIf { it > 0 } ?: parsed.whiteElo,
             blackElo = summary.blackRating.takeIf { it > 0 } ?: parsed.blackElo,
             timeControl = summary.timeControlDisplay.ifBlank { parsed.timeControl },
+            sourceWhiteAccuracy = summary.whiteAccuracy?.takeIf { it.isFinite() && it in 0.0..100.0 },
+            sourceBlackAccuracy = summary.blackAccuracy?.takeIf { it.isFinite() && it in 0.0..100.0 },
             site = "Chess.com"
         )
         _boardWorkspaceMode.value = BoardWorkspaceMode.REVIEW
@@ -2552,7 +2557,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun importRawPgnForReview(rawPgn: String): Boolean {
-        val parsed = PgnParser.parsePgn(rawPgn)
+        val parsed = PgnParser.parsePgn(rawPgn, strict = true)
         if (parsed == null || parsed.plies.isEmpty()) {
             _statusBanner.value = "Invalid PGN — paste standard moves (e.g. 1. e4 e5 2. Nf3 Nc6)."
             return false
@@ -2565,30 +2570,43 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     fun startGameReview(game: ParsedPgnGame, flipForBlack: Boolean = false) {
         gameReviewJob?.cancel()
         val sessionId = System.nanoTime()
+        _gameReviewState.value = GameReviewUiState(
+            sessionId = sessionId, isActive = true, isAnalyzing = true, totalPlies = game.plies.size,
+            positions = game.positions, boardFlipped = flipForBlack, selectedTabIndex = 1,
+            whiteName = game.whiteName, blackName = game.blackName, whiteElo = game.whiteElo,
+            blackElo = game.blackElo, result = game.result, variant = game.variant,
+            sourceWhiteAccuracy = game.sourceWhiteAccuracy, sourceBlackAccuracy = game.sourceBlackAccuracy
+        )
         gameReviewJob = viewModelScope.launch {
-            GameReviewAnalyzer.analyzeGame(
-                game = game,
-                coordinator = engineCoordinator,
-                sessionId = sessionId,
-                onProgress = { progressState ->
-                    _gameReviewState.update { prev ->
-                        val sameSession = prev.isActive && prev.sessionId == sessionId
-                        val keepPly = if (sameSession && prev.currentPlyIndex > 0) {
-                            prev.currentPlyIndex.coerceIn(0, progressState.positions.lastIndex.coerceAtLeast(0))
-                        } else {
-                            progressState.currentPlyIndex
+            try {
+                GameReviewAnalyzer.analyzeGame(
+                    game = game,
+                    coordinator = engineCoordinator,
+                    sessionId = sessionId,
+                    onProgress = { progressState ->
+                        _gameReviewState.update { prev ->
+                            if (prev.sessionId != sessionId || !prev.isActive || prev.analysisCancelled) return@update prev
+                            val keepPly = if (prev.currentPlyIndex > 0) {
+                                prev.currentPlyIndex.coerceIn(0, progressState.positions.lastIndex.coerceAtLeast(0))
+                            } else progressState.currentPlyIndex
+                            progressState.copy(
+                                currentPlyIndex = keepPly,
+                                boardFlipped = if (prev.positions.isNotEmpty()) prev.boardFlipped else flipForBlack,
+                                selectedTabIndex = prev.selectedTabIndex,
+                                subMode = prev.subMode,
+                                showLineStep = prev.showLineStep,
+                                retryFeedback = prev.retryFeedback
+                            )
                         }
-                        progressState.copy(
-                            currentPlyIndex = keepPly,
-                            boardFlipped = if (sameSession) prev.boardFlipped else flipForBlack,
-                            selectedTabIndex = if (sameSession) prev.selectedTabIndex else 1,
-                            subMode = if (sameSession) prev.subMode else GameReviewSubMode.NORMAL,
-                            showLineStep = if (sameSession) prev.showLineStep else 0,
-                            retryFeedback = if (sameSession) prev.retryFeedback else null
-                        )
                     }
+                )
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                _gameReviewState.update { prev ->
+                    if (prev.sessionId != sessionId || !prev.isActive || prev.analysisCancelled) prev else prev.copy(
+                        isAnalyzing = false, analysisError = e.message ?: "Game review failed.")
                 }
-            )
+            }
         }
     }
 
@@ -2600,7 +2618,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
 
     fun cancelGameReviewAnalysis() {
         gameReviewJob?.cancel()
-        _gameReviewState.update { it.copy(isAnalyzing = false) }
+        _gameReviewState.update { if (it.isAnalyzing) it.copy(isAnalyzing = false, analysisCancelled = true) else it }
     }
 
     fun reviewSelectTab(index: Int) {

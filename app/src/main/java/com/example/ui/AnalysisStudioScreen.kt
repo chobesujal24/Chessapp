@@ -1123,6 +1123,7 @@ fun AnalysisStudioScreen(
             hasCurrentBoardMoves = studio.moveHistory.isNotEmpty(),
             onDismiss = { showImportSheet = false },
             onFetchGames = { viewModel.fetchChessComRecentGames(it) },
+            onForgetUsername = { viewModel.forgetChessComUsername() },
             onSelectChessComGame = { viewModel.importChessComGameForReview(it) },
             onReviewCurrentBoard = { viewModel.reviewCurrentStudioGame() },
             onImportPgn = { viewModel.importRawPgnForReview(it) },

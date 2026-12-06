@@ -87,6 +87,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.chess.ChessBoardEngine
 import com.example.chess.ChessMove
+import com.example.chess.GameReviewAnalyzer
+import com.example.chess.PieceColor
 import com.example.chess.EngineEvaluation
 import com.example.chess.GameReviewSubMode
 import com.example.chess.GameReviewUiState
@@ -706,16 +708,9 @@ private fun GameReviewSummaryOverview(
         animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessLow),
         label = "black_acc_anim"
     )
-    val animatedWhiteElo by animateIntAsState(
-        targetValue = reviewState.whiteEstimatedElo,
-        animationSpec = spring(stiffness = Spring.StiffnessLow),
-        label = "white_elo_anim"
-    )
-    val animatedBlackElo by animateIntAsState(
-        targetValue = reviewState.blackEstimatedElo,
-        animationSpec = spring(stiffness = Spring.StiffnessLow),
-        label = "black_elo_anim"
-    )
+    val hasWhite = reviewState.reviewedMoves.any { it.mover == PieceColor.WHITE }
+    val hasBlack = reviewState.reviewedMoves.any { it.mover == PieceColor.BLACK }
+    var showMethod by remember { mutableStateOf(false) }
 
     val whiteWon = reviewState.result == "1-0"
     val blackWon = reviewState.result == "0-1"
@@ -785,7 +780,7 @@ private fun GameReviewSummaryOverview(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Accuracy",
+                            text = "Local accuracy",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = cs.onSurfaceVariant,
@@ -801,7 +796,7 @@ private fun GameReviewSummaryOverview(
                                 border = if (whiteWon) BorderStroke(1.5.dp, cs.primary) else null
                             ) {
                                 Text(
-                                    text = String.format(Locale.US, "%.1f", animatedWhiteAcc),
+                                    text = if (hasWhite) String.format(Locale.US, "%.1f", animatedWhiteAcc) else "—",
                                     style = MaterialTheme.typography.titleLarge.copy(
                                         fontWeight = FontWeight.ExtraBold,
                                         fontFeatureSettings = "tnum"
@@ -823,7 +818,7 @@ private fun GameReviewSummaryOverview(
                                 border = if (blackWon) BorderStroke(1.5.dp, cs.primary) else BorderStroke(1.dp, cs.outlineVariant.copy(alpha = 0.6f))
                             ) {
                                 Text(
-                                    text = String.format(Locale.US, "%.1f", animatedBlackAcc),
+                                    text = if (hasBlack) String.format(Locale.US, "%.1f", animatedBlackAcc) else "—",
                                     style = MaterialTheme.typography.titleLarge.copy(
                                         fontWeight = FontWeight.ExtraBold,
                                         fontFeatureSettings = "tnum"
@@ -840,15 +835,54 @@ private fun GameReviewSummaryOverview(
                         progress = (animatedWhiteAcc / 100f).coerceIn(0f, 1f),
                         label = "${reviewState.whiteName} Accuracy",
                         activeColor = cs.primary,
-                        valueTextOverride = String.format(Locale.US, "%.1f%%", animatedWhiteAcc),
+                        valueTextOverride = if (hasWhite) String.format(Locale.US, "%.1f%%", animatedWhiteAcc) else "—",
                         showDividerAbove = true
                     )
                     SegmentedTickProgressBar(
                         progress = (animatedBlackAcc / 100f).coerceIn(0f, 1f),
                         label = "${reviewState.blackName} Accuracy",
                         activeColor = LocalAcasTheme.current.tickActiveWarm,
-                        valueTextOverride = String.format(Locale.US, "%.1f%%", animatedBlackAcc)
+                        valueTextOverride = if (hasBlack) String.format(Locale.US, "%.1f%%", animatedBlackAcc) else "—"
                     )
+
+                    if (reviewState.sourceWhiteAccuracy != null || reviewState.sourceBlackAccuracy != null) {
+                        val whiteSource = reviewState.sourceWhiteAccuracy?.let { String.format(Locale.US, "%.1f%%", it) } ?: "—"
+                        val blackSource = reviewState.sourceBlackAccuracy?.let { String.format(Locale.US, "%.1f%%", it) } ?: "—"
+                        Text("Chess.com reported: $whiteSource / $blackSource (White / Black)",
+                            style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+                            modifier = Modifier.testTag("review_source_accuracy"))
+                    }
+                    val partial = reviewState.isAnalyzing || reviewState.analysisCancelled || reviewState.analysisError != null
+                    Text(if (partial) "Partial review · ${reviewState.analyzedPlies}/${reviewState.totalPlies} plies analyzed" else "Complete local review · ${reviewState.analyzedPlies} plies",
+                        style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                    if (reviewState.analysisError != null) {
+                        Text("Review stopped: ${reviewState.analysisError}", color = cs.error,
+                            style = MaterialTheme.typography.bodySmall)
+                    } else if (reviewState.analysisCancelled) {
+                        Text("Analysis stopped. Counts and scores are for the analyzed moves only.",
+                            color = cs.error, style = MaterialTheme.typography.bodySmall)
+                    }
+                    TextButton(onClick = { showMethod = !showMethod }, modifier = Modifier.testTag("review_method_button")) {
+                        Text(if (showMethod) "Hide calculation details" else "Why do scores differ?")
+                    }
+                    if (showMethod) {
+                        val source = reviewState.analysisSources.joinToString().ifBlank { "Waiting for engine" }
+                        val depth = if (reviewState.minAnalysisDepth == null) "—" else
+                            "${reviewState.minAnalysisDepth}–${reviewState.maxAnalysisDepth}"
+                        val whiteLoss = GameReviewAnalyzer.averageCentipawnLoss(reviewState.reviewedMoves, PieceColor.WHITE)
+                        val blackLoss = GameReviewAnalyzer.averageCentipawnLoss(reviewState.reviewedMoves, PieceColor.BLACK)
+                        fun loss(value: Double?) = value?.let { String.format(Locale.US, "%.0f cp", it) } ?: "—"
+                        Text("Engine: $source · completed depth $depth · target depth 12, 800 ms search budget per position. " +
+                            "Local accuracy uses a Lichess-inspired win-chance and weighted/harmonic formula; book moves count. " +
+                            "Move labels are local approximations. Chess.com uses a different private model and may use a different engine or depth. " +
+                            "Game rating is not supplied by the public API and is not inferred from accuracy.",
+                            style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                        Text("Average centipawn loss (capped at 1000 per move): ${loss(whiteLoss)} / ${loss(blackLoss)} (White / Black)",
+                            style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+                            modifier = Modifier.testTag("review_average_loss"))
+                        if (reviewState.analysisSources.size > 1) Text("Warning: engine backend changed during this review; comparisons may be less reliable.",
+                            style = MaterialTheme.typography.bodySmall, color = cs.error)
+                    }
 
                     HorizontalDivider(
                         color = cs.outlineVariant.copy(alpha = 0.55f),
@@ -876,6 +910,12 @@ private fun GameReviewSummaryOverview(
                                 label = "b_${quality.name}"
                             )
                             val accent = qualityColor(quality)
+                            val firstWhitePly = remember(reviewState.reviewedMoves, quality) {
+                                reviewState.reviewedMoves.firstOrNull { it.quality == quality && it.mover == PieceColor.WHITE }?.plyIndex
+                            }
+                            val firstBlackPly = remember(reviewState.reviewedMoves, quality) {
+                                reviewState.reviewedMoves.firstOrNull { it.quality == quality && it.mover == PieceColor.BLACK }?.plyIndex
+                            }
                             val firstMatchingPly = remember(reviewState.reviewedMoves, quality) {
                                 reviewState.reviewedMoves.firstOrNull { it.quality == quality }?.plyIndex
                             }
@@ -905,7 +945,9 @@ private fun GameReviewSummaryOverview(
                                     ),
                                     color = if (wCount > 0) accent else cs.onSurfaceVariant.copy(alpha = 0.42f),
                                     textAlign = TextAlign.Center,
-                                    modifier = Modifier.weight(1f)
+                                    modifier = Modifier.weight(1f).clickable(enabled = firstWhitePly != null) {
+                                        firstWhitePly?.let(onJumpToPly)
+                                    }.testTag("review_white_${quality.name}")
                                 )
                                 Box(
                                     contentAlignment = Alignment.Center,
@@ -921,7 +963,9 @@ private fun GameReviewSummaryOverview(
                                     ),
                                     color = if (bCount > 0) accent else cs.onSurfaceVariant.copy(alpha = 0.42f),
                                     textAlign = TextAlign.Center,
-                                    modifier = Modifier.weight(1f)
+                                    modifier = Modifier.weight(1f).clickable(enabled = firstBlackPly != null) {
+                                        firstBlackPly?.let(onJumpToPly)
+                                    }.testTag("review_black_${quality.name}")
                                 )
                             }
                         }
@@ -966,7 +1010,7 @@ private fun GameReviewSummaryOverview(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "Game Rating",
+                                    text = "Player rating (PGN)",
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.SemiBold,
                                     color = cs.onSurfaceVariant,
@@ -981,7 +1025,7 @@ private fun GameReviewSummaryOverview(
                                         color = cs.secondaryContainer
                                     ) {
                                         Text(
-                                            text = "$animatedWhiteElo",
+                                            text = reviewState.whiteElo?.toString() ?: "—",
                                             style = MaterialTheme.typography.titleMedium.copy(
                                                 fontWeight = FontWeight.ExtraBold,
                                                 fontFeatureSettings = "tnum"
@@ -1001,7 +1045,7 @@ private fun GameReviewSummaryOverview(
                                         color = cs.surfaceContainerHighest
                                     ) {
                                         Text(
-                                            text = "$animatedBlackElo",
+                                            text = reviewState.blackElo?.toString() ?: "—",
                                             style = MaterialTheme.typography.titleMedium.copy(
                                                 fontWeight = FontWeight.ExtraBold,
                                                 fontFeatureSettings = "tnum"
@@ -1013,6 +1057,8 @@ private fun GameReviewSummaryOverview(
                                 }
                             }
 
+                            Text("Ratings shown here are the players' imported ratings, not game-performance ratings.",
+                                style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                             // Subtle Game Metadata Caption (Opening · Result · Time Control)
                             val metaLine = buildString {
                                 if (reviewState.eco.isNotBlank()) append("${reviewState.eco} · ")
@@ -1267,7 +1313,7 @@ private fun GameReviewEmptyState(
                     color = cs.onSurface
                 )
                 Text(
-                    text = "Review finished games with Expected Points accuracy, 10-tier move ratings, an interactive advantage graph, and Coach Show / Best / Retry.",
+                    text = "Review games with local accuracy estimates, move classifications, an advantage graph, and Coach Show / Best / Retry.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = cs.onSurfaceVariant
                 )

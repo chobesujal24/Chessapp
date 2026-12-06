@@ -1,6 +1,9 @@
 package com.example.live
 
 import com.example.chess.PgnParser
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -57,6 +60,10 @@ class ChessComPubApiClient(
 ) {
     companion object {
         private const val USER_AGENT = "AcasMobile/1.0 (Android; Chess.com Game Review Sync)"
+        internal fun isArchiveUrlForUser(url: String, username: String): Boolean {
+            if (!username.matches(Regex("^[a-z0-9_-]{2,32}$"))) return false
+            return url.matches(Regex("^https://api[.]chess[.]com/pub/player/${Regex.escape(username)}/games/[0-9]{4}/(0[1-9]|1[0-2])$", RegexOption.IGNORE_CASE))
+        }
     }
 
     suspend fun fetchRecentGames(
@@ -75,7 +82,7 @@ class ChessComPubApiClient(
             val archivesUrl = "https://api.chess.com/pub/player/$encodedUser/games/archives"
             val archivesBody = executeGet(archivesUrl, username)
             val archivesArr = JSONObject(archivesBody).optJSONArray("archives")
-                ?: return@withContext Result.success(emptyList())
+                ?: throw IOException("Chess.com returned an invalid archives response.")
 
             if (archivesArr.length() == 0) {
                 return@withContext Result.success(emptyList())
@@ -88,9 +95,12 @@ class ChessComPubApiClient(
 
             for (i in startIdx downTo endIdx) {
                 val monthUrl = archivesArr.optString(i)
-                if (monthUrl.isBlank()) continue
-                val monthBody = runCatching { executeGet(monthUrl, username) }.getOrNull() ?: continue
-                val gamesArr = JSONObject(monthBody).optJSONArray("games") ?: continue
+                currentCoroutineContext().ensureActive()
+                if (!isArchiveUrlForUser(monthUrl, username)) throw IOException("Chess.com returned an invalid archive address.")
+                // Do not turn a rate limit or network failure into a misleading empty list.
+                val monthBody = executeGet(monthUrl, username)
+                val gamesArr = JSONObject(monthBody).optJSONArray("games")
+                    ?: throw IOException("Chess.com returned an invalid games response.")
 
                 for (g in gamesArr.length() - 1 downTo 0) {
                     val obj = gamesArr.optJSONObject(g) ?: continue
@@ -128,6 +138,8 @@ class ChessComPubApiClient(
             }
 
             Result.success(collected.sortedByDescending { it.endTimeEpochSec })
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }

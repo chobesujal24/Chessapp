@@ -77,6 +77,7 @@ fun ChessComImportSheet(
     hasCurrentBoardMoves: Boolean,
     onDismiss: () -> Unit,
     onFetchGames: (String) -> Unit,
+    onForgetUsername: () -> Unit,
     onSelectChessComGame: (ChessComGameSummary) -> Unit,
     onReviewCurrentBoard: () -> Unit,
     onImportPgn: (String) -> Boolean,
@@ -89,12 +90,14 @@ fun ChessComImportSheet(
     }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var selectedTab by remember { mutableIntStateOf(0) }
-    var usernameInput by remember(savedUsername) { mutableStateOf(syncState.username.ifBlank { savedUsername }) }
+    var usernameInput by remember(savedUsername) { mutableStateOf(savedUsername.ifBlank { syncState.username }) }
     var pgnOrFenInput by remember { mutableStateOf("") }
 
-    // Auto-fetch once on open if a saved username exists and list is empty
+    // Settings may load after the sheet opens. Refresh once when a saved account arrives.
+    var autoFetched by remember { mutableStateOf(false) }
     LaunchedEffect(savedUsername) {
-        if (savedUsername.isNotBlank() && syncState.games.isEmpty() && !syncState.isLoading && syncState.errorMessage == null) {
+        if (!autoFetched && savedUsername.isNotBlank() && !syncState.isLoading) {
+            autoFetched = true
             onFetchGames(savedUsername)
         }
     }
@@ -153,14 +156,14 @@ fun ChessComImportSheet(
                         leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(
-                            onSearch = { if (usernameInput.isNotBlank()) onFetchGames(usernameInput) }
+                            onSearch = { if (usernameInput.isNotBlank() && !syncState.isLoading) { autoFetched = true; onFetchGames(usernameInput) } }
                         ),
                         modifier = Modifier
                             .weight(1f)
                             .testTag("chesscom_username_input")
                     )
                     Button(
-                        onClick = { onFetchGames(usernameInput) },
+                        onClick = { autoFetched = true; onFetchGames(usernameInput) },
                         enabled = usernameInput.isNotBlank() && !syncState.isLoading,
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
                         modifier = Modifier.testTag("chesscom_sync_button")
@@ -169,6 +172,20 @@ fun ChessComImportSheet(
                         Spacer(Modifier.width(6.dp))
                         Text("Sync")
                     }
+                }
+
+                if (savedUsername.isNotBlank()) {
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Saved locally: $savedUsername", style = MaterialTheme.typography.bodySmall,
+                            color = cs.onSurfaceVariant, modifier = Modifier.weight(1f))
+                        androidx.compose.material3.TextButton(onClick = {
+                            usernameInput = ""
+                            onForgetUsername()
+                        }, enabled = !syncState.isLoading) { Text("Forget") }
+                    }
+                } else {
+                    Text("Enter your username once. After a successful sync it is saved on this device.",
+                        style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                 }
 
                 if (syncState.isLoading) {

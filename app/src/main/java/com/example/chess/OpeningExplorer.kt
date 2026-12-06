@@ -196,6 +196,11 @@ object OpeningExplorer {
         true
     }.getOrDefault(false)
 
+    /** A move is book only while the entire line follows an explicitly known opening. */
+    fun isKnownBookPrefix(playedUcis: List<String>): Boolean = playedUcis.isNotEmpty() &&
+        ecoBook.any { entry -> entry.prefix.size >= playedUcis.size &&
+            playedUcis.indices.all { entry.prefix[it] == playedUcis[it] } }
+
     fun recognize(playedUcis: List<String>, pos: ChessPosition): OpeningRecognition? {
         if (pos.variant != ChessVariant.STANDARD) return null
         val boardKey = fenBoardKey(pos)
