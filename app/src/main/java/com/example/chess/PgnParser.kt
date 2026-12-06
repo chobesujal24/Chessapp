@@ -41,7 +41,7 @@ object PgnParser {
     private val headerRegex = Regex("""\[([A-Za-z0-9_]+)\s+"([^"]*)"\]""")
     private val moveNumberRegex = Regex("""^\d+\.+$""")
     private val resultTokens = setOf("1-0", "0-1", "1/2-1/2", "*")
-    private val SAN_PATTERN = Regex("""^([KQRBN]?)([a-h]?[1-8]?)(x?)([a-h][1-8])(?:=?([QRBNK]))?$""")
+    private val SAN_PATTERN = Regex("""^([KQRBN]?)([a-h]?[1-8]?)([xX-]?)([a-h][1-8])(?:=?([QRBNK]))?$""")
 
     fun parsePgn(rawPgn: String, fallbackUrl: String = "", strict: Boolean = false): ParsedPgnGame? {
         val cleaned = rawPgn.trim()
@@ -329,7 +329,7 @@ object PgnParser {
         val disambig = match.groupValues[2]
         val fromFile = disambig.firstOrNull { it in 'a'..'h' }?.minus('a')
         val fromRank = disambig.firstOrNull { it in '1'..'8' }?.minus('1')
-        val captureSpecified = match.groupValues[3].isNotEmpty()
+        val captureSpecified = match.groupValues[3].equals("x", ignoreCase = true)
         val destSq = Square.fromAlgebraic(match.groupValues[4]) ?: return null
         val promo = match.groupValues[5].firstOrNull()?.let { PieceType.fromChar(it) }
         if (promo == PieceType.KING && pos.variant != ChessVariant.ANTICHESS) return null

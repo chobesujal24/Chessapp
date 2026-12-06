@@ -41,6 +41,8 @@ class ChessImportAndNotationRegressionTest {
         assertNull(PgnParser.resolveMoveToken(pos, "Nd2"))
         assertEquals("b1d2", PgnParser.resolveMoveToken(pos, "Nbd2")?.uci)
         assertEquals("f1d2", PgnParser.resolveMoveToken(pos, "Nfd2")?.uci)
+        assertEquals("b1d2", PgnParser.resolveMoveToken(pos, "Nb1-d2")?.uci)
+        assertEquals("e2e4", PgnParser.resolveMoveToken(ChessBoardEngine.initialPosition(), "e2-e4")?.uci)
         assertNull(PgnParser.resolveMoveToken(pos, "N!bd2"))
         assertNull(PgnParser.resolveMoveToken(pos, "Nxbd2"))
         assertNull(PgnParser.parsePgn("1. e4 e5 * 2. Nf3", strict = true))
