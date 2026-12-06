@@ -369,7 +369,7 @@ data class AcasSettings(
                 uciElo = 2200,
                 threads = budget.kotlinThreads,
                 hashMb = budget.kotlinHashMb,
-                moveTimeMs = 450
+                moveTimeMs = budget.kotlinMoveTimeMs
             ),
             EngineProfile(
                 id = "acas_ws_server",
@@ -796,9 +796,11 @@ class AcasPreferencesStore(private val context: Context) {
         return arr.toString()
     }
 
+    private val detectedDeviceBudget: EngineBudget by lazy { EngineBudget.detect(context) }
+
     /** The budget the profiles were written with; falls back to this device's own limits. */
     private fun parseEngineBudget(json: String?): EngineBudget {
-        val fresh = AcasSettings.defaultEngineBudget()
+        val fresh = detectedDeviceBudget
         if (json.isNullOrBlank()) return fresh
         return try {
             val o = JSONObject(json)

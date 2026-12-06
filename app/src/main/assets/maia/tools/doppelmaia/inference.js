@@ -8,11 +8,12 @@ import { LegacyMaia } from './legacy-inference.js';
  * a small queue so a burst of position updates cannot build an unbounded backlog.
  * A failure is remembered per model id instead of being retried on every evaluation
  * tick (the old behaviour re-read a 44 MiB blob and rebuilt the ONNX session after
- * every single failure, which is why Maia looked "broken and dumb").
+ * every single failure).
  */
 
 let model = null;
 let loadedId = null;
+let loadPromise = null;
 /** 'idle' | 'loading' | 'ready' | 'failed' */
 let state = 'idle';
 let failedId = null;
@@ -26,6 +27,9 @@ const FAILURE_COOLDOWN_MS = 60_000;
 // A worker that never reports back must not leave the spinner (and the caller's
 // coroutine) waiting forever.
 const LOAD_TIMEOUT_MS = 180_000;
+// Recognised by NeuralMaia.kt so evicted queue entries unblock their waiter
+// without surfacing a false "Maia unavailable" banner.
+const SUPERSEDED_ERROR = 'Prediction superseded.';
 
 function withTimeout(promise, ms, message) {
     return new Promise((resolve, reject) => {
@@ -38,60 +42,111 @@ function withTimeout(promise, ms, message) {
 }
 
 const isLegacy = id => typeof id === 'string' && id.startsWith('legacy-');
+const isModelAlive = instance => Boolean(instance && instance.ready && instance.worker);
+const isAbortError = err => err?.name === 'AbortError';
 
 let lastReported = '';
 function report(status, detail = '') {
-    // The same reason arriving on every tick must not spam the bridge (and, through
-    // it, the snackbar). Only transitions are forwarded.
+    // Only transitions are forwarded so repeated identical states never spam the bridge.
     const key = `${status}:${detail}`;
     if (key === lastReported) return;
     lastReported = key;
     try { MaiaAndroid.status(status, detail); } catch (_) { /* page can outlive the bridge */ }
 }
 
-function disposeModel() {
-    try { model?.dispose(); } catch (_) { /* already gone */ }
+function sendResult(request, move, confidence, error) {
+    try { MaiaAndroid.result(request, move, confidence, error); } catch (_) { /* page can outlive the bridge */ }
+}
+
+function disposeInstance(instance) {
+    try { instance?.dispose(); } catch (_) { /* already gone */ }
+}
+
+function markWorkerFailed(id, message) {
+    const previous = model;
     model = null;
     loadedId = null;
-    if (state !== 'failed') state = 'idle';
+    state = 'failed';
+    failedId = id;
+    lastError = message || 'Maia worker stopped.';
+    lastFailureAt = Date.now();
+    disposeInstance(previous);
+    report('failed', lastError);
 }
 
 async function load(id, force = false) {
-    if (loadedId === id && (state === 'ready' || state === 'loading')) return;
+    if (!force && loadedId === id && state === 'ready' && isModelAlive(model)) {
+        report('ready', id);
+        return;
+    }
+    if (!force && loadedId === id && state === 'loading' && loadPromise) {
+        await loadPromise;
+        return;
+    }
     // A model that failed is not retried on every evaluation tick. The user can
-    // force a retry from the trainer screen, otherwise we try once a minute.
+    // force a retry, otherwise we try once a minute.
     if (failedId === id && !force && Date.now() - lastFailureAt < FAILURE_COOLDOWN_MS) {
         throw new Error(lastError);
     }
-    disposeModel();
-    state = 'idle';
+
+    // Bump generation BEFORE disposing the previous instance so an aborted
+    // in-flight load sees it was superseded and cannot tear down the new worker.
     const generation = ++loadGeneration;
+    const previous = model;
+    model = null;
     loadedId = id;
     state = 'loading';
     lastError = '';
+    disposeInstance(previous);
     report('loading', id);
-    try {
-        model = isLegacy(id)
-            ? new LegacyMaia(id)
-            : new Maia({ modelId: id, provider: 'wasm', setStatus: () => {}, setProgress: () => {}, setError: () => {} });
-        await withTimeout(model.initialization, LOAD_TIMEOUT_MS, 'Maia model load timed out.');
-        if (generation !== loadGeneration) throw new DOMException('Maia load superseded', 'AbortError');
-        if (!isLegacy(id) && !model.ready) throw new Error('The Maia model could not be loaded.');
-        state = 'ready';
-        failedId = null;
-        lastError = '';
-        report('ready', id);
-    } catch (e) {
-        disposeModel();
-        if (generation === loadGeneration) {
-            state = 'failed';
-            failedId = id;
-            lastError = String(e?.message || e);
-            lastFailureAt = Date.now();
-            report('failed', lastError);
+
+    let instance = null;
+    let workerError = '';
+    const activeLoad = (async () => {
+        try {
+            instance = isLegacy(id)
+                ? new LegacyMaia(id)
+                : new Maia({
+                    modelId: id,
+                    provider: 'wasm',
+                    setStatus: next => {
+                        if (next === 'error' && generation === loadGeneration && instance === model && state === 'ready') {
+                            markWorkerFailed(id, workerError || 'Maia worker crashed.');
+                        }
+                    },
+                    setProgress: () => {},
+                    setError: msg => { workerError = String(msg || ''); }
+                });
+            model = instance;
+            await withTimeout(instance.initialization, LOAD_TIMEOUT_MS, 'Maia model load timed out.');
+            if (generation !== loadGeneration) throw new DOMException('Maia load superseded', 'AbortError');
+            if (!isModelAlive(instance)) throw new Error('The Maia model could not be loaded.');
+            state = 'ready';
+            failedId = null;
+            lastError = '';
+            report('ready', id);
+        } catch (e) {
+            // Only dispose our own instance; a newer load owns the global `model`.
+            disposeInstance(instance);
+            if (generation === loadGeneration) {
+                model = null;
+                loadedId = null;
+                state = 'failed';
+                failedId = id;
+                lastError = String(e?.message || e);
+                lastFailureAt = Date.now();
+                report('failed', lastError);
+            }
+            throw e;
+        } finally {
+            if (generation === loadGeneration && loadPromise === activeLoad) {
+                loadPromise = null;
+            }
         }
-        throw e;
-    }
+    })();
+    activeLoad.catch(() => {});
+    loadPromise = activeLoad;
+    await activeLoad;
 }
 
 /** Loads a model without predicting, so the first arrow is not delayed by setup. */
@@ -99,29 +154,46 @@ async function warmUp(id, force = false) {
     if (!id) return false;
     try {
         await load(id, force);
-        return state === 'ready';
+        return loadedId === id && state === 'ready' && isModelAlive(model);
     } catch (e) {
-        report('failed', String(e?.message || e));
+        if (!isAbortError(e) && state !== 'failed') report('failed', String(e?.message || e));
         return false;
     }
 }
 
 async function predict(request, id, elo, opponentElo, fen, history) {
+    let active = null;
     try {
         await load(id);
-        if (state !== 'ready' || !model) throw new Error(lastError || 'Maia is not ready.');
+        active = model;
+        if (loadedId !== id || state !== 'ready' || !isModelAlive(active)) {
+            throw new Error(lastError || 'Maia is not ready.');
+        }
         const result = isLegacy(id)
-            ? await model.predict(fen, history)
-            : await model.evaluateMaia3(fen, elo, opponentElo, history);
-        const entry = isLegacy(id) ? [result.move, result.confidence] : Object.entries(result.policy)[0];
+            ? await active.predict(fen, history)
+            : await active.evaluateMaia3(fen, elo, opponentElo, history);
+        const policyEntries = isLegacy(id) ? null : Object.entries(result.policy);
+        if (policyEntries && policyEntries.length === 0) {
+            // Terminal position (checkmate/stalemate) — keep model status healthy.
+            sendResult(request, '', 0, 'Maia did not produce a legal prediction.');
+            return;
+        }
+        const entry = isLegacy(id) ? [result.move, result.confidence] : policyEntries[0];
         if (!entry || !Number.isFinite(entry[1])) throw new Error('Maia did not produce a legal prediction.');
-        MaiaAndroid.result(request, entry[0], entry[1], '');
+        report('ready', id);
+        sendResult(request, entry[0], entry[1], '');
     } catch (e) {
+        if (isAbortError(e)) {
+            sendResult(request, '', 0, SUPERSEDED_ERROR);
+            return;
+        }
         const message = String(e?.message || e);
-        // A failed load is reported once by load(); failures while predicting also
-        // invalidate nothing, so the warm model is reused for the next position.
-        if (state !== 'failed') report('failed', message);
-        MaiaAndroid.result(request, '', 0, message);
+        if (active && active === model && !isModelAlive(active) && state === 'ready') {
+            markWorkerFailed(id, message);
+        } else if (state !== 'failed' && message !== 'No legal move is available.') {
+            report('failed', message);
+        }
+        sendResult(request, '', 0, message);
     }
 }
 
@@ -146,11 +218,13 @@ async function drain() {
 window.predict = (...args) => {
     const item = { args, cancelled: false };
     queue.push(item);
-    // Keep only the newest three pending positions; older ones are stale anyway.
+    // Keep only the newest three pending positions; resolve evicted requests so
+    // Kotlin waiters never stall until the 120+ s timeout.
     while (queue.filter(entry => !entry.cancelled).length > 3) {
         const stale = queue.find(entry => !entry.cancelled);
         if (!stale) break;
         stale.cancelled = true;
+        sendResult(stale.args[0], '', 0, SUPERSEDED_ERROR);
     }
     drain();
 };
@@ -161,10 +235,24 @@ window.cancelPrediction = id => {
 window.warmUp = (id, force) => warmUp(id, force);
 window.retryModel = id => warmUp(id, true);
 window.unloadModel = () => {
-    disposeModel();
+    // Bump generation first so any in-flight load treats termination as an abort,
+    // not as a model failure with a 60 s cooldown.
+    loadGeneration++;
+    loadPromise = null;
+    while (queue.length) {
+        const stale = queue.shift();
+        if (!stale.cancelled) {
+            stale.cancelled = true;
+            sendResult(stale.args[0], '', 0, SUPERSEDED_ERROR);
+        }
+    }
+    const previous = model;
+    model = null;
+    loadedId = null;
     state = 'idle';
     failedId = null;
     lastError = '';
+    disposeInstance(previous);
     report('idle', '');
 };
 window.maiaState = () => ({ state, id: loadedId, error: lastError });

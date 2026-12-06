@@ -25,28 +25,36 @@ data class EngineBudget(
     val kotlinMoveTimeMs: Int
 ) {
     /**
-     * Applies [budget] to profiles that have never been tuned.
+     * Applies this budget to profiles that have never been tuned.
      *
-     * A profile is considered untouched when it still carries the historical
-     * defaults (4 threads / 256 MB for the full engine, 2 / 64 for the others) or
-     * the values this device would get anyway. Anything the user edited is kept.
+     * Each profile is compared against its own historical fixed default
+     * (4 threads / 256 MB for Full and External WS, 2 / 64 for Lite and variant
+     * search, 1 / 32 for Kotlin fallback), so lowering Stockfish Full manually
+     * to e.g. 2 / 64 is preserved unless [force] is true.
      */
     fun rebase(profiles: List<com.example.chess.EngineProfile>, force: Boolean = false): List<com.example.chess.EngineProfile> =
         profiles.map { profile ->
-            val untouched = force ||
-                (profile.threads == 4 && profile.hashMb == 256) ||
-                (profile.threads == 2 && profile.hashMb == 64) ||
-                (profile.threads == 1 && profile.hashMb == 32)
             when {
-                !untouched -> profile
                 profile.kind == com.example.chess.EngineKind.NATIVE_STOCKFISH_UCI && profile.id == "stockfish_arm64" ->
-                    profile.copy(threads = stockfishThreads, hashMb = stockfishHashMb, moveTimeMs = stockfishMoveTimeMs)
+                    if (force || (profile.threads == 4 && profile.hashMb == 256)) {
+                        profile.copy(threads = stockfishThreads, hashMb = stockfishHashMb, moveTimeMs = stockfishMoveTimeMs)
+                    } else profile
                 profile.kind == com.example.chess.EngineKind.NATIVE_STOCKFISH_UCI ->
-                    profile.copy(threads = liteThreads, hashMb = liteHashMb, moveTimeMs = liteMoveTimeMs)
+                    if (force || (profile.threads == 2 && profile.hashMb == 64)) {
+                        profile.copy(threads = liteThreads, hashMb = liteHashMb, moveTimeMs = liteMoveTimeMs)
+                    } else profile
                 profile.kind == com.example.chess.EngineKind.EXTERNAL_WS ->
-                    profile.copy(threads = stockfishThreads, hashMb = stockfishHashMb)
-                profile.kind == com.example.chess.EngineKind.FAIRY_VARIANT || profile.kind == com.example.chess.EngineKind.WASM_FALLBACK ->
-                    profile.copy(threads = kotlinThreads, hashMb = kotlinHashMb)
+                    if (force || (profile.threads == 4 && profile.hashMb == 256)) {
+                        profile.copy(threads = stockfishThreads, hashMb = stockfishHashMb)
+                    } else profile
+                profile.kind == com.example.chess.EngineKind.FAIRY_VARIANT ->
+                    if (force || (profile.threads == 2 && profile.hashMb == 64)) {
+                        profile.copy(threads = kotlinThreads, hashMb = kotlinHashMb, moveTimeMs = kotlinMoveTimeMs)
+                    } else profile
+                profile.kind == com.example.chess.EngineKind.WASM_FALLBACK ->
+                    if (force || (profile.threads == 1 && profile.hashMb == 32)) {
+                        profile.copy(threads = 1, hashMb = liteHashMb)
+                    } else profile
                 else -> profile
             }
         }
@@ -94,7 +102,7 @@ data class EngineBudget(
                     val coresForSearch = cores - 1
                     if (coresForSearch >= 2) 2 else 1
                 }
-                else -> (cores - 1).coerceIn(2, MAX_THREADS)
+                else -> (cores - 1).coerceIn(MIN_THREADS, MAX_THREADS)
             }.coerceIn(MIN_THREADS, MAX_THREADS)
             val hash = when (tier) {
                 TIER_LOW_RAM -> 32

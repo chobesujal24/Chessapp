@@ -577,6 +577,23 @@ fun LiveArenaScreen(
                                 },
                                 modifier = Modifier.testTag("live_overlay_service_toggle")
                             )
+                            if (!live.maiaStatusLine.isNullOrBlank()) {
+                                DropdownMenuItem(
+                                    text = { Text("Retry Neural Maia", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Filled.Refresh,
+                                            contentDescription = null,
+                                            tint = theme.danger
+                                        )
+                                    },
+                                    onClick = {
+                                        showLiveMenu = false
+                                        viewModel.retryNeuralMaia()
+                                    },
+                                    modifier = Modifier.testTag("live_maia_retry")
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text("Reload ${live.activeSite.displayName}") },
                                 leadingIcon = {
@@ -1045,12 +1062,15 @@ fun LiveArenaScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         val isFresh = live.evaluation != null && live.evaluation?.fen == live.detectedFen
-                        val top = if (isFresh) live.evaluation?.pvLines?.firstOrNull() else null
+                        val hasEngineLine = isFresh && (live.evaluation?.depth ?: 0) > 0
+                        val top = if (hasEngineLine) live.evaluation?.pvLines?.firstOrNull() else null
                         Text(
                             text = when {
                                 !live.boardDetected -> "Ad-Shielded • ${live.activeSite.displayName}"
-                                !isFresh -> "Syncing live position..."
-                                else -> "${locale.bestMove}: ${top?.movesSan?.firstOrNull() ?: "—"} (${top?.formattedScore ?: "+0.00"})"
+                                hasEngineLine -> "${locale.bestMove}: ${top?.movesSan?.firstOrNull() ?: "—"} (${top?.formattedScore ?: "+0.00"})"
+                                isFresh && !live.evaluation?.maiaPredictionSan.isNullOrBlank() ->
+                                    "${locale.humanReply}: ${live.evaluation?.maiaPredictionSan}"
+                                else -> "Syncing live position..."
                             },
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
@@ -1063,23 +1083,25 @@ fun LiveArenaScreen(
                         } else null
                         val premoveSan = if (isFresh && settings.showPremoveArrow) live.evaluation?.premoveSan else null
                         val premoveSafeTag = if (live.evaluation?.premoveIsSafe == true) "Safe" else "Spec"
+                        val showingMaiaError = premoveSan.isNullOrBlank() && maiaSan.isNullOrBlank() &&
+                            !live.maiaStatusLine.isNullOrBlank()
                         Text(
                             text = when {
-                                !live.maiaStatusLine.isNullOrBlank() ->
-                                    "Neural Maia unavailable: ${live.maiaStatusLine}"
                                 !premoveSan.isNullOrBlank() && !maiaSan.isNullOrBlank() ->
                                     "Opp: $maiaSan  •  ⚡ Premove: $premoveSan ($premoveSafeTag)"
                                 !premoveSan.isNullOrBlank() ->
                                     "⚡ Premove: $premoveSan ($premoveSafeTag)  •  ${persona.name}"
                                 !maiaSan.isNullOrBlank() ->
                                     "${locale.humanReply}: $maiaSan  •  ${persona.name} (${persona.titleBadge})"
+                                showingMaiaError ->
+                                    "Neural Maia unavailable — retry in menu"
                                 else ->
                                     "${persona.name} (${persona.titleBadge} ${persona.rating})"
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = when {
-                                !live.maiaStatusLine.isNullOrBlank() -> theme.danger
                                 !premoveSan.isNullOrBlank() -> theme.premoveAccent
+                                showingMaiaError -> theme.danger
                                 else -> theme.textSecondary
                             },
                             maxLines = 1,
@@ -1128,11 +1150,13 @@ fun LiveArenaScreen(
                 }
 
                 AnimatedVisibility(visible = live.isHudExpanded) {
-                    val isFreshDrawerEval = live.evaluation != null && live.evaluation?.fen == live.detectedFen
+                    val drawerEval = live.evaluation?.takeIf { it.fen == live.detectedFen && it.depth > 0 }
+                        ?: live.barEvaluation?.takeIf { it.fen == live.detectedFen }
+                    val isFreshDrawerEval = drawerEval != null
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         HorizontalEvalBar(
-                            scoreCpWhite = if (isFreshDrawerEval) (live.evaluation?.scoreCpWhite ?: 0) else 0,
-                            mateIn = if (isFreshDrawerEval) live.evaluation?.mateIn else null,
+                            scoreCpWhite = drawerEval?.scoreCpWhite ?: 0,
+                            mateIn = drawerEval?.mateIn,
                             isEvalFresh = isFreshDrawerEval,
                             maxPawnsScale = settings.engineBoardTweaks.evalBarMaxPawns
                         )

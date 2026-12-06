@@ -55,7 +55,7 @@ jobs:
       - name: Native Stockfish 19 Full and Lite UCI smoke tests
         run: tests/stockfish_native_smoke.sh app/build/generated/stockfish-assets/stockfish/nn-1a298aa575a0.nnue
       - name: Maia data and adapter tests
-        run: node --test third_party/acas_maia/tools/doppelmaia/data.test.mjs third_party/acas_maia/tests/adapter.test.mjs third_party/acas_maia/tests/android-data.test.mjs third_party/acas_maia/tests/android-options.test.mjs third_party/acas_maia/tests/android-export.test.mjs third_party/acas_maia/tests/game-fetch.test.mjs third_party/acas_maia/tests/elo-filter.test.mjs third_party/acas_maia/tests/training-board.test.mjs
+        run: node --test third_party/acas_maia/tools/doppelmaia/data.test.mjs third_party/acas_maia/tests/adapter.test.mjs third_party/acas_maia/tests/android-data.test.mjs third_party/acas_maia/tests/android-options.test.mjs third_party/acas_maia/tests/android-export.test.mjs third_party/acas_maia/tests/game-fetch.test.mjs third_party/acas_maia/tests/elo-filter.test.mjs third_party/acas_maia/tests/training-board.test.mjs third_party/acas_maia/tests/inference-lifecycle.test.mjs
       - name: Original Maia policy and training CPU smoke tests
         run: |
           node third_party/acas_maia/tests/legacy-policy-smoke.mjs
