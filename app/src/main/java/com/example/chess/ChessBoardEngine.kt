@@ -68,6 +68,8 @@ data class ChessPosition(
             sideToMove == other.sideToMove &&
             castlingRights == other.castlingRights &&
             enPassantSquare == other.enPassantSquare &&
+            halfMoveClock == other.halfMoveClock && fullMoveNumber == other.fullMoveNumber &&
+            externalStateComplete == other.externalStateComplete &&
             variant == other.variant &&
             whiteChecksGiven == other.whiteChecksGiven &&
             blackChecksGiven == other.blackChecksGiven &&
@@ -78,7 +80,15 @@ data class ChessPosition(
         var r = board.contentHashCode()
         r = 31 * r + sideToMove.hashCode()
         r = 31 * r + castlingRights.hashCode()
+        r = 31 * r + (enPassantSquare?.hashCode() ?: 0)
+        r = 31 * r + halfMoveClock
+        r = 31 * r + fullMoveNumber
         r = 31 * r + variant.hashCode()
+        r = 31 * r + whiteChecksGiven
+        r = 31 * r + blackChecksGiven
+        r = 31 * r + whitePocket.hashCode()
+        r = 31 * r + blackPocket.hashCode()
+        r = 31 * r + externalStateComplete.hashCode()
         return r
     }
 }
@@ -255,8 +265,13 @@ object ChessBoardEngine {
                             val occupant = pos.pieceAt(target)
                             if (occupant != null && occupant.color != side) {
                                 addPawnMove(moves, from, target, promoRank, pos.variant)
-                            } else if (pos.enPassantSquare == target) {
-                                moves.add(ChessMove(from, target, isEnPassant = true))
+                            } else if (occupant == null && pos.enPassantSquare == target &&
+                                (target.rank == (if (side == PieceColor.WHITE) 5 else 2) ||
+                                    (pos.variant == ChessVariant.HORDE && side == PieceColor.BLACK && target.rank == 1))) {
+                                val captured = pos.pieceAt(nf, from.rank)
+                                if (captured == Piece(side.opposite(), PieceType.PAWN)) {
+                                    moves.add(ChessMove(from, target, isEnPassant = true))
+                                }
                             }
                         }
                     }
@@ -673,46 +688,50 @@ object ChessBoardEngine {
     }
 
     fun moveToSan(pos: ChessPosition, move: ChessMove): String {
-        if (move.dropPiece != null) {
-            val pSym = if (move.dropPiece == PieceType.PAWN) "" else move.dropPiece.symbol.uppercase()
-            return "$pSym@${move.to.algebraic}"
-        }
-        val piece = pos.pieceAt(move.from) ?: return move.uci
-        if (move.isCastle) return if (move.to.file == 6) "O-O" else "O-O-O"
-
-        val isCapture = pos.pieceAt(move.to) != null || move.isEnPassant
         val sb = StringBuilder()
-        if (piece.type != PieceType.PAWN) {
-            sb.append(piece.type.symbol.uppercaseChar())
-            val ambiguous = generateLegalMoves(pos).filter {
-                it.from != move.from && it.to == move.to && pos.pieceAt(it.from)?.type == piece.type
+        if (move.dropPiece != null) {
+            // SAN includes P for pawn drops (UCI drop notation uses the same letter).
+            sb.append(move.dropPiece.symbol.uppercaseChar()).append('@').append(move.to.algebraic)
+        } else {
+            val piece = pos.pieceAt(move.from) ?: return move.uci
+            if (move.isCastle) {
+                sb.append(if (move.to.file == 6) "O-O" else "O-O-O")
+            } else {
+                val isCapture = pos.pieceAt(move.to) != null || move.isEnPassant
+                if (piece.type != PieceType.PAWN) {
+                    sb.append(piece.type.symbol.uppercaseChar())
+                    val ambiguous = generateLegalMoves(pos).filter {
+                        it.dropPiece == null && it.from != move.from && it.to == move.to && pos.pieceAt(it.from)?.type == piece.type
+                    }
+                    if (ambiguous.isNotEmpty()) {
+                        val sameFile = ambiguous.any { it.from.file == move.from.file }
+                        val sameRank = ambiguous.any { it.from.rank == move.from.rank }
+                        if (!sameFile) sb.append('a' + move.from.file)
+                        else if (!sameRank) sb.append(move.from.rank + 1)
+                        else sb.append(move.from.algebraic)
+                    }
+                } else if (isCapture) {
+                    sb.append('a' + move.from.file)
+                }
+                if (isCapture) sb.append('x')
+                sb.append(move.to.algebraic)
+                if (move.promotion != null) sb.append('=').append(move.promotion.symbol.uppercaseChar())
             }
-            if (ambiguous.isNotEmpty()) {
-                val sameFile = ambiguous.any { it.from.file == move.from.file }
-                val sameRank = ambiguous.any { it.from.rank == move.from.rank }
-                if (!sameFile) sb.append('a' + move.from.file)
-                else if (!sameRank) sb.append(move.from.rank + 1)
-                else sb.append(move.from.algebraic)
-            }
-        } else if (isCapture) {
-            sb.append('a' + move.from.file)
         }
-        if (isCapture) sb.append('x')
-        sb.append(move.to.algebraic)
-        if (move.promotion != null) sb.append('=').append(move.promotion.symbol.uppercaseChar())
-
         val next = applyMoveUnchecked(pos, move)
-        if (isKingInCheck(next, next.sideToMove)) {
-            val nextLegal = generateLegalMoves(next)
-            sb.append(if (nextLegal.isEmpty()) '#' else '+')
+        if (pos.variant != ChessVariant.ANTICHESS && isKingInCheck(next, next.sideToMove)) {
+            sb.append(if (generateLegalMoves(next).isEmpty()) '#' else '+')
         }
         return sb.toString()
     }
 
     fun sanToSpoken(san: String): String {
-        if (san == "O-O") return "Castles kingside"
-        if (san == "O-O-O") return "Castles queenside"
         val clean = san.trim()
+        val castle = clean.trimEnd('+', '#')
+        if (castle == "O-O" || castle == "O-O-O") {
+            val suffix = if (clean.endsWith('#')) " checkmate" else if (clean.endsWith('+')) " check" else ""
+            return (if (castle == "O-O") "Castles kingside" else "Castles queenside") + suffix
+        }
         if (clean.isEmpty()) return ""
         val sb = StringBuilder()
         var idx = 0

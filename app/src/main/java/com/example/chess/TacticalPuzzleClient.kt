@@ -1,5 +1,6 @@
 package com.example.chess
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -193,6 +194,8 @@ class TacticalPuzzleClient(
             val parsed = parseLichessDailyJson(body, todayDateKey())
                 ?: return@withContext Result.failure(IOException("Could not parse Lichess daily puzzle."))
             Result.success(parsed)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -204,6 +207,8 @@ class TacticalPuzzleClient(
             val parsed = parseChessComJson(body, PuzzleSource.CHESSCOM_DAILY, todayDateKey())
                 ?: return@withContext Result.failure(IOException("Could not parse Chess.com daily puzzle."))
             Result.success(parsed)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -215,6 +220,8 @@ class TacticalPuzzleClient(
             val parsed = parseChessComJson(body, PuzzleSource.CHESSCOM_RANDOM, todayDateKey())
                 ?: return@withContext Result.failure(IOException("Could not parse Chess.com random puzzle."))
             Result.success(parsed)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Result.failure(e)
         }

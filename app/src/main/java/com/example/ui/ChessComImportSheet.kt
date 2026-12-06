@@ -81,7 +81,7 @@ fun ChessComImportSheet(
     onSelectChessComGame: (ChessComGameSummary) -> Unit,
     onReviewCurrentBoard: () -> Unit,
     onImportPgn: (String) -> Boolean,
-    onLoadFen: (String) -> Unit
+    onLoadFen: (String) -> Boolean
 ) {
     val cs = MaterialTheme.colorScheme
     val context = LocalContext.current
@@ -93,6 +93,7 @@ fun ChessComImportSheet(
     var usernameInput by remember { mutableStateOf(savedUsername.ifBlank { syncState.username }) }
     var userEdited by remember { mutableStateOf(false) }
     var pgnOrFenInput by remember { mutableStateOf("") }
+    var fenError by remember { mutableStateOf(false) }
 
     // Settings can arrive after the sheet opens: never replace what the user is typing.
     var autoFetched by remember { mutableStateOf(false) }
@@ -293,7 +294,7 @@ fun ChessComImportSheet(
                 // PGN / FEN Manual Import Tab
                 OutlinedTextField(
                     value = pgnOrFenInput,
-                    onValueChange = { pgnOrFenInput = it },
+                    onValueChange = { pgnOrFenInput = it; fenError = false },
                     label = { Text("Paste PGN movetext or FEN string") },
                     placeholder = { Text("1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 ...") },
                     minLines = 4,
@@ -303,6 +304,8 @@ fun ChessComImportSheet(
                         .testTag("manual_pgn_fen_input")
                 )
 
+                if (fenError) Text("Invalid FEN for the selected variant. The board was not changed.", color = cs.error,
+                    style = MaterialTheme.typography.bodySmall)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -324,8 +327,7 @@ fun ChessComImportSheet(
                     }
                     FilledTonalButton(
                         onClick = {
-                            onLoadFen(pgnOrFenInput)
-                            onDismiss()
+                            if (onLoadFen(pgnOrFenInput)) onDismiss() else fenError = true
                         },
                         enabled = pgnOrFenInput.isNotBlank(),
                         modifier = Modifier.weight(1f)
