@@ -7,6 +7,8 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.example.chess.ChessBoardEngine
+import com.example.chess.ChessVariant
 import org.json.JSONObject
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -87,6 +89,26 @@ class MaiaTrainingDeviceTest {
             assertTrue("Training test timed out", done.await(360, TimeUnit.SECONDS))
             assertTrue(result.get(), result.get() == "OK")
             assertTrue("Trained model was not selected", selected.get().startsWith("maia3-"))
+            val ready = CountDownLatch(1); val prediction = CountDownLatch(1); val predicted = AtomicReference("")
+            lateinit var inference: WebView
+            instrumentation.runOnMainSync {
+                inference = MaiaWebView.create(instrumentation.targetContext)
+                inference.addJavascriptInterface(object {
+                    @JavascriptInterface fun ready() { ready.countDown() }
+                    @JavascriptInterface fun result(id: Int, move: String, confidence: Double, error: String) {
+                        predicted.set(if (error.isEmpty()) move else "ERROR: $error"); prediction.countDown()
+                    }
+                }, "MaiaAndroid")
+                inference.loadUrl(MaiaWebView.INFERENCE)
+            }
+            try {
+                assertTrue("Inference page did not start", ready.await(60, TimeUnit.SECONDS))
+                val fen = ChessBoardEngine.STANDARD_START_FEN
+                instrumentation.runOnMainSync { inference.evaluateJavascript("window.predict(1,'${selected.get()}',1500,1500,'$fen',['$fen'])", null) }
+                assertTrue("Trained model inference timed out", prediction.await(180, TimeUnit.SECONDS))
+                val legal = ChessBoardEngine.generateLegalMoves(ChessBoardEngine.initialPosition(ChessVariant.STANDARD)).map { it.uci }.toSet()
+                assertTrue("Trained model returned ${predicted.get()}", predicted.get() in legal)
+            } finally { instrumentation.runOnMainSync { inference.destroy() } }
         } finally { instrumentation.runOnMainSync { web.destroy() } }
     }
 }
