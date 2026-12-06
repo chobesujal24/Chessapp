@@ -29,8 +29,17 @@ export async function savePersonalModel(file, elo = 1500, summary = null) {
     return id;
 }
 
+export async function saveLegacyModel(file, elo = 1500, summary = null) {
+    if(!(file instanceof File) || !file.size || file.size > 64 * 1024 * 1024 || !/\.pb(?:\.gz)?$/i.test(file.name))
+        throw new Error('Choose a nonempty original Maia Lc0 .pb or .pb.gz file under 64 MiB.');
+    if(!Number.isInteger(elo) || elo < 600 || elo > 2600) throw new Error('Invalid model rating.');
+    const id = `legacy-${crypto.randomUUID()}`;
+    await access('readwrite', store => store.put({ id, name: file.name, file, elo, summary, createdAt: Date.now() }));
+    return id;
+}
+
 export async function getPersonalModel(id) {
-    if(typeof id !== 'string' || !/^maia3-[a-f0-9-]{36}$/.test(id)) throw new Error('Invalid personalized Maia 3 model ID.');
+    if(typeof id !== 'string' || !/^(?:maia3|legacy)-[a-f0-9-]{36}$/.test(id)) throw new Error('Invalid personalized Maia 3 model ID.');
     const result = await access('readonly', store => store.get(id));
     if(!(result?.file instanceof Blob) || !result.file.size)
         throw new Error('Personalized Maia 3 weights are missing. Upload the ONNX file again.');
@@ -40,6 +49,6 @@ export async function getPersonalModel(id) {
 export const listPersonalModels = () => access('readonly', store => store.getAll());
 
 export async function deletePersonalModel(id) {
-    if(typeof id !== 'string' || !/^maia3-[a-f0-9-]{36}$/.test(id)) throw new Error('Invalid personalized Maia 3 model ID.');
+    if(typeof id !== 'string' || !/^(?:maia3|legacy)-[a-f0-9-]{36}$/.test(id)) throw new Error('Invalid personalized Maia model ID.');
     await access('readwrite', store => store.delete(id));
 }

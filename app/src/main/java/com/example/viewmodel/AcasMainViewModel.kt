@@ -489,7 +489,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         val best = evaluation.pvLines.firstOrNull()?.movesUci?.firstOrNull()?.let { uci ->
             ChessBoardEngine.generateLegalMoves(pos).firstOrNull { it.uci == uci }
         }
-        val target = if (pos.sideToMove == perspective && best != null) ChessBoardEngine.applyMoveUnchecked(pos, best) else pos
+        val target = if (!neuralMaia.predictsCurrentPosition() && pos.sideToMove == perspective && best != null) ChessBoardEngine.applyMoveUnchecked(pos, best) else pos
         val targetFen = target.toFen()
         val previous = history.asReversed().map { it.toFen() }.let { frames ->
             if (frames.firstOrNull() == pos.toFen()) frames.drop(1) else frames

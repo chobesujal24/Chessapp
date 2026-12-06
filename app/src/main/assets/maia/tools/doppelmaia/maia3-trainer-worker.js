@@ -22,7 +22,7 @@ async function train(data) {
         return;
     }
     if(data.options?.method && data.options.method !== 'adapter') throw new Error('Unknown Maia 3 training method.');
-    const { epochs = 40, learningRate = 0.005, batchSize = 32, patience = 8, baseAnchor = 0, featureSize = 512 } = data.options || {};
+    const { epochs = 40, learningRate = 0.005, batchSize = 32, patience = 8, baseAnchor = 0, featureSize = 512, seed = 42 } = data.options || {};
     const elo = data.elo, goal = data.goal || 'imitate';
     if(!['wasm', 'webgpu'].includes(data.provider) || !['imitate', 'opening', 'shape', 'personality'].includes(goal)
         || !Number.isInteger(epochs) || epochs < 1 || epochs > 100 || !Number.isFinite(learningRate)
@@ -30,7 +30,7 @@ async function train(data) {
         || !Number.isInteger(patience) || patience < 1 || patience > 100
         || !Number.isInteger(elo) || elo < 600 || elo > 2600
         || !Number.isFinite(baseAnchor) || baseAnchor < 0 || baseAnchor > 1 || (goal !== 'imitate' && baseAnchor !== 0)
-        || ![64, 512].includes(featureSize))
+        || ![64, 512].includes(featureSize) || !Number.isInteger(seed) || seed < 0 || seed > 0xffffffff)
         throw new Error('Invalid Maia 3 training settings.');
     const trainSamples = data.dataset?.train?.samples, validationSamples = data.dataset?.validation?.samples;
     if(!trainSamples?.length || !validationSamples?.length || trainSamples.length + validationSamples.length > 10000)
@@ -119,7 +119,7 @@ async function train(data) {
     };
     bestScore = await measure(0);
     const updateStarted = performance.now();
-    let updates = 0, random = 42, parityError;
+    let updates = 0, random = seed, parityError;
     try {
         if(data.provider === 'webgpu') gpu = await createGpuAdapter(policy, batchSize);
         send({ type: 'stage', stage: `Training the Maia 3 residual adapter on ${gpu ? 'WebGPU' : 'CPU'}. The original network stays frozen.` });
