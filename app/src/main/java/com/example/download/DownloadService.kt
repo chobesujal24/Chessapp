@@ -164,7 +164,11 @@ class DownloadService : Service() {
         catch (_: SecurityException) { }
     }
 
-    override fun onDestroy() { serviceScope.cancel(); super.onDestroy() }
+    override fun onDestroy() {
+        if (running.isNotEmpty()) cancelTransfers()
+        serviceScope.cancel()
+        super.onDestroy()
+    }
     override fun onBind(intent: Intent?): IBinder? = null
 
     companion object {

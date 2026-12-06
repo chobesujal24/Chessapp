@@ -368,6 +368,14 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 }
         }
 
+        // Downloads can finish after the initiating Activity has gone away.
+        viewModelScope.launch {
+            settings.map { it.activeSherpaVoicePath }.distinctUntilChanged().collectLatest { path ->
+                voiceEngine.updateSherpaPackStatus(path.takeIf { it.endsWith(".tar.bz2", true) && java.io.File(it).isFile }
+                    ?: modelManager.findBestInstalledSherpaVoicePath())
+            }
+        }
+
         // Keep voice engine & sprite cache synced with live settings changes
         viewModelScope.launch {
             settings.collectLatest { s ->
