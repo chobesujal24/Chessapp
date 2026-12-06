@@ -138,7 +138,7 @@ fun EnginesModelsScreen(
                 Column {
                     Text("AI Lab • Engines & LLMs", style = MaterialTheme.typography.titleLarge, color = theme.textPrimary)
                     Text(
-                        "One analysis source is used at a time: external UCI, cloud cache, local Stockfish, then Kotlin fallback. The human-style predictor adds a separate heuristic guess; it is not Maia.",
+                        "One analysis source is used at a time: external UCI, cloud cache, local Stockfish, then Kotlin fallback. Board arrows and evaluation use this source and its limits. Bot opponents use their own strength settings. The human-style predictor adds a separate heuristic guess; it is not Maia.",
                         style = MaterialTheme.typography.bodySmall,
                         color = theme.textSecondary
                     )
@@ -585,9 +585,22 @@ private fun EngineProfileCard(
                         EngineKind.LICHESS_CLOUD -> "Cloud cache uses MultiPV only; other search options do not control the cache."
                         EngineKind.NATIVE_STOCKFISH_UCI -> "Local Stockfish uses the standard search controls; custom UCI options are only sent to external servers."
                         EngineKind.EXTERNAL_WS -> "The external server receives these UCI options."
-                        else -> "Kotlin search uses depth, MultiPV and strength controls; threads, hash and custom UCI options are not used."
+                        else -> "Kotlin search uses depth (up to 16), time (up to 6 seconds), MultiPV and strength controls; threads, hash and custom UCI options are not used."
                     }, style = MaterialTheme.typography.bodySmall, color = theme.textSecondary
                 )
+                if (profile.kind == EngineKind.NATIVE_STOCKFISH_UCI) {
+                    androidx.compose.material3.TextButton(onClick = {
+                        onUpdate(profile.copy(enabled = true, depth = 30, skillLevel = 20,
+                            limitStrength = false, multiPv = 1, moveTimeMs = 15_000,
+                            threads = Runtime.getRuntime().availableProcessors().coerceIn(1, 8)))
+                    }, modifier = Modifier.testTag("engine_strong_analysis_preset")) {
+                        Text("Strong analysis preset")
+                    }
+                    Text("Requests depth 30 and up to 15 seconds per position, one line, full strength. " +
+                        "Depth reached depends on the device; this uses more battery and may feel slower. " +
+                        "Enabled external or cloud sources still take priority.",
+                        style = MaterialTheme.typography.bodySmall, color = theme.textSecondary)
+                }
                 if (profile.kind == EngineKind.LICHESS_CLOUD) {
                     Text(
                         "Optional: sends positions to https://lichess.org/api/cloud-eval. Cached standard positions only; misses use local search.",
@@ -619,8 +632,8 @@ private fun EngineProfileCard(
                     label = "Search Depth",
                     valueText = "${profile.depth}",
                     value = profile.depth.toFloat(),
-                    range = 1f..20f,
-                    steps = 18,
+                    range = 1f..30f,
+                    steps = 28,
                     onValueChange = { onUpdate(profile.copy(depth = it.roundToInt())) }
                 )
                 NeumorphicSliderRow(
@@ -677,10 +690,10 @@ private fun EngineProfileCard(
                     label = "Move Time (ms)",
                     valueText = "${profile.moveTimeMs} ms",
                     value = profile.moveTimeMs.toFloat(),
-                    range = 150f..6000f,
-                    steps = 57,
+                    range = 150f..15000f,
+                    steps = 0,
                     onValueChange = {
-                        val snapped = ((it / 100f).roundToInt() * 100).coerceIn(150, 6000)
+                        val snapped = ((it / 100f).roundToInt() * 100).coerceIn(150, 15000)
                         onUpdate(profile.copy(moveTimeMs = snapped))
                     }
                 )

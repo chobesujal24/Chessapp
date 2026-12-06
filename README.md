@@ -73,3 +73,25 @@ This is a small statistical fit to the existing handcrafted predictor, **not Mai
 Tools → DoppelMaia → Train and select a neural Maia 3 model opens the experimental local trainer. Import the original [`maia3_simplified.onnx`](https://github.com/Psyyke/A.C.A.S/blob/95c0d0014d6ca1bfcd17ffee37dc9d5e902ec764/app/assets/engines/Maia3/model/maia3_simplified.onnx) (SHA-256 `405bf76c15727dad8728b352c06a8f3c1b80fb2760e8d666b32485c63d75b856`) and game files explicitly; no model is downloaded automatically. Choose a player, CPU adapter or WebGPU training, and save a verified export. A selected neural model supplies the Human prediction arrow in standard chess; Stockfish analysis remains independent. Reported held-out move matching is not a strength rating. Models stay in WebView storage, require significant free storage and memory, and can be cleared with app data.
 
 This is an **experimental, incomplete port**, not the full upstream DoppelMaia: original Maia/Lc0 training and several upstream goals/data controls are not implemented. Android WebView/WebGPU availability, training, inference, file picker and actual device behavior have not been verified. The separate style-profile editor below remains heuristic and is not neural training.
+
+### Board evaluation, arrows, and sound
+
+AI Lab's enabled analysis sources are tried in this order: raw UCI WebSocket,
+Lichess cloud cache, local Stockfish, then local Kotlin search. The board's
+engine arrows, evaluation and local move-quality labels use that analysis;
+check the displayed source and completed depth to see what actually ran. If
+an external source is enabled, it has priority over local Stockfish, and an
+unavailable source can fall back. The separate human-style/Maia prediction
+arrow is not the main evaluation. Bot opponents use their own strength settings,
+and Game Review currently uses its own fixed local Stockfish profile.
+
+The AI Lab **Strong analysis preset** requests depth 30, one principal variation,
+full strength and up to 15 seconds per position on local Stockfish. This is a
+limit, not a promised depth or response time; deep analysis is slower and uses
+more battery. Disable higher-priority external/cloud profiles to use it. Move
+quality is a local heuristic, not Chess.com's classification; badges remain
+hidden when comparable searches are unavailable or interrupted.
+
+Board themes and synthesized sound packs are app-created alternatives, not
+licensed Chess.com artwork or audio. Club Green uses a familiar flat green
+palette but is not a 1:1 copy of textured boards or piece assets.

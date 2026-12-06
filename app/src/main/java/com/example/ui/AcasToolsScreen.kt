@@ -343,7 +343,7 @@ private fun ThemesAndCustomizationModule(viewModel: AcasMainViewModel) {
         }
     }
 
-    // B. Chess.com-Authentic Board Themes Gallery + Piece Styles + Acoustic Sound Packs
+    // B. Board theme gallery, piece styles and original synthesized sound packs
     GlassCard(
         cornerRadius = 24.dp,
         contentPadding = PaddingValues(18.dp),
@@ -397,7 +397,7 @@ private fun ThemesAndCustomizationModule(viewModel: AcasMainViewModel) {
 
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null, tint = theme.secondary, modifier = Modifier.size(16.dp))
-            Text("Move Sound Effects", style = MaterialTheme.typography.labelMedium, color = theme.textSecondary)
+            Text("Move Sound Effects (original synthesized packs)", style = MaterialTheme.typography.labelMedium, color = theme.textSecondary)
         }
         Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             SoundPackPreset.entries.forEach { sp ->
@@ -1550,7 +1550,11 @@ private fun MatchArchiveModule(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(g.title, style = MaterialTheme.typography.titleSmall, color = theme.accentBright)
-                        Text("${g.source} • Accuracy ${g.accuracyPct}%", style = MaterialTheme.typography.bodySmall, color = theme.textSecondary)
+                        Text(if (g.source == "Analysis Studio") {
+                            if (g.accuracyPct < 0) "${g.source} • Move-quality score unavailable"
+                            else "${g.source} • Move-quality score ${g.accuracyPct}% (analyzed moves only)"
+                        } else "${g.source} • Accuracy ${g.accuracyPct}%",
+                            style = MaterialTheme.typography.bodySmall, color = theme.textSecondary)
                     }
                     NeumorphicIconButton(
                         icon = Icons.Filled.ContentCopy,

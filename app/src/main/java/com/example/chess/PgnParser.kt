@@ -22,6 +22,9 @@ data class ParsedPgnGame(
     val openingName: String = "",
     val site: String = "",
     val sourceUrl: String = "",
+    // Optional published Chess.com values; never confused with local calculations.
+    val sourceWhiteAccuracy: Double? = null,
+    val sourceBlackAccuracy: Double? = null,
     val variant: ChessVariant = ChessVariant.STANDARD,
     val startPosition: ChessPosition = ChessBoardEngine.initialPosition(ChessVariant.STANDARD),
     val plies: List<ParsedPly> = emptyList(),

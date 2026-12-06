@@ -488,21 +488,8 @@ fun FloatingPillBottomDock(
     val cs = MaterialTheme.colorScheme
     val capsuleShape = CircleShape
 
-    val glassFill = if (palette.isDark) {
-        Brush.verticalGradient(
-            colors = listOf(
-                Color(0xD6262B36),
-                Color(0xE0171B24)
-            )
-        )
-    } else {
-        Brush.verticalGradient(
-            colors = listOf(
-                Color(0xE8FFFFFF),
-                Color(0xD8EEF2F9)
-            )
-        )
-    }
+    // Use the selected palette rather than a hard-coded blue-black dock.
+    val glassFill = Brush.verticalGradient(listOf(palette.glassDockTop, palette.glassDockBottom))
 
     val innerFrostSheen = if (palette.isDark) {
         Brush.linearGradient(
@@ -579,7 +566,7 @@ fun FloatingPillBottomDock(
                 AcasExpandingDockTab(
                     item = item,
                     selected = selected,
-                    inactiveTint = if (palette.isDark) Color(0xFFD6DCE8) else palette.dockIconInactive,
+                    inactiveTint = palette.dockIconInactive,
                     onClick = { onSelectRoute(item.route) }
                 )
             }

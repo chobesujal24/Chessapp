@@ -72,6 +72,7 @@ import com.example.chess.ChessBoardEngine
 import com.example.chess.ChessMove
 import com.example.chess.ChessPosition
 import com.example.chess.EngineEvaluation
+import com.example.chess.GameReviewAnalyzer
 import com.example.chess.MoveQuality
 import com.example.chess.Piece
 import com.example.chess.PieceColor
@@ -114,7 +115,7 @@ fun HorizontalEvalBar(
     val scaleCp = (maxPawnsScale.coerceIn(4, 15) * 52.5).coerceAtLeast(210.0)
     val targetFraction = when {
         !isEvalFresh -> 0.5f
-        mateIn != null -> if (mateIn >= 0) 0.96f else 0.04f
+        mateIn != null -> if (GameReviewAnalyzer.mateIsWhiteWin(scoreCpWhite, mateIn)) 0.96f else 0.04f
         else -> (0.5 + 0.46 * tanh(scoreCpWhite / scaleCp)).toFloat().coerceIn(0.04f, 0.96f)
     }
     val whiteFraction by animateFloatAsState(
@@ -124,7 +125,7 @@ fun HorizontalEvalBar(
     )
     val label = when {
         !isEvalFresh -> "…"
-        mateIn != null -> if (mateIn >= 0) "M$mateIn" else "-M${abs(mateIn)}"
+        mateIn != null -> GameReviewAnalyzer.formatCp(scoreCpWhite, mateIn)
         scoreCpWhite >= 0 -> "+${String.format(Locale.US, "%.2f", scoreCpWhite / 100.0)}"
         else -> String.format(Locale.US, "%.2f", scoreCpWhite / 100.0)
     }
@@ -197,7 +198,7 @@ fun VerticalEvalBar(
     val scaleCp = (maxPawnsScale.coerceIn(4, 15) * 52.5).coerceAtLeast(210.0)
     val targetWhiteFraction = when {
         !isLiveActive -> 0.50f
-        mateIn != null -> if (mateIn >= 0) 0.96f else 0.04f
+        mateIn != null -> if (GameReviewAnalyzer.mateIsWhiteWin(scoreCpWhite, mateIn)) 0.96f else 0.04f
         else -> (0.5 + 0.46 * tanh(scoreCpWhite / scaleCp)).toFloat().coerceIn(0.04f, 0.96f)
     }
     val whiteFraction by animateFloatAsState(
@@ -211,7 +212,7 @@ fun VerticalEvalBar(
         abs(scoreCpWhite) >= 1000 -> String.format(Locale.US, "%.0f", abs(scoreCpWhite) / 100.0)
         else -> String.format(Locale.US, "%.1f", abs(scoreCpWhite) / 100.0)
     }
-    val whiteWinning = !isLiveActive || (mateIn != null && mateIn >= 0) || (mateIn == null && scoreCpWhite >= 0)
+    val whiteWinning = !isLiveActive || (mateIn != null && GameReviewAnalyzer.mateIsWhiteWin(scoreCpWhite, mateIn)) || (mateIn == null && scoreCpWhite >= 0)
     val topIsBlack = orientationWhite
     val topFraction = if (topIsBlack) (1f - whiteFraction) else whiteFraction
     val topBg = if (topIsBlack) {

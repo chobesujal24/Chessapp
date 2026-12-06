@@ -8,7 +8,6 @@ import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.exp
-import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
@@ -58,6 +57,8 @@ data class GameReviewUiState(
     val sessionId: Long = 0L,
     val isActive: Boolean = false,
     val isAnalyzing: Boolean = false,
+    val analysisCancelled: Boolean = false,
+    val analysisError: String? = null,
     val analyzedPlies: Int = 0,
     val totalPlies: Int = 0,
     val whiteName: String = "White",
@@ -76,8 +77,14 @@ data class GameReviewUiState(
     val currentPlyIndex: Int = 0, // 0 = starting position, 1..N = after ply N
     val whiteAccuracy: Double = 0.0,
     val blackAccuracy: Double = 0.0,
+    // This uncalibrated heuristic is not Chess.com's game rating or an official Elo.
     val whiteEstimatedElo: Int = 1200,
     val blackEstimatedElo: Int = 1200,
+    val sourceWhiteAccuracy: Double? = null,
+    val sourceBlackAccuracy: Double? = null,
+    val analysisSources: Set<String> = emptySet(),
+    val minAnalysisDepth: Int? = null,
+    val maxAnalysisDepth: Int? = null,
     val whiteCounts: Map<MoveQuality, Int> = emptyMap(),
     val blackCounts: Map<MoveQuality, Int> = emptyMap(),
     val keyMomentPlies: List<Int> = emptyList(),
@@ -108,10 +115,9 @@ data class GameReviewUiState(
 }
 
 /**
- * Expected Points Lost (EPL) & CAPS2-calibrated full-game review analyzer.
- * Implements the modern 10-tier move classification model (Book, Brilliant, Great, Best,
- * Excellent, Good, Inaccuracy, Mistake, Miss, Blunder) with horizon-parity stabilization,
- * centipawn endgame backstops, volatility-weighted CAPS2 accuracy, and interactive Retry.
+ * Local, approximate review. Accuracy uses a Lichess-inspired win-chance curve and
+ * weighted/harmonic aggregation; it is NOT Chess.com's private CAPS2 algorithm.
+ * Classifications and the single-game rating are heuristic, not calibrated equivalents.
  */
 object GameReviewAnalyzer {
 
@@ -122,10 +128,11 @@ object GameReviewAnalyzer {
             kind = EngineKind.NATIVE_STOCKFISH_UCI,
             enabled = true,
             multiPv = 2,
-            depth = 2,
+            depth = 12,
             skillLevel = 20,
+            threads = 1,
             limitStrength = false,
-            moveTimeMs = 150
+            moveTimeMs = 800
         )
     )
 
@@ -135,7 +142,9 @@ object GameReviewAnalyzer {
      */
     fun expectedPointsWhite(cpWhite: Int, mateIn: Int? = null): Double {
         if (mateIn != null) {
-            return if (mateIn >= 0) 1.0 else 0.0
+            // Terminal positions are reported as mate 0 for both colors; the white-oriented
+            // score is the only way to distinguish a white win from a black win here.
+            return when { mateIn > 0 -> 1.0; mateIn < 0 -> 0.0; cpWhite > 0 -> 1.0; cpWhite < 0 -> 0.0; else -> 0.5 }
         }
         val clamped = cpWhite.coerceIn(-1400, 1400).toDouble()
         val raw = 0.5 + 0.5 * (2.0 / (1.0 + exp(-0.00368208 * clamped)) - 1.0)
@@ -149,12 +158,12 @@ object GameReviewAnalyzer {
         expectedPointsWhite(cpWhite, mateIn) * 100.0
 
     /**
-     * Converts mover Expected Points Lost (0.0..1.0) into a realistic CAPS2 move accuracy [0..100].
+     * Converts mover expected-points loss to a Lichess-inspired move accuracy [0..100].
      */
     fun moveAccuracyFromEpl(expectedPointsLost: Double): Double {
         val epl = expectedPointsLost.coerceIn(0.0, 1.0)
-        if (epl <= 0.0035) return 100.0
-        val acc = 103.1668 * exp(-4.354 * epl) - 3.1669
+        if (epl <= 0.0) return 100.0
+        val acc = 103.1668100711649 * exp(-4.354415386753951 * epl) - 3.166924740191411 + 1.0
         return acc.coerceIn(0.0, 100.0)
     }
 
@@ -167,41 +176,51 @@ object GameReviewAnalyzer {
     }
 
     /**
-     * Computes a realistic CAPS2-style aggregate accuracy by blending a volatility-weighted
-     * mean (moves in sharp/turning-point positions count more) with a damped harmonic mean
-     * (so severe blunders meaningfully impact final game accuracy).
+     * Game-wide volatility windows include both players' positions. A side's moves
+     * share those weights; the arithmetic and ordinary harmonic means are averaged.
+     * Like Lichess, book moves count at their measured accuracy, not an automatic 100.
+     * We preserve our top-move horizon guard and mate convention, so this is inspired
+     * by, not an exact reproduction of, Lichess's full analysis pipeline.
      */
-    fun computeAggregateAccuracy(moves: List<ReviewedMove>): Double {
+    fun computeAggregateAccuracy(moves: List<ReviewedMove>, mover: PieceColor? = null): Double {
         if (moves.isEmpty()) return 0.0
-        if (moves.size == 1) return moves[0].moveAccuracy
-
+        val wins = listOf(moves.first().winPctBeforeWhite) + moves.map { it.winPctAfterWhite }
+        val window = (moves.size / 10).coerceIn(2, 8).coerceAtMost(wins.size)
         var weightedSum = 0.0
         var totalWeight = 0.0
-        var harmonicDenom = 0.0
-
-        for (i in moves.indices) {
-            val mv = moves[i]
-            val acc = mv.moveAccuracy.coerceIn(1.0, 100.0)
-            // Local win-expectancy volatility in a 3-move window
-            val prevWin = if (i > 0) moves[i - 1].winPctAfterWhite else mv.winPctBeforeWhite
-            val nextWin = if (i < moves.lastIndex) moves[i + 1].winPctAfterWhite else mv.winPctAfterWhite
-            val meanW = (prevWin + mv.winPctAfterWhite + nextWin) / 3.0
-            val variance = ((prevWin - meanW).pow(2) + (mv.winPctAfterWhite - meanW).pow(2) + (nextWin - meanW).pow(2)) / 3.0
-            val volatilityWeight = (sqrt(variance) / 10.0).coerceIn(0.5, 4.0)
-
-            weightedSum += acc * volatilityWeight
-            totalWeight += volatilityWeight
-            harmonicDenom += 1.0 / (acc + 12.0)
+        var inverseSum = 0.0
+        var count = 0
+        moves.forEachIndexed { index, move ->
+            if (mover != null && move.mover != mover) return@forEachIndexed
+            val start = (index - (window - 2)).coerceAtLeast(0).coerceAtMost(wins.size - window)
+            val slice = wins.subList(start, start + window)
+            val mean = slice.average()
+            val variance = slice.sumOf { (it - mean) * (it - mean) } / slice.size
+            val weight = sqrt(variance).coerceIn(0.5, 12.0)
+            val accuracy = move.moveAccuracy.coerceIn(0.0, 100.0)
+            weightedSum += accuracy * weight
+            totalWeight += weight
+            inverseSum += 1.0 / accuracy.coerceAtLeast(1.0)
+            count++
         }
+        if (count == 0) return 0.0
+        return ((weightedSum / totalWeight + count / inverseSum) / 2.0).coerceIn(0.0, 100.0)
+    }
 
-        val weightedMean = if (totalWeight > 0.0) weightedSum / totalWeight else moves.map { it.moveAccuracy }.average()
-        val harmonicMean = (moves.size / harmonicDenom) - 12.0
-        return (weightedMean * 0.58 + harmonicMean * 0.42).coerceIn(0.0, 100.0)
+    /** Average centipawn loss, capped per move to prevent mate scores dominating. */
+    fun averageCentipawnLoss(moves: List<ReviewedMove>, mover: PieceColor): Double? {
+        val playerMoves = moves.filter { it.mover == mover }
+        if (playerMoves.isEmpty()) return null
+        return playerMoves.map { move ->
+            val delta = if (mover == PieceColor.WHITE) move.evalBeforeCpWhite - move.evalAfterCpWhite
+                else move.evalAfterCpWhite - move.evalBeforeCpWhite
+            if (move.expectedPointsLost <= 0.0) 0.0 else delta.coerceIn(0, 1000).toDouble()
+        }.average()
     }
 
     /**
-     * Estimates single-game performance Elo (rounded to nearest 50) from CAPS2 accuracy
-     * and optional opponent rating.
+     * Rough, uncalibrated heuristic (not an official rating, nor Chess.com's game rating).
+     * Kept for compatibility; the UI does not present this as a measured game rating.
      */
     fun estimateGameElo(accuracy: Double, opponentElo: Int? = null): Int {
         val clampedAcc = accuracy.coerceIn(20.0, 100.0)
@@ -287,7 +306,20 @@ object GameReviewAnalyzer {
         coordinator: MultiEngineCoordinator,
         sessionId: Long = System.nanoTime(),
         onProgress: (GameReviewUiState) -> Unit
+    ): GameReviewUiState = analyzeGameWithEvaluator(game, sessionId, onProgress) { pos, history ->
+        coordinator.evaluatePosition(
+            pos = pos, profiles = reviewEngineProfile, perspective = pos.sideToMove,
+            moveOverheadMs = 10, positionHistory = history
+        )
+    }
+
+    internal suspend fun analyzeGameWithEvaluator(
+        game: ParsedPgnGame,
+        sessionId: Long,
+        onProgress: (GameReviewUiState) -> Unit,
+        evaluate: suspend (ChessPosition, List<ChessPosition>) -> EngineEvaluation
     ): GameReviewUiState = withContext(Dispatchers.Default) {
+        require(game.positions.size == game.plies.size + 1) { "Incomplete game positions." }
         val total = game.plies.size
         val reviewed = mutableListOf<ReviewedMove>()
         val uciPrefix = mutableListOf<String>()
@@ -308,6 +340,8 @@ object GameReviewAnalyzer {
             eco = game.eco,
             site = game.site,
             sourceUrl = game.sourceUrl,
+            sourceWhiteAccuracy = game.sourceWhiteAccuracy,
+            sourceBlackAccuracy = game.sourceBlackAccuracy,
             variant = game.variant,
             positions = game.positions,
             currentPlyIndex = 0,
@@ -321,13 +355,15 @@ object GameReviewAnalyzer {
             return@withContext done
         }
 
-        // Pre-evaluate starting position once
-        var prevEval = coordinator.evaluatePosition(
-            pos = game.positions[0],
-            profiles = reviewEngineProfile,
-            perspective = game.positions[0].sideToMove,
-            moveOverheadMs = 10
-        )
+        // Pre-evaluate starting position once.
+        var prevEval = evaluate(game.positions[0], emptyList())
+        val sources = mutableSetOf<String>()
+        val depths = mutableListOf<Int>()
+        fun recordSearch(eval: EngineEvaluation) {
+            val active = eval.activeEngineNames.filterNot { it == "Local rules" }
+            if (active.isNotEmpty()) { sources.addAll(active); depths.add(eval.depth) }
+        }
+        recordSearch(prevEval)
         var prevQuality: MoveQuality? = null
 
         for (idx in 0 until total) {
@@ -336,18 +372,15 @@ object GameReviewAnalyzer {
             val posBefore = game.positions[idx]
             val posAfter = game.positions[idx + 1]
 
-            // Evaluate position after the move (also serves as prevEval for next ply!)
-            val afterEval = coordinator.evaluatePosition(
-                pos = posAfter,
-                profiles = reviewEngineProfile,
-                perspective = posAfter.sideToMove,
-                moveOverheadMs = 10
-            )
+            // Preserve real position history for repetition-aware engine evaluation.
+            val afterEval = evaluate(posAfter, game.positions.take(idx + 1))
+            recordSearch(afterEval)
 
             val pv1 = prevEval.pvLines.getOrNull(0)
             val pv2 = prevEval.pvLines.getOrNull(1)
-            val bestUci = pv1?.movesUci?.firstOrNull() ?: ply.uci
-            val bestSan = pv1?.movesSan?.firstOrNull() ?: ply.san
+            val bestUci = pv1?.movesUci?.firstOrNull()
+                ?: error("Review engine did not return a legal move at ply ${idx + 1}.")
+            val bestSan = pv1?.movesSan?.firstOrNull() ?: bestUci
             val isTopEngineMove = bestUci.equals(ply.uci, ignoreCase = true)
 
             // Horizon-parity guard: anchor best-move eval to pv1 score, and when mover played
@@ -383,16 +416,21 @@ object GameReviewAnalyzer {
             val recognizedOpening = if (idx < 14 && game.variant == ChessVariant.STANDARD) {
                 OpeningExplorer.recognize(uciPrefix, posAfter)
             } else null
-            val isBookMove = idx < 12 && recognizedOpening != null &&
-                (recognizedOpening.eco != "A00" || idx < 4)
+            val isBookMove = idx < 12 && game.variant == ChessVariant.STANDARD &&
+                game.startPosition.toFen() == ChessBoardEngine.initialPosition(ChessVariant.STANDARD).toFen() &&
+                OpeningExplorer.isKnownBookPrefix(uciPrefix)
 
             val isSacrifice = isMaterialSacrifice(posBefore, posAfter, ply.move, ply.mover)
-            val missedForcedMate = mateBefore != null &&
-                ((isWhiteMove && mateBefore > 0) || (!isWhiteMove && mateBefore < 0)) &&
-                (mateAfter == null || (isWhiteMove && mateAfter <= 0) || (!isWhiteMove && mateAfter >= 0))
-            val allowedForcedMate = mateAfter != null &&
-                ((isWhiteMove && mateAfter < 0) || (!isWhiteMove && mateAfter > 0)) &&
-                (mateBefore == null || (isWhiteMove && mateBefore >= 0) || (!isWhiteMove && mateBefore <= 0))
+            fun mateWinner(mate: Int?, cp: Int): PieceColor? = when {
+                mate == null -> null
+                mate > 0 || (mate == 0 && cp > 0) -> PieceColor.WHITE
+                mate < 0 || (mate == 0 && cp < 0) -> PieceColor.BLACK
+                else -> null
+            }
+            val winnerBefore = mateWinner(mateBefore, evalBeforeCp)
+            val winnerAfter = mateWinner(mateAfter, evalAfterCp)
+            val missedForcedMate = winnerBefore == ply.mover && winnerAfter != ply.mover
+            val allowedForcedMate = winnerAfter == ply.mover.opposite() && winnerBefore != ply.mover.opposite()
 
             val prevWasOppError = prevQuality == MoveQuality.MISTAKE ||
                 prevQuality == MoveQuality.BLUNDER ||
@@ -411,10 +449,7 @@ object GameReviewAnalyzer {
             )
 
             val epl = if (isTopEngineMove) 0.0 else ((rawWinBeforeMover - effectiveWinAfterMover) / 100.0).coerceIn(0.0, 1.0)
-            val moveAcc = when (quality) {
-                MoveQuality.BOOK, MoveQuality.BRILLIANT, MoveQuality.GREAT, MoveQuality.BEST -> 100.0
-                else -> moveAccuracyFromEpl(epl)
-            }
+            val moveAcc = moveAccuracyFromEpl(epl)
 
             val (headline, explanation) = buildCoachCommentary(
                 ply = ply,
@@ -458,7 +493,7 @@ object GameReviewAnalyzer {
 
             if ((idx + 1) % 2 == 0 || idx == total - 1) {
                 baseState = buildSummarySnapshot(
-                    base = baseState,
+                    base = baseState.copy(analysisSources = sources.toSet(), minAnalysisDepth = depths.minOrNull(), maxAnalysisDepth = depths.maxOrNull()),
                     reviewed = reviewed.toList(),
                     isAnalyzing = idx < total - 1
                 )
@@ -467,7 +502,7 @@ object GameReviewAnalyzer {
         }
 
         val finalState = buildSummarySnapshot(
-            base = baseState,
+            base = baseState.copy(analysisSources = sources.toSet(), minAnalysisDepth = depths.minOrNull(), maxAnalysisDepth = depths.maxOrNull()),
             reviewed = reviewed.toList(),
             isAnalyzing = false
         ).copy(
@@ -541,8 +576,8 @@ object GameReviewAnalyzer {
         val whiteMoves = reviewed.filter { it.mover == PieceColor.WHITE }
         val blackMoves = reviewed.filter { it.mover == PieceColor.BLACK }
 
-        val whiteAcc = computeAggregateAccuracy(whiteMoves)
-        val blackAcc = computeAggregateAccuracy(blackMoves)
+        val whiteAcc = computeAggregateAccuracy(reviewed, PieceColor.WHITE)
+        val blackAcc = computeAggregateAccuracy(reviewed, PieceColor.BLACK)
 
         val wCounts = MoveQuality.entries.associateWith { q -> whiteMoves.count { it.quality == q } }
         val bCounts = MoveQuality.entries.associateWith { q -> blackMoves.count { it.quality == q } }
@@ -629,8 +664,12 @@ object GameReviewAnalyzer {
         return headline to body
     }
 
+    /** White-oriented mate score, including terminal mate zero. */
+    fun mateIsWhiteWin(cpWhite: Int, mateIn: Int): Boolean =
+        mateIn > 0 || (mateIn == 0 && cpWhite > 0)
+
     fun formatCp(cpWhite: Int, mateIn: Int?): String = when {
-        mateIn != null -> if (mateIn >= 0) "M$mateIn" else "-M${abs(mateIn)}"
+        mateIn != null -> if (mateIsWhiteWin(cpWhite, mateIn)) "M$mateIn" else "-M${abs(mateIn)}"
         cpWhite >= 0 -> "+${String.format(Locale.US, "%.2f", cpWhite / 100.0)}"
         else -> String.format(Locale.US, "%.2f", cpWhite / 100.0)
     }
