@@ -54,7 +54,7 @@ class MaiaDeviceTest {
         try {
             assertTrue("WebView did not start", ready.await(60, TimeUnit.SECONDS))
             instrumentation.runOnMainSync {
-                web.evaluateJavascript("""(async()=>{try{const m=await import('/maia/tools/doppelmaia/base-model.js');const r=await fetch('/maia/test-fixture.onnx');if(!r.ok)throw Error('fixture missing');await m.saveBase(await r.blob());MaiaAndroid.installed('');}catch(e){MaiaAndroid.installed(String(e.message||e));}})()""", null)
+                web.evaluateJavascript("""(async()=>{try{const m=await import('https://appassets.androidplatform.net/maia/tools/doppelmaia/base-model.js');const r=await fetch('/maia/test-fixture.onnx');if(!r.ok)throw Error('fixture missing');await m.saveBase(await r.blob());MaiaAndroid.installed('');}catch(e){MaiaAndroid.installed(String(e.message||e));}})()""", null)
             }
             assertTrue("Model import timed out", installed.await(120, TimeUnit.SECONDS))
             assertTrue(failure.get(), failure.get() == null)
