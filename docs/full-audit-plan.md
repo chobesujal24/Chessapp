@@ -442,6 +442,32 @@ Verified in this sandbox (no Android toolchain needed):
 * `node --check` on every edited runtime module;
 * the new inference page was driven end-to-end in Node with a stubbed worker and a `file:` fetch shim: warm-up → `loading,ready`, one queued prediction answered, cancelled request dropped, a failing load reported once and **not** retried during the 60 s cooldown, an immediate reload for a different model, and the `legacy-*` wrapper path.
 
+### 9.6 Post-merge re-audit (second pass)
+
+A second read of the merged tree found one regression in the work above and four
+smaller defects. All are fixed in the commit that follows the merge of PR #20.
+
+| # | Where | Defect | Fix |
+|---|-------|--------|-----|
+| 1 | `AcasMainViewModel.evaluateStudioPosition` final update | The terminal snapshot was assigned raw, while the streaming updates and the live path go through `withCachedNeuralArrow()`. A prediction that finished **before** the last depth (the common case — the arrow is requested on the first PV) was erased when analysis completed, so the arrow appeared and then vanished. | `eval.withCachedNeuralArrow().copy(lastMoveQuality = quality)` — mirrors the live collector. |
+| 2 | `LiveArenaScreen` HUD | The Maia failure line was matched first and unconditionally, so the premove/opponent line — the reason the HUD exists during a game — disappeared whenever the neural helper was down, and the raw bridge message was pushed into a one-line label. | Premove/opponent lines ranked first; failure becomes a short "open Overlays to retry" hint in `theme.danger`. |
+| 3 | `AcasMainViewModel.onWebViewBoardState` | FEN from third-party page JS was passed straight to the lenient `fromFen()`. A grid with a missing king, no side-to-move field or more than eight files became a nonsense position that was still searched for the full move budget on every observer tick. | `isStructurallyValidFen()` (8 ranks × 8 files, one king per side, `w`/`b`) plus a length cap on the host string. |
+| 4 | `AcasMainViewModel.onWebViewGameFinished` | Page-supplied JSON parsed without bounds; every field was forwarded at unbounded length into the review importer. | Payload capped at 200 000 chars, move list at 1000 × 12 chars, free-text fields length-limited. |
+| 5 | `BoardOverlaysSheet` retry chip | `maiaStatusLine.take(48)` on a single-line button cut real messages mid-word ("failed to fetch dynamically imported module: /maia/…"). | `maxLines = 2` + ellipsis. |
+| 6 | `barProfile` | Its hash came from `AcasSettings.defaultEngineBudget()` — the CPU-only fallback — so the engine budget card's number and the bar's real hash disagreed. | `barHashMb()` reads `settings.engineBudget`, applied at each call site. |
+
+Checked and found **correct** (no change made), so they are not re-opened:
+
+* local search terminal depth — `finalPvs` is non-empty whenever `legal` is non-empty, so the
+  `depth = 0` guard cannot suppress a real result, and no negative-depth update is ever emitted;
+* `UciPositionHistory.from` caching and the compiled `BOUNDED` regex in `UciPvTracker`;
+* lazy TT/killer/history in `SearchContext` (only local search touches them);
+* Maia personal/legacy model IDs (`maia3-`/`legacy-` + UUID) against the bridge allowlist and
+  `getPersonalModel`'s validator; bundled ratings 1100–1900, 2200 and the `legacy-base-` branch;
+* `Object.entries(result.policy)[0]` in `inference.js` — UCI keys are not integer-like, so
+  insertion order is preserved and this is the top policy move;
+* worker `init`/`inference` input narrowing (`session.inputNames`, tensor byte lengths).
+
 ### 9.5 Why Maia could not work before (short version)
 
 1. The worker imported an ONNX Runtime bundle that has **no** `.wasm` beside it — every base/personal/bundled Maia 3 load died there.
@@ -455,4 +481,4 @@ Verified in this sandbox (no Android toolchain needed):
 * P0-1 Gradle/Kotlin/Compose/KSP version mismatch — needs a real build to validate.
 * P0-4 debug keystore, P0-5 UCI cancel/stop race details in `NativeStockfishClient` (the flow is now correct for cancellation but the 40 s poll and double 5 s joins remain).
 * P0-6 release CI (45 min timeout, JDK 17 vs 21).
-* P1 bridge hardening (`LiveArenaScreen` `@JavascriptInterface` reachable from the page, no FEN validation), Room `exportSchema=false`, 180 hardcoded strings, `DownloadService` ordering.
+* P1 bridge hardening — *partially done in §9.6*: FEN/move/payload validation and length caps are in. Remaining: the bridge is still reachable from any page the WebView loads (there is no origin check inside `AcasCommLinkJsBridge`), Room `exportSchema=false`, 180 hardcoded strings, `DownloadService` ordering.
