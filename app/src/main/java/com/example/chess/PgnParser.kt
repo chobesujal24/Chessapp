@@ -41,6 +41,7 @@ object PgnParser {
     private val headerRegex = Regex("""\[([A-Za-z0-9_]+)\s+"([^"]*)"\]""")
     private val moveNumberRegex = Regex("""^\d+\.+$""")
     private val resultTokens = setOf("1-0", "0-1", "1/2-1/2", "*")
+    private val SAN_PATTERN = Regex("""^([KQRBN]?)([a-h]?[1-8]?)(x?)([a-h][1-8])(?:=?([QRBNK]))?$""")
 
     fun parsePgn(rawPgn: String, fallbackUrl: String = "", strict: Boolean = false): ParsedPgnGame? {
         val cleaned = rawPgn.trim()
@@ -65,8 +66,10 @@ object PgnParser {
         }
 
         val startFen = headers["FEN"]?.takeIf { it.isNotBlank() }
+        if (strict && variant == ChessVariant.CHESS960 && startFen == null) return null
         val startPos = if (startFen != null) {
-            ChessBoardEngine.fromFen(startFen, variant)
+            if (strict) FenValidation.parse(startFen, variant) ?: return null
+            else ChessBoardEngine.fromFen(startFen, variant)
         } else {
             ChessBoardEngine.initialPosition(variant)
         }
@@ -80,8 +83,9 @@ object PgnParser {
         val positions = mutableListOf(startPos)
         var currentPos = startPos
 
-        for (token in moveTokens) {
+        for ((tokenIndex, token) in moveTokens.withIndex()) {
             if (token in resultTokens) {
+                if (strict && tokenIndex != moveTokens.lastIndex) return null
                 if (detectedResult == "*") detectedResult = token
                 break
             }
@@ -304,76 +308,38 @@ object PgnParser {
             .trimEnd('!', '?', '+', '#')
         if (cleaned.isEmpty()) return null
 
-        // 1. Direct UCI match (e.g., e2e4, e7e8q)
-        if (cleaned.length in 4..5 && cleaned[0] in 'a'..'h' && cleaned[1] in '1'..'8' &&
-            cleaned[2] in 'a'..'h' && cleaned[3] in '1'..'8'
-        ) {
-            legal.firstOrNull { it.uci.equals(cleaned, ignoreCase = true) }?.let { return it }
-        }
+        // UCI, including Chess960 king-to-rook castling and Crazyhouse drops.
+        legal.firstOrNull { it.uci.equals(cleaned, ignoreCase = true) }?.let { return it }
 
-        // 2. Direct SAN match against engine-generated SAN
         val normalized = cleaned.replace('0', 'O')
-        legal.firstOrNull {
-            ChessBoardEngine.moveToSan(pos, it).trimEnd('+', '#') == normalized
-        }?.let { return it }
-
-        // 3. Castling match
         if (normalized == "O-O" || normalized == "O-O-O") {
             val isKingside = normalized == "O-O"
-            return legal.firstOrNull { mv ->
-                mv.isCastle && (
-                    (isKingside && mv.to.file >= 6) ||
-                        (!isKingside && mv.to.file <= 2)
-                    )
-            }
+            return legal.firstOrNull { it.isCastle && (if (isKingside) it.to.file == 6 else it.to.file == 2) }
+        }
+        // Accept the abbreviated pawn-drop notation used by some PGN exporters.
+        if (cleaned.startsWith('@')) {
+            return legal.firstOrNull { it.dropPiece == PieceType.PAWN && it.to.algebraic == cleaned.drop(1) }
         }
 
-        // 4. Structured SAN parsing (handles non-standard disambiguation or missing 'x')
-        var work = cleaned.replace("x", "").replace("X", "")
-        var promo: PieceType? = null
-        val eqIdx = work.indexOf('=')
-        if (eqIdx >= 0 && eqIdx + 1 < work.length) {
-            promo = PieceType.fromChar(work[eqIdx + 1])
-            work = work.substring(0, eqIdx)
-        } else if (work.length >= 3 && work.last() in listOf('Q', 'R', 'B', 'N') &&
-            work[work.length - 2] in '1'..'8'
-        ) {
-            promo = PieceType.fromChar(work.last())
-            work = work.dropLast(1)
-        }
-
-        if (work.length < 2) return null
-        val destStr = work.takeLast(2)
-        val destSq = Square.fromAlgebraic(destStr) ?: return null
-        val prefix = work.dropLast(2)
-
-        val pieceType: PieceType
-        val disambig: String
-        if (prefix.isNotEmpty() && prefix[0] in listOf('K', 'Q', 'R', 'B', 'N')) {
-            pieceType = PieceType.fromChar(prefix[0]) ?: PieceType.PAWN
-            disambig = prefix.drop(1)
-        } else {
-            pieceType = PieceType.PAWN
-            disambig = prefix
-        }
-
-        var fromFile: Int? = null
-        var fromRank: Int? = null
-        for (c in disambig) {
-            when (c) {
-                in 'a'..'h' -> fromFile = c - 'a'
-                in '1'..'8' -> fromRank = c - '1'
-            }
-        }
-
-        return legal.firstOrNull { mv ->
-            val p = pos.pieceAt(mv.from) ?: return@firstOrNull false
-            p.type == pieceType &&
-                mv.to == destSq &&
-                (promo == null || mv.promotion == promo) &&
+        // Parse SAN/long algebraic into constraints instead of generating SAN for
+        // every legal move. This avoids repeated full move generation per token.
+        // Tolerate a missing capture marker, but never guess among ambiguous moves.
+        val match = SAN_PATTERN.matchEntire(cleaned) ?: return null
+        val pieceType = match.groupValues[1].firstOrNull()?.let { PieceType.fromChar(it) } ?: PieceType.PAWN
+        val disambig = match.groupValues[2]
+        val fromFile = disambig.firstOrNull { it in 'a'..'h' }?.minus('a')
+        val fromRank = disambig.firstOrNull { it in '1'..'8' }?.minus('1')
+        val captureSpecified = match.groupValues[3].isNotEmpty()
+        val destSq = Square.fromAlgebraic(match.groupValues[4]) ?: return null
+        val promo = match.groupValues[5].firstOrNull()?.let { PieceType.fromChar(it) }
+        if (promo == PieceType.KING && pos.variant != ChessVariant.ANTICHESS) return null
+        return legal.filter { mv ->
+            val piece = if (mv.dropPiece == null && !mv.isCastle) pos.pieceAt(mv.from) else null
+            piece?.type == pieceType && mv.to == destSq && mv.promotion == promo &&
+                (!captureSpecified || pos.pieceAt(mv.to) != null || mv.isEnPassant) &&
                 (fromFile == null || mv.from.file == fromFile) &&
                 (fromRank == null || mv.from.rank == fromRank)
-        }
+        }.singleOrNull()
     }
 
     fun formatTimeControl(tc: String): String {

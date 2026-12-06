@@ -73,7 +73,7 @@ data class Square(val file: Int, val rank: Int) {
 
     companion object {
         fun fromAlgebraic(s: String): Square? {
-            if (s.length < 2) return null
+            if (s.length != 2) return null
             val f = s[0] - 'a'
             val r = s[1] - '1'
             if (f !in 0..7 || r !in 0..7) return null
@@ -108,14 +108,14 @@ data class ChessMove(
         fun fromUci(uci: String): ChessMove? {
             val trimmed = uci.trim()
             if (trimmed.length == 4 && trimmed[1] == '@') {
-                val drop = PieceType.fromChar(trimmed[0]) ?: return null
+                val drop = PieceType.fromChar(trimmed[0])?.takeUnless { it == PieceType.KING } ?: return null
                 val to = Square.fromAlgebraic(trimmed.substring(2, 4)) ?: return null
                 return ChessMove(from = to, to = to, dropPiece = drop)
             }
-            if (trimmed.length < 4) return null
+            if (trimmed.length !in 4..5) return null
             val from = Square.fromAlgebraic(trimmed.substring(0, 2)) ?: return null
             val to = Square.fromAlgebraic(trimmed.substring(2, 4)) ?: return null
-            val promo = if (trimmed.length >= 5) PieceType.fromChar(trimmed[4]) else null
+            val promo = if (trimmed.length == 5) PieceType.fromChar(trimmed[4])?.takeUnless { it == PieceType.PAWN } ?: return null else null
             return ChessMove(from = from, to = to, promotion = promo)
         }
     }

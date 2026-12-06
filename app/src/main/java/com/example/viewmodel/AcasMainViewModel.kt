@@ -9,6 +9,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.chess.CapturedDelta
 import com.example.chess.ChessBoardEngine
+import com.example.chess.FenValidation
 import com.example.chess.ChessBotProfile
 import com.example.chess.ChessBotRoster
 import com.example.chess.ChessMove
@@ -945,12 +946,14 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun loadFenIntoStudio(fen: String) {
-        studioBotJob?.cancel()
+    fun loadFenIntoStudio(fen: String): Boolean {
         val trimmed = fen.trim()
-        if (trimmed.isBlank()) return
         val variant = _studioState.value.variant
-        val parsed = ChessBoardEngine.fromFen(trimmed, variant)
+        val parsed = FenValidation.parse(trimmed, variant) ?: run {
+            _statusBanner.value = "Invalid FEN for the selected variant. The current board was not changed."
+            return false
+        }
+        studioBotJob?.cancel()
         val status = ChessBoardEngine.evaluateGameStatus(parsed, emptyList())
         _studioState.update {
             it.copy(
@@ -973,6 +976,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         }
         evaluateStudioPosition(speakAlert = false)
         triggerBotTurnIfNeeded()
+        return true
     }
 
     private fun isPlayersTurnInStudio(st: StudioUiState): Boolean {
