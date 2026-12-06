@@ -16,7 +16,7 @@ import java.io.FilterInputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
-/** Serves packaged files and one fixed public model URL; all other requests and navigation are denied. */
+/** Serves packaged files and strictly validated public model/game requests; all other requests and navigation are denied. */
 object MaiaWebView {
     const val ORIGIN = "https://appassets.androidplatform.net"
     const val TRAINER = "$ORIGIN/maia/tools/doppelmaia/android.html"
@@ -56,6 +56,7 @@ object MaiaWebView {
                 if (u.scheme != "https" || u.host != "appassets.androidplatform.net" || u.port != -1 ||
                     !path.startsWith("/maia/") || path.split('/').any { it == ".." || it == "." } || request.method != "GET") return denied()
                 if (path == "/maia/base-model.download") return downloadBase()
+                if (path == "/maia/games.download") return downloadGames(u)
                 return try {
                     val input = context.assets.open(path.removePrefix("/"))
                     val mime = when (path.substringAfterLast('.', "")) {
@@ -107,6 +108,48 @@ object MaiaWebView {
         } catch (_: Exception) {
             connection?.disconnect()
             WebResourceResponse("text/plain", "UTF-8", 503, "Model download failed", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+        }
+    }
+    // The URL is constructed from validated user options, never from a remote
+    // archive URL. Requests cannot carry app cookies or authentication.
+    private fun downloadGames(uri: Uri): WebResourceResponse {
+        val target = PublicGameRequest.target(uri) ?: return denied()
+        var connection: HttpURLConnection? = null
+        return try {
+            connection = URL(target).openConnection() as HttpURLConnection
+            val conn = connection
+            conn.instanceFollowRedirects = false
+            conn.connectTimeout = 20_000; conn.readTimeout = 45_000
+            conn.setRequestProperty("Accept", if (uri.getQueryParameter("site") == "lichess") "application/x-ndjson" else "application/json")
+            conn.setRequestProperty("Accept-Encoding", "identity")
+            conn.setRequestProperty("User-Agent", "ChessApp-Maia-Game-Importer")
+            val code = conn.responseCode
+            if (code != 200) {
+                conn.disconnect()
+                val status = if (code == 404 || code == 429) code else 502
+                return WebResourceResponse("text/plain", "UTF-8", status, if (status == 404) "Not Found" else if (status == 429) "Too Many Requests" else "Bad Gateway", emptyMap(), ByteArrayInputStream(ByteArray(0)))
+            }
+            val max = 32L * 1024 * 1024
+            check(conn.contentLengthLong < 0 || conn.contentLengthLong <= max) { "Response too large" }
+            val stream = object : FilterInputStream(conn.inputStream) {
+                private var count = 0L
+                override fun read(): Int {
+                    val value = `in`.read()
+                    if (value >= 0 && ++count > max) throw java.io.IOException("Response too large")
+                    return value
+                }
+                override fun read(b: ByteArray, off: Int, len: Int): Int {
+                    val n = `in`.read(b, off, len)
+                    if (n > 0) { count += n; if (count > max) throw java.io.IOException("Response too large") }
+                    return n
+                }
+                override fun close() { try { super.close() } finally { conn.disconnect() } }
+            }
+            WebResourceResponse("application/octet-stream", null, 200, "OK",
+                mapOf("Cross-Origin-Resource-Policy" to "same-origin", "Cache-Control" to "no-store"), stream)
+        } catch (_: Exception) {
+            connection?.disconnect()
+            WebResourceResponse("text/plain", "UTF-8", 502, "Game service unavailable", emptyMap(), ByteArrayInputStream(ByteArray(0)))
         }
     }
     private fun denied() = WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(ByteArray(0)))

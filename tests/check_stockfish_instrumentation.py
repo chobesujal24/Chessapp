@@ -7,7 +7,7 @@ root = Path("app/build/outputs/androidTest-results/connected")
 cases = []
 for path in root.rglob("*.xml"):
     cases.extend(ElementTree.parse(path).iter("testcase"))
-for name in ("com.example.chess.StockfishDeviceTest", "com.example.maia.MaiaDeviceTest"):
+for name in ("com.example.chess.StockfishDeviceTest", "com.example.maia.MaiaDeviceTest", "com.example.maia.MaiaTrainerDeviceTest", "com.example.maia.MaiaTrainingDeviceTest"):
     selected = [case for case in cases if case.get("classname") == name]
     if len(selected) != 1:
         raise SystemExit(f"Expected one {name} case, found {len(selected)} under {root}")
