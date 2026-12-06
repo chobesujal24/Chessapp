@@ -8,7 +8,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.example.MainActivity
+import androidx.activity.ComponentActivity
 import com.example.maia.MaiaWebView
 import com.example.ui.theme.AcasMobileTheme
 import com.example.viewmodel.AcasMainViewModel
@@ -20,7 +20,7 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class DoppelMaiaEmbeddingTest {
-    @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     private fun webViews(view: View): List<WebView> =
         (if (view is WebView) listOf(view) else emptyList()) +
@@ -40,7 +40,7 @@ class DoppelMaiaEmbeddingTest {
             compose.runOnUiThread { loaded = webViews(activity.window.decorView).any { it.url == MaiaWebView.TRAINER } }
             loaded
         }
-        assertEquals(MainActivity::class.java, activity.javaClass)
+        assertEquals(ComponentActivity::class.java, activity.javaClass)
         compose.onNodeWithTag("doppelmaia_heuristic_tab").performClick()
         compose.onNodeWithTag("doppelmaia_trainer").assertDoesNotExist()
         compose.onNodeWithTag("doppelmaia_neural_tab").performClick()
