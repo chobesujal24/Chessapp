@@ -25,13 +25,13 @@ class NeuralMaia(private val context: Context) {
     private fun start() {
         if (web != null) return
         ready = CompletableDeferred()
-        web = MaiaWebView.create(context) {
+        web = MaiaWebView.create(context, onRendererGone = {
             web = null
             val error = IllegalStateException("Maia WebView stopped, possibly due to low memory. Try again.")
             ready.completeExceptionally(error)
             pending.values.forEach { it.completeExceptionally(error) }
             pending.clear()
-        }.also { view ->
+        }).also { view ->
             view.addJavascriptInterface(object {
                 @JavascriptInterface fun ready() { handler.post { ready.complete(Unit) } }
                 @JavascriptInterface fun result(id: Int, move: String, confidence: Double, error: String) {

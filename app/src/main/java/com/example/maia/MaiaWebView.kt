@@ -23,7 +23,7 @@ object MaiaWebView {
     const val INFERENCE = "$ORIGIN/maia/tools/doppelmaia/inference.html"
 
     @SuppressLint("SetJavaScriptEnabled")
-    fun create(context: Context, onRendererGone: () -> Unit = {}): WebView = WebView(context).apply {
+    fun create(context: Context, onRendererGone: () -> Unit = {}, onPageLoaded: (WebView) -> Unit = {}): WebView = WebView(context).apply {
         // Keep our trusted, locally served pages in their own persistent profile.
         // Only opt this exact origin into WebView's relaxed isolation on versions
         // that explicitly support it; never allowlist arbitrary browsing content.
@@ -48,6 +48,9 @@ object MaiaWebView {
                 view.destroy()
                 onRendererGone()
                 return true
+            }
+            override fun onPageFinished(view: WebView, url: String) {
+                if (url == TRAINER || url == INFERENCE) onPageLoaded(view)
             }
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = true
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse {
