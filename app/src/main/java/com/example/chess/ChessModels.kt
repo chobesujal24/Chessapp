@@ -221,7 +221,9 @@ data class MoveRecord(
     val san: String,
     val fenAfter: String,
     val evalAfterCp: Int,
-    val quality: MoveQuality
+    val quality: MoveQuality,
+    // False until comparable completed searches exist for both sides of the move.
+    val qualityConfirmed: Boolean = true
 )
 
 @Immutable

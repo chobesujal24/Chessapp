@@ -198,8 +198,8 @@ val AcasAppThemes = listOf(
         outlineSubtle = Color(0xFF46443F),
         glassFillTop = Color(0xFF2D2C29),
         glassFillBottom = Color(0xFF242320),
-        glassDockTop = Color(0xF5182130),
-        glassDockBottom = Color(0xF5121824),
+        glassDockTop = Color(0xFF2B2A27),
+        glassDockBottom = Color(0xFF242320),
         glassSpecularTop = Color(0x18FFFFFF),
         glassSpecularMid = Color(0x08FFFFFF),
         glassSpecularBottom = Color(0x52000000),
@@ -239,8 +239,8 @@ val AcasAppThemes = listOf(
         cardPeriwinkle = Color(0xFF292D30),
         cardLavender = Color(0xFF2B2B2B),
         cardCeramic = Color(0xFF292825),
-        dockSurface = Color(0xF5161E2C),
-        dockIconInactive = Color(0xFFB7C5D2),
+        dockSurface = Color(0xFF242320),
+        dockIconInactive = Color(0xFFCCC8C1),
         tickActiveWarm = Color(0xFFD8BCA4),
         tickInactive = Color(0x2EFFFFFF)
     ),
@@ -260,8 +260,8 @@ val AcasAppThemes = listOf(
         outlineSubtle = Color(0xFF36342F),
         glassFillTop = Color(0xFF292825),
         glassFillBottom = Color(0xFF1D1C1B),
-        glassDockTop = Color(0xF5182130),
-        glassDockBottom = Color(0xF5121824),
+        glassDockTop = Color(0xFF262523),
+        glassDockBottom = Color(0xFF1D1C1B),
         glassSpecularTop = Color(0x22FFF5E5),
         glassSpecularMid = Color(0x0AFFF5E5),
         glassSpecularBottom = Color(0x52000000),
@@ -301,7 +301,7 @@ val AcasAppThemes = listOf(
         cardPeriwinkle = Color(0xFF282620),
         cardLavender = Color(0xFF282624),
         cardCeramic = Color(0xFF201F1D),
-        dockSurface = Color(0xF5161E2C),
+        dockSurface = Color(0xFF1D1C1B),
         dockIconInactive = Color(0xFFBDB5A9),
         tickActiveWarm = Color(0xFFD6A98F),
         tickInactive = Color(0x2EFFFFFF)
@@ -665,6 +665,12 @@ val AcasBoardThemes = listOf(
         highlightTo = Color(0x9C4E82E6),
         coordLight = Color(0xFF53708F),
         coordDark = Color(0xFFEAF0F6)
+    ),
+    BoardThemeColors(
+        id = "club_green", displayName = "Club Green", category = "Classic",
+        lightSquare = Color(0xFFEBECD0), darkSquare = Color(0xFF779556),
+        highlightFrom = Color(0x78F6F669), highlightTo = Color(0xA6C9CE53),
+        coordLight = Color(0xFF55763C), coordDark = Color(0xFFEBECD0)
     ),
     BoardThemeColors(
         id = "classic_green", displayName = "Classic Green", category = "Classic",

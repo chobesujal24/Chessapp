@@ -517,7 +517,7 @@ fun AnalysisStudioScreen(
                                     }
                                 } else if (isEvalFresh && studio.evaluation != null) {
                                     Text(
-                                        text = "Depth ${studio.evaluation!!.depth}",
+                                        text = "${studio.evaluation!!.activeEngineNames.joinToString()} · depth ${studio.evaluation!!.depth}",
                                         style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                                         color = cs.primary,
                                         maxLines = 1
@@ -592,7 +592,7 @@ fun AnalysisStudioScreen(
                             showLegalMoveDots = settings.showLegalMoveDots,
                             showLastMoveHighlight = settings.showLastMoveHighlight,
                             showMoveQualityBadges = settings.showMoveQualityBadges,
-                            lastMoveQuality = studio.moveHistory.lastOrNull()?.quality,
+                            lastMoveQuality = studio.moveHistory.lastOrNull()?.takeIf { it.qualityConfirmed }?.quality,
                             opponentThreatMove = studio.opponentThreatMove,
                             showThreatArrow = settings.showThreatArrow,
                             hapticFeedbackEnabled = settings.hapticFeedbackEnabled,
@@ -778,7 +778,7 @@ fun AnalysisStudioScreen(
                                 val lines = if (isEvalFresh) studio.evaluation?.pvLines.orEmpty() else emptyList()
                                 if (lines.isNotEmpty()) {
                                     Text(
-                                        text = "Analysis: ${studio.evaluation?.activeEngineNames?.joinToString().orEmpty()}" +
+                                        text = "Analysis: ${studio.evaluation?.activeEngineNames?.joinToString().orEmpty()} · depth ${studio.evaluation?.depth}" +
                                             if (!studio.position.externalStateComplete) " · incomplete variant state" else "",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = cs.onSurfaceVariant
@@ -855,7 +855,7 @@ fun AnalysisStudioScreen(
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         studio.moveHistory.takeLast(14).forEach { rec ->
-                                            val qColor = qualityColor(rec.quality)
+                                            val qColor = if (rec.qualityConfirmed) qualityColor(rec.quality) else cs.outlineVariant
                                             Surface(
                                                 shape = RoundedCornerShape(8.dp),
                                                 color = cs.surfaceContainerLow,
@@ -1514,7 +1514,7 @@ private fun FullscreenStudioBoard(
                     showLegalMoveDots = settings.showLegalMoveDots,
                     showLastMoveHighlight = settings.showLastMoveHighlight,
                     showMoveQualityBadges = settings.showMoveQualityBadges,
-                    lastMoveQuality = studio.moveHistory.lastOrNull()?.quality,
+                    lastMoveQuality = studio.moveHistory.lastOrNull()?.takeIf { it.qualityConfirmed }?.quality,
                     opponentThreatMove = studio.opponentThreatMove,
                     showThreatArrow = settings.showThreatArrow,
                     hapticFeedbackEnabled = settings.hapticFeedbackEnabled,

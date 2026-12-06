@@ -27,6 +27,7 @@ import com.example.chess.GameStatus
 import com.example.chess.GameTermination
 import com.example.chess.MaiaPersonalityConfig
 import com.example.chess.MoveQuality
+import com.example.chess.StudioMoveAnalysis
 import com.example.chess.MoveRecord
 import com.example.chess.MultiEngineCoordinator
 import com.example.chess.OpeningExplorer
@@ -370,6 +371,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
             settings.collectLatest { s ->
                 voiceEngine.applyConfig(s.voiceAdvanced, s.selectedLocaleCode)
+                soundEngine.preloadPack(s.selectedSoundPackId)
                 pieceSpriteCache.prefetchStyle(
                     PieceVisualStyle.fromId(s.selectedPieceStyleId),
                     s.engineBoardTweaks.enableOnlineSprites
@@ -1135,15 +1137,11 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     private fun executeStudioMove(move: ChessMove, fromBot: Boolean = false) {
         val st = _studioState.value
         val prevPos = st.position
-        val prevEval = st.evaluation
-        val prevFen = prevPos.toFen()
+        val prevEval = st.evaluation?.takeIf { !st.isEvaluating && it.fen == prevPos.toFen() }
         val mover = prevPos.sideToMove
         val san = ChessBoardEngine.moveToSan(prevPos, move)
         val isCapture = prevPos.pieceAt(move.to) != null || move.isEnPassant
-        val isTop = prevEval?.fen == prevFen && prevEval.pvLines.firstOrNull()?.movesUci?.firstOrNull() == move.uci
-        val isBook = prevEval?.fen == prevFen && prevEval.bookHitMoveUci == move.uci
         val prevEvalCpWhite = prevEval?.scoreCpWhite ?: 0
-        val prevScoreForMover = if (mover == PieceColor.WHITE) prevEvalCpWhite else -prevEvalCpWhite
 
         val nextPos = ChessBoardEngine.applyMoveUnchecked(prevPos, move)
         val gaveCheck = ChessBoardEngine.isKingInCheck(nextPos, nextPos.sideToMove)
@@ -1153,7 +1151,9 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
 
         val delta = ChessBoardEngine.computeCapturedDelta(nextPos)
         val soundEvent = when {
+            gameStatus.isOver -> ChessSoundEvent.GAME_END
             gaveCheck -> ChessSoundEvent.CHECK
+            move.promotion != null -> ChessSoundEvent.PROMOTION
             move.isCastle -> ChessSoundEvent.CASTLE
             isCapture -> ChessSoundEvent.CAPTURE
             else -> ChessSoundEvent.MOVE
@@ -1166,7 +1166,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             san = san,
             fenAfter = nextPos.toFen(),
             evalAfterCp = prevEvalCpWhite,
-            quality = if (isBook) MoveQuality.BOOK else if (isTop) MoveQuality.BEST else MoveQuality.GOOD
+            quality = MoveQuality.GOOD,
+            qualityConfirmed = false
         )
         val updatedMoves = st.moveHistory + provisionalRecord
         val openingRec = OpeningExplorer.recognize(updatedMoves.map { it.uci }, nextPos)
@@ -1220,10 +1221,10 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             speakAlert = settings.value.autoSpeakCoach && (!fromBot || st.playMode == StudioPlayMode.PLAY_COACH),
             lastMoveSan = san,
             moverColor = mover,
-            prevEvalCpWhite = prevEvalCpWhite,
-            prevScoreForMover = prevScoreForMover,
-            wasTopEngineMove = isTop,
-            wasBookMove = isBook,
+            beforePosition = prevPos,
+            beforeHistory = st.positionHistory,
+            beforeEvaluation = prevEval,
+            playedMoveUci = move.uci,
             fromBot = fromBot,
             triggerBotAfterEvalIfClean = waitForCoachBeforeBot
         )
@@ -1305,10 +1306,10 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         speakAlert: Boolean,
         lastMoveSan: String = "",
         moverColor: PieceColor? = null,
-        prevEvalCpWhite: Int = 0,
-        prevScoreForMover: Int = 0,
-        wasTopEngineMove: Boolean = false,
-        wasBookMove: Boolean = false,
+        beforePosition: ChessPosition? = null,
+        beforeHistory: List<ChessPosition> = emptyList(),
+        beforeEvaluation: EngineEvaluation? = null,
+        playedMoveUci: String? = null,
         fromBot: Boolean = false,
         triggerBotAfterEvalIfClean: Boolean = false
     ) {
@@ -1327,10 +1328,23 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 stSnapshot.boardFlipped -> PieceColor.BLACK
                 else -> PieceColor.WHITE
             }
+            val profiles = if (neuralMaia.selected()) s.engineProfiles.filterNot { it.kind == EngineKind.MAIA_HUMAN } else s.engineProfiles
+            // A fast move may arrive while the previous position is still being searched.
+            // Obtain a completed before-evaluation instead of inventing a zero baseline.
+            val before = if (moverColor != null && beforePosition != null) {
+                beforeEvaluation ?: engineCoordinator.evaluatePosition(
+                    pos = beforePosition, profiles = profiles, maiaConfig = activeMaiaConfig(),
+                    bookHitUci = repository.lookupBookMoveUci(beforePosition.toFen()),
+                    perspective = perspective, globalContemptCp = s.engineBoardTweaks.globalContemptCp,
+                    moveOverheadMs = s.engineBoardTweaks.moveOverheadMs,
+                    premoveSafetyThresholdCp = s.engineBoardTweaks.premoveSafetyThresholdCp,
+                    positionHistory = beforeHistory
+                )
+            } else null
             var finalEval: EngineEvaluation? = null
             engineCoordinator.evaluatePositionStream(
                 pos = pos,
-                profiles = if (neuralMaia.selected()) s.engineProfiles.filterNot { it.kind == EngineKind.MAIA_HUMAN } else s.engineProfiles,
+                profiles = profiles,
                 maiaConfig = activeMaiaConfig(),
                 bookHitUci = bookHit,
                 perspective = perspective,
@@ -1354,13 +1368,10 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             // Guard against stale async result overwriting a newer position
             if (_studioState.value.position.toFen() != targetFen) return@launch
 
-            val quality = if (moverColor != null) {
-                val afterScoreForMover = if (moverColor == PieceColor.WHITE) eval.scoreCpWhite else -eval.scoreCpWhite
-                val deltaForMover = afterScoreForMover - prevScoreForMover
-                ChessBoardEngine.classifyMoveQuality(deltaForMover, wasTopEngineMove, wasBookMove)
-            } else {
-                MoveQuality.GOOD
-            }
+            val quality = if (moverColor != null && playedMoveUci != null) {
+                StudioMoveAnalysis.classify(before, eval, moverColor, playedMoveUci)
+            } else null
+            val prevEvalCpWhite = before?.scoreCpWhite ?: eval.scoreCpWhite
 
             val retryMsg = if (
                 stSnapshot.playMode == StudioPlayMode.PLAY_COACH &&
@@ -1369,7 +1380,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 (quality == MoveQuality.BLUNDER || quality == MoveQuality.MISTAKE)
             ) {
                 val persona = currentPersona()
-                "${persona.name}: $lastMoveSan was a ${quality.label} (${quality.badge}). Want to retry that move?"
+                "${persona.name}: $lastMoveSan was a ${quality?.label} (${quality?.badge}). Want to retry that move?"
             } else null
 
             _studioState.update { current ->
@@ -1377,7 +1388,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 val updatedHistory = if (current.moveHistory.isNotEmpty() && moverColor != null) {
                     val last = current.moveHistory.last().copy(
                         evalAfterCp = eval.scoreCpWhite,
-                        quality = quality
+                        quality = quality ?: current.moveHistory.last().quality,
+                        qualityConfirmed = quality != null
                     )
                     current.moveHistory.dropLast(1) + last
                 } else current.moveHistory
@@ -1413,7 +1425,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 eval = eval,
                 prevEvalCpWhite = prevEvalCpWhite,
                 lastMoveSan = lastMoveSan.ifBlank { "Starting position" },
-                moveQuality = quality
+                moveQuality = quality ?: MoveQuality.GOOD
             )
             _latestPayload.value = payload
             streamCoachFromPayload(
@@ -1434,11 +1446,13 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         val st = _studioState.value
         val resultTag = st.gameStatus.pgnResult
         val pgn = ChessBoardEngine.buildPgn(st.moveHistory, st.variant, resultTag)
-        val goodMoves = st.moveHistory.count {
-            it.quality == MoveQuality.BRILLIANT || it.quality == MoveQuality.BEST ||
-                it.quality == MoveQuality.BOOK || it.quality == MoveQuality.GOOD
+        val scoredMoves = st.moveHistory.filter { it.qualityConfirmed }
+        val goodMoves = scoredMoves.count {
+            it.quality in setOf(MoveQuality.BRILLIANT, MoveQuality.GREAT, MoveQuality.BEST,
+                MoveQuality.EXCELLENT, MoveQuality.BOOK, MoveQuality.GOOD)
         }
-        val accuracy = if (st.moveHistory.isEmpty()) 100 else ((goodMoves * 100) / st.moveHistory.size).coerceIn(40, 100)
+        // This historical archive field is a simple label percentage, not game accuracy.
+        val accuracy = if (scoredMoves.isEmpty()) -1 else (goodMoves * 100) / scoredMoves.size
         viewModelScope.launch {
             repository.saveGame(
                 ArchivedGameEntity(
@@ -2804,6 +2818,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         val isCheck = ChessBoardEngine.isKingInCheck(nextPos, nextPos.sideToMove)
         val soundEvent = when {
             isCheck -> ChessSoundEvent.CHECK
+            chosen.promotion != null -> ChessSoundEvent.PROMOTION
             chosen.isCastle -> ChessSoundEvent.CASTLE
             isCapture -> ChessSoundEvent.CAPTURE
             else -> ChessSoundEvent.MOVE
@@ -3730,6 +3745,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         val isCheck = ChessBoardEngine.isKingInCheck(after, after.sideToMove)
         val soundEvent = when {
             isCheck -> ChessSoundEvent.CHECK
+            move.promotion != null -> ChessSoundEvent.PROMOTION
             move.isCastle -> ChessSoundEvent.CASTLE
             isCapture -> ChessSoundEvent.CAPTURE
             else -> ChessSoundEvent.MOVE

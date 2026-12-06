@@ -39,6 +39,8 @@ enum class ChessSoundEvent {
     CAPTURE,
     CASTLE,
     CHECK,
+    PROMOTION,
+    GAME_END,
     BRILLIANT,
     ILLEGAL
 }
@@ -139,6 +141,7 @@ class ChessSoundEngine(private val context: Context? = null) {
         pcmCache.clear()
     }
 
+    @Synchronized
     private fun ensureSoundPoolLoaded(event: ChessSoundEvent, pack: SoundPackPreset) {
         val ctx = context ?: return
         val pool = soundPool ?: return
@@ -193,6 +196,8 @@ class ChessSoundEngine(private val context: Context? = null) {
             ChessSoundEvent.CAPTURE -> renderCaptureImpact(tuning)
             ChessSoundEvent.CASTLE -> renderCastleCadence(tuning)
             ChessSoundEvent.CHECK -> renderWoodenCheckCue(tuning)
+            ChessSoundEvent.PROMOTION -> renderPromotionCue(tuning)
+            ChessSoundEvent.GAME_END -> renderRosewoodMarimbaCue(tuning)
             ChessSoundEvent.BRILLIANT -> renderRosewoodMarimbaCue(tuning)
             ChessSoundEvent.ILLEGAL -> renderDampedFeltThud(tuning)
         }
@@ -385,6 +390,13 @@ class ChessSoundEngine(private val context: Context? = null) {
         mixInto(mix, subtleMove, startOffset = 0, gain = 0.65)
         mixInto(mix, note1, startOffset = (sampleRate * 0.010).toInt(), gain = 0.72)
         mixInto(mix, note2, startOffset = (sampleRate * 0.082).toInt(), gain = 0.78)
+        return mix
+    }
+
+    private fun renderPromotionCue(profile: WoodAcousticProfile): DoubleArray {
+        val mix = DoubleArray(sampleRate * 180 / 1000)
+        mixInto(mix, renderStauntonPlacement(76, profile, 0.85, 1.1, 510), 0, 0.85)
+        mixInto(mix, renderMarimbaBar(784.0, 140, 511), sampleRate * 30 / 1000, 0.48)
         return mix
     }
 

@@ -664,8 +664,12 @@ object GameReviewAnalyzer {
         return headline to body
     }
 
+    /** White-oriented mate score, including terminal mate zero. */
+    fun mateIsWhiteWin(cpWhite: Int, mateIn: Int): Boolean =
+        mateIn > 0 || (mateIn == 0 && cpWhite > 0)
+
     fun formatCp(cpWhite: Int, mateIn: Int?): String = when {
-        mateIn != null -> if (mateIn > 0 || (mateIn == 0 && cpWhite >= 0)) "M$mateIn" else "-M${abs(mateIn)}"
+        mateIn != null -> if (mateIsWhiteWin(cpWhite, mateIn)) "M$mateIn" else "-M${abs(mateIn)}"
         cpWhite >= 0 -> "+${String.format(Locale.US, "%.2f", cpWhite / 100.0)}"
         else -> String.format(Locale.US, "%.2f", cpWhite / 100.0)
     }

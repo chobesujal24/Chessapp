@@ -133,7 +133,7 @@ fun MaterialEvalBar(
     val scaleCp = (maxPawnsScale.coerceIn(4, 15) * 52.5).coerceAtLeast(210.0)
     val targetFraction = when {
         !isEvalFresh -> 0.5f
-        mateIn != null -> if (mateIn >= 0) 0.96f else 0.04f
+        mateIn != null -> if (GameReviewAnalyzer.mateIsWhiteWin(scoreCpWhite, mateIn)) 0.96f else 0.04f
         else -> (0.5 + 0.46 * tanh(scoreCpWhite / scaleCp)).toFloat().coerceIn(0.04f, 0.96f)
     }
     val whiteFraction by animateFloatAsState(
@@ -142,7 +142,7 @@ fun MaterialEvalBar(
         label = "m3_eval_bar"
     )
     val label = if (!isEvalFresh) "…" else GameReviewAnalyzer.formatCp(scoreCpWhite, mateIn)
-    val whiteAdvantage = (mateIn != null && mateIn >= 0) || (mateIn == null && scoreCpWhite >= 0)
+    val whiteAdvantage = (mateIn != null && GameReviewAnalyzer.mateIsWhiteWin(scoreCpWhite, mateIn)) || (mateIn == null && scoreCpWhite >= 0)
 
     Surface(
         shape = RoundedCornerShape(10.dp),
