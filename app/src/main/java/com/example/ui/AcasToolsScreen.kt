@@ -1,9 +1,5 @@
 package com.example.ui
 
-import android.content.Intent
-import androidx.compose.material3.Button
-import androidx.compose.ui.platform.LocalContext
-import com.example.maia.MaiaTrainerActivity
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -255,7 +251,9 @@ fun AcasToolsScreen(
             }
 
             key(selectedTab) {
-                Column(
+                if (selectedTab == AcasToolTab.DOPPEL_MAIA) {
+                    DoppelMaiaTab(viewModel, Modifier.weight(1f))
+                } else Column(
                     modifier = Modifier
                         .weight(1f)
                         .verticalScroll(rememberScrollState()),
@@ -266,7 +264,7 @@ fun AcasToolsScreen(
                         AcasToolTab.ADVANCED -> AdvancedSettingsHub(viewModel)
                         AcasToolTab.COACH_PROFILES -> CoachProfilesGalleryModule(viewModel)
                         AcasToolTab.ELO_EYE -> EloEyeModule(viewModel)
-                        AcasToolTab.DOPPEL_MAIA -> DoppelMaiaModule(viewModel)
+                        AcasToolTab.DOPPEL_MAIA -> Unit
                         AcasToolTab.BOOK_SMITH -> BookSmithModule(viewModel)
                         AcasToolTab.ARCHIVE -> MatchArchiveModule(viewModel, onOpenLoadedPositionInStudio)
                     }
@@ -1160,14 +1158,30 @@ private fun EloEyeModule(viewModel: AcasMainViewModel) {
 }
 
 @Composable
-private fun DoppelMaiaModule(viewModel: AcasMainViewModel) {
-    val context = LocalContext.current
-    val neuralTrainer = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        viewModel.refreshNeuralMaiaSelection()
+private fun DoppelMaiaTab(viewModel: AcasMainViewModel, modifier: Modifier = Modifier) {
+    val theme = LocalAcasTheme.current
+    var showHeuristic by rememberSaveable { mutableStateOf(false) }
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            NeumorphicPill(label = "Maia 3 trainer", selected = !showHeuristic, accent = theme.accentBright,
+                onClick = { showHeuristic = false }, modifier = Modifier.testTag("doppelmaia_neural_tab"))
+            NeumorphicPill(label = "Heuristic profiles", selected = showHeuristic, accent = theme.accentBright,
+                onClick = { showHeuristic = true }, modifier = Modifier.testTag("doppelmaia_heuristic_tab"))
+        }
+        if (showHeuristic) {
+            Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                DoppelMaiaHeuristicModule(viewModel)
+                Spacer(Modifier.height(112.dp).navigationBarsPadding())
+            }
+        } else {
+            MaiaTrainerPane(viewModel, Modifier.weight(1f).padding(bottom = 72.dp).navigationBarsPadding())
+        }
     }
-    Button(onClick = { viewModel.prepareNeuralMaiaTraining(); neuralTrainer.launch(Intent(context, MaiaTrainerActivity::class.java)) }, modifier = Modifier.fillMaxWidth()) {
-        Text("Use or train a neural Maia model")
-    }
+}
+
+@Composable
+private fun DoppelMaiaHeuristicModule(viewModel: AcasMainViewModel) {
     val profiles by viewModel.doppelMaiaProfiles.collectAsStateWithLifecycle()
     val theme = LocalAcasTheme.current
     var name by remember { mutableStateOf("") }
