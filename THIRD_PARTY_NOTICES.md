@@ -27,4 +27,7 @@ The Android assets under `app/src/main/assets/maia` include modified DoppelMaia 
 - ONNX Runtime Web 1.31.1: MIT; license and third-party notices in `maia/app/assets/engines/lc0/dist/` (source: https://github.com/microsoft/onnxruntime).
 - TensorFlow.js WebGPU: Apache-2.0 and bundled dependency notices in `maia/tools/doppelmaia/training-runtime/` (source: https://github.com/tensorflow/tfjs).
 
-The Maia 3 base weights are not packaged or automatically downloaded; the user imports them separately. Weight distribution and use are subject to their own terms. No claim is made that bundled runtime licenses grant rights to redistribute those weights.
+- Lc0 v0.32.1 WebAssembly converter from A.C.A.S: GPL-3.0-or-later. Corresponding source, submodule and the upstream build integration are under `third_party/lc0-web`; the GPL text is also packaged in `maia/app/assets/engines/lc0/dist/LC0-COPYING`.
+- Bundled original Maia 1100–1900 weights: CSSLab/maia-chess, GPL-3.0, https://github.com/CSSLab/maia-chess . Maia 2200 is by CallOn84/LeelaNets, GPL-3.0, https://github.com/CallOn84/LeelaNets . Exact weights are from A.C.A.S at the pinned revision.
+
+The Maia 3 base weights are not packaged; the user may import them or explicitly download the pinned A.C.A.S ONNX. Its use and redistribution terms are independent of the runtime. The original Maia 3 code and models are published by CSSLab under AGPL-3.0: https://github.com/CSSLab/maia3 . Review all applicable licenses and corresponding-source obligations before distribution.

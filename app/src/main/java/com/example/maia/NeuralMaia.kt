@@ -20,11 +20,18 @@ class NeuralMaia(private val context: Context) {
     private val handler = Handler(Looper.getMainLooper())
     private val next = AtomicInteger()
     fun selected(): Boolean = !prefs.getString("model", null).isNullOrEmpty()
+    fun predictsCurrentPosition(): Boolean = prefs.getString("prediction_target", "reply") == "current"
 
     private fun start() {
         if (web != null) return
         ready = CompletableDeferred()
-        web = MaiaWebView.create(context).also { view ->
+        web = MaiaWebView.create(context) {
+            web = null
+            val error = IllegalStateException("Maia WebView stopped, possibly due to low memory. Try again.")
+            ready.completeExceptionally(error)
+            pending.values.forEach { it.completeExceptionally(error) }
+            pending.clear()
+        }.also { view ->
             view.addJavascriptInterface(object {
                 @JavascriptInterface fun ready() { handler.post { ready.complete(Unit) } }
                 @JavascriptInterface fun result(id: Int, move: String, confidence: Double, error: String) {
@@ -41,15 +48,19 @@ class NeuralMaia(private val context: Context) {
     suspend fun predict(fen: String, history: List<String>): Pair<String, Float> = withTimeoutOrNull(120_000) {
         val model = prefs.getString("model", null) ?: error("No neural Maia model is selected.")
         val elo = prefs.getInt("elo", 1500)
+        val opponentElo = prefs.getInt("opponent_elo", elo)
         start(); ready.await()
         val id = next.incrementAndGet()
         val result = CompletableDeferred<Pair<String, Float>>()
         pending[id] = result
         try {
-            val args = "$id,${JSONObject.quote(model)},$elo,${JSONObject.quote(fen)},${JSONArray(history)}"
+            val args = "$id,${JSONObject.quote(model)},$elo,$opponentElo,${JSONObject.quote(fen)},${JSONArray(history)}"
             web?.evaluateJavascript("window.predict($args)", null)
             result.await()
-        } finally { pending.remove(id) }
+        } finally {
+            pending.remove(id)
+            runCatching { web?.evaluateJavascript("window.cancelPrediction($id)", null) }
+        }
     } ?: error("Maia inference timed out.")
     fun close() { pending.values.forEach { it.cancel() }; pending.clear(); web?.destroy(); web = null }
 }

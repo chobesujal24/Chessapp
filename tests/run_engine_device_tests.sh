@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Keep diagnostics and the Gradle exit code in one shell: the emulator action
+# runs each line of its script input as a separate command.
+set +e
+./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8" :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.example.chess.StockfishDeviceTest,com.example.maia.MaiaDeviceTest
+result=$?
+if [ "$result" -eq 0 ]; then python3 tests/check_stockfish_instrumentation.py; result=$?; fi
+python3 tests/report_device_test_failures.py
+exit "$result"

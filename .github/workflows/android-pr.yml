@@ -55,7 +55,11 @@ jobs:
       - name: Native Stockfish 19 Full and Lite UCI smoke tests
         run: tests/stockfish_native_smoke.sh app/build/generated/stockfish-assets/stockfish/nn-1a298aa575a0.nnue
       - name: Maia data and adapter tests
-        run: node --test third_party/acas_maia/tools/doppelmaia/data.test.mjs third_party/acas_maia/tests/adapter.test.mjs third_party/acas_maia/tests/android-data.test.mjs
+        run: node --test third_party/acas_maia/tools/doppelmaia/data.test.mjs third_party/acas_maia/tests/adapter.test.mjs third_party/acas_maia/tests/android-data.test.mjs third_party/acas_maia/tests/android-options.test.mjs third_party/acas_maia/tests/android-export.test.mjs
+      - name: Original Maia policy and training CPU smoke tests
+        run: |
+          node third_party/acas_maia/tests/legacy-policy-smoke.mjs
+          node third_party/acas_maia/tests/legacy-training-smoke.mjs
       - name: Release script tests
         run: python3 -m unittest discover -s tests -v
 
@@ -78,6 +82,14 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Create ephemeral debug key
         run: keytool -genkeypair -keystore debug.keystore -storepass android -keypass android -alias androiddebugkey -dname "CN=Android Debug,O=Android,C=US" -keyalg RSA -keysize 2048 -validity 2
+      - name: Fetch and verify Maia 3 test fixture
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p app/src/androidTest/assets
+          curl --fail --location --retry 3 -H 'Accept: application/vnd.github.raw+json' -H 'User-Agent: ChessApp-CI' -H "Authorization: Bearer $GH_TOKEN" \
+            https://api.github.com/repos/Psyyke/A.C.A.S/git/blobs/f8a21282b2a8e8a44257fba20d4b40f9b9678c38 -o app/src/androidTest/assets/maia3-fixture.onnx
+          echo '405bf76c15727dad8728b352c06a8f3c1b80fb2760e8d666b32485c63d75b856  app/src/androidTest/assets/maia3-fixture.onnx' | sha256sum -c -
       - name: Build app and device tests
         run: ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8" -Dorg.gradle.parallel=false :app:assembleDebug :app:assembleDebugAndroidTest
       - name: Enable KVM
@@ -85,7 +97,7 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Run Full and Lite on Android x86_64 emulator
+      - name: Run Stockfish and Maia on Android x86_64 emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -93,5 +105,4 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -memory 3072
-          script: >-
-            ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8" :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.example.chess.StockfishDeviceTest && python3 tests/check_stockfish_instrumentation.py
+          script: bash tests/run_engine_device_tests.sh

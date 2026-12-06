@@ -7,16 +7,32 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.webkit.RenderProcessGoneDetail
+import android.view.ViewGroup
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import java.io.ByteArrayInputStream
+import java.io.FilterInputStream
+import java.net.HttpURLConnection
+import java.net.URL
 
-/** Only packaged files are served; every other request and navigation is denied. */
+/** Serves packaged files and one fixed public model URL; all other requests and navigation are denied. */
 object MaiaWebView {
     const val ORIGIN = "https://appassets.androidplatform.net"
     const val TRAINER = "$ORIGIN/maia/tools/doppelmaia/android.html"
     const val INFERENCE = "$ORIGIN/maia/tools/doppelmaia/inference.html"
 
     @SuppressLint("SetJavaScriptEnabled")
-    fun create(context: Context): WebView = WebView(context).apply {
+    fun create(context: Context, onRendererGone: () -> Unit = {}): WebView = WebView(context).apply {
+        // Keep our trusted, locally served pages in their own persistent profile.
+        // Only opt this exact origin into WebView's relaxed isolation on versions
+        // that explicitly support it; never allowlist arbitrary browsing content.
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+            WebViewCompat.setProfile(this, "maia-local")
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.CROSS_ORIGIN_ISOLATED_ALLOWLIST)) {
+                WebViewCompat.getProfile(this).setCrossOriginIsolatedAllowlist(setOf(ORIGIN))
+            }
+        }
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
         settings.allowFileAccess = false
@@ -25,12 +41,21 @@ object MaiaWebView {
         settings.javaScriptCanOpenWindowsAutomatically = false
         settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
         webViewClient = object : WebViewClient() {
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                // A dead renderer cannot be reused. Detach and destroy every affected
+                // WebView or Android may terminate the app after an OOM/crash.
+                (view.parent as? ViewGroup)?.removeView(view)
+                view.destroy()
+                onRendererGone()
+                return true
+            }
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = true
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse {
                 val u: Uri = request.url
                 val path = u.path ?: ""
                 if (u.scheme != "https" || u.host != "appassets.androidplatform.net" || u.port != -1 ||
                     !path.startsWith("/maia/") || path.split('/').any { it == ".." || it == "." } || request.method != "GET") return denied()
+                if (path == "/maia/base-model.download") return downloadBase()
                 return try {
                     val input = context.assets.open(path.removePrefix("/"))
                     val mime = when (path.substringAfterLast('.', "")) {
@@ -39,12 +64,49 @@ object MaiaWebView {
                         else -> "application/octet-stream"
                     }
                     WebResourceResponse(mime, if (mime.startsWith("text/") || mime == "application/json") "UTF-8" else null,
-                        200, "OK", mapOf("Cross-Origin-Opener-Policy" to "same-origin",
+                        200, "OK", mapOf("Document-Isolation-Policy" to "isolate-and-require-corp",
+                            "Cross-Origin-Opener-Policy" to "same-origin",
                             "Cross-Origin-Embedder-Policy" to "require-corp",
                             "Cross-Origin-Resource-Policy" to "same-origin",
                             "Content-Security-Policy" to "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'"), input)
                 } catch (_: Exception) { denied() }
             }
+        }
+    }
+    // A single pinned, public model URL. Never proxy arbitrary URLs or credentials.
+    // SHA-256 is verified by saveBase before anything enters persistent storage.
+    private fun downloadBase(): WebResourceResponse {
+        val maxSize = 45_683_686L
+        var connection: HttpURLConnection? = null
+        return try {
+            connection = URL("https://api.github.com/repos/Psyyke/A.C.A.S/git/blobs/f8a21282b2a8e8a44257fba20d4b40f9b9678c38").openConnection() as HttpURLConnection
+            val conn = connection
+            conn.instanceFollowRedirects = false
+            conn.connectTimeout = 20_000; conn.readTimeout = 30_000
+            conn.setRequestProperty("Accept", "application/vnd.github.raw+json")
+            conn.setRequestProperty("User-Agent", "ChessApp-Maia3")
+            check(conn.responseCode == 200) { "Model download failed" }
+            val length = conn.contentLengthLong
+            check(length < 0 || length == maxSize) { "Unexpected model size" }
+            val stream = object : FilterInputStream(conn.inputStream) {
+                private var count = 0L
+                override fun read(): Int {
+                    val value = `in`.read()
+                    if (value >= 0 && ++count > maxSize) throw java.io.IOException("Model is too large")
+                    return value
+                }
+                override fun read(b: ByteArray, off: Int, len: Int): Int {
+                    val size = `in`.read(b, off, len)
+                    if (size > 0) { count += size; if (count > maxSize) throw java.io.IOException("Model is too large") }
+                    return size
+                }
+                override fun close() { try { super.close() } finally { conn.disconnect() } }
+            }
+            WebResourceResponse("application/octet-stream", null, 200, "OK",
+                mapOf("Cross-Origin-Resource-Policy" to "same-origin", "Content-Length" to maxSize.toString(), "Cache-Control" to "no-store"), stream)
+        } catch (_: Exception) {
+            connection?.disconnect()
+            WebResourceResponse("text/plain", "UTF-8", 503, "Model download failed", emptyMap(), ByteArrayInputStream(ByteArray(0)))
         }
     }
     private fun denied() = WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", emptyMap(), ByteArrayInputStream(ByteArray(0)))

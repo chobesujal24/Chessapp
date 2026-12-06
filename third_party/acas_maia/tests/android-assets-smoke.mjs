@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { openingSamples } from '../../../app/src/main/assets/maia/tools/doppelmaia/objectives.js';
+import { personalityPresets } from '../../../app/src/main/assets/maia/tools/doppelmaia/personality.js';
 
 const model = process.env.MAIA_MODEL_PATH;
 if (!model) throw new Error('Set MAIA_MODEL_PATH to the pinned upstream Maia 3 model.');
@@ -51,8 +52,11 @@ await import('../../../app/src/main/assets/maia/tools/doppelmaia/maia3-trainer-w
 const samples = openingSamples('1. e4 e5 2. Nf3 Nc6');
 // Synthetic duplicated positions are intentional: this checks plumbing only,
 // not held-out accuracy, personalization, or any improvement claim.
+const goal = process.env.MAIA_GOAL || 'imitate';
+const preset = personalityPresets[0];
 await self.onmessage({ data: {
-    type: 'train', provider: 'wasm', elo: 1500, goal: 'imitate',
+    type: 'train', provider: 'wasm', elo: 1500, goal, opening:'1. d4 d5', squares:'d4 e4',
+    personality:{ strength:preset.strength, weights:preset.weights }, personalityId:preset.id,
     options: { epochs: 1, learningRate: 0.005, batchSize: 4, featureSize: 64 },
     dataset: { train: { samples: samples.map((s, i) => ({ ...s, gameId: `train${i}` })) },
         validation: { samples: samples.map((s, i) => ({ ...s, gameId: `validation${i}` })) } }

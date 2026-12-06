@@ -27,3 +27,12 @@ export async function loadBase() {
         return await blob.arrayBuffer();
     } finally { db.close(); }
 }
+
+export async function hasBase() {
+    const db = await open();
+    try { return await new Promise((resolve, reject) => {
+        const request = db.transaction('files').objectStore('files').get('base');
+        request.onsuccess = () => resolve(request.result instanceof Blob);
+        request.onerror = () => reject(request.error);
+    }); } finally { db.close(); }
+}
