@@ -131,7 +131,7 @@ object ChessBoardEngine {
             var file = 0
             for (ch in rows[rowIdx]) {
                 if (ch == '~') {
-                    if (file > 0) board[rank * 8 + file - 1] = board[rank * 8 + file - 1]?.copy(promoted = true)
+                    if (file in 1..8) board[rank * 8 + file - 1] = board[rank * 8 + file - 1]?.copy(promoted = true)
                 } else if (ch.isDigit()) {
                     file += ch - '0'
                 } else if (file < 8) {

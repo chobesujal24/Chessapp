@@ -121,18 +121,18 @@ data class GameReviewUiState(
  */
 object GameReviewAnalyzer {
 
-    private val reviewEngineProfile = listOf(
+    internal val reviewEngineProfile = listOf(
         EngineProfile(
-            id = "review_fast_sf",
+            id = StockfishProfiles.FULL_ID,
             name = "Game Review Engine",
             kind = EngineKind.NATIVE_STOCKFISH_UCI,
             enabled = true,
-            multiPv = 2,
-            depth = 12,
+            multiPv = 1,
+            depth = 0,
             skillLevel = 20,
             threads = 1,
             limitStrength = false,
-            moveTimeMs = 800
+            moveTimeMs = 15000
         )
     )
 
@@ -305,14 +305,21 @@ object GameReviewAnalyzer {
         game: ParsedPgnGame,
         coordinator: MultiEngineCoordinator,
         sessionId: Long = System.nanoTime(),
-        selectedStockfish: EngineProfile? = null,
         onProgress: (GameReviewUiState) -> Unit
     ): GameReviewUiState = analyzeGameWithEvaluator(game, sessionId, onProgress) { pos, history ->
-        val profile = reviewEngineProfile.first().copy(id = selectedStockfish?.id ?: StockfishProfiles.FULL_ID)
-        coordinator.evaluatePosition(
-            pos = pos, profiles = listOf(profile), perspective = pos.sideToMove,
+        evaluateReviewPosition(pos, coordinator, history)
+    }
+
+    internal suspend fun evaluateReviewPosition(
+        pos: ChessPosition, coordinator: MultiEngineCoordinator, history: List<ChessPosition> = emptyList()
+    ): EngineEvaluation {
+        require(pos.variant in setOf(ChessVariant.STANDARD, ChessVariant.CHESS960)) { "Stockfish review supports standard chess and Chess960 only." }
+        val result = coordinator.evaluatePosition(
+            pos = pos, profiles = reviewEngineProfile, perspective = pos.sideToMove,
             moveOverheadMs = 10, positionHistory = history
         )
+        require(result.activeEngineNames.any { it == StockfishProfiles.FULL_NAME || it == "Local rules" }) { "Stockfish 19 Full is unavailable; review was stopped." }
+        return result
     }
 
     internal suspend fun analyzeGameWithEvaluator(
@@ -518,8 +525,7 @@ object GameReviewAnalyzer {
         reviewedMove: ReviewedMove,
         attemptedMove: ChessMove,
         variant: ChessVariant,
-        coordinator: MultiEngineCoordinator,
-        selectedStockfish: EngineProfile? = null
+        coordinator: MultiEngineCoordinator
     ): RetryFeedback = withContext(Dispatchers.Default) {
         val posBefore = ChessBoardEngine.fromFen(reviewedMove.fenBefore, variant)
         val san = ChessBoardEngine.moveToSan(posBefore, attemptedMove)
@@ -540,12 +546,7 @@ object GameReviewAnalyzer {
         }
 
         val posAfter = ChessBoardEngine.applyMoveUnchecked(posBefore, attemptedMove)
-        val evalAfter = coordinator.evaluatePosition(
-            pos = posAfter,
-            profiles = listOf(reviewEngineProfile.first().copy(id = selectedStockfish?.id ?: StockfishProfiles.FULL_ID)),
-            perspective = posAfter.sideToMove,
-            moveOverheadMs = 140
-        )
+        val evalAfter = evaluateReviewPosition(posAfter, coordinator)
         val winAfterWhite = winProbabilityWhite(evalAfter.scoreCpWhite, evalAfter.mateIn)
         val isWhite = reviewedMove.mover == PieceColor.WHITE
         val winBeforeMover = if (isWhite) reviewedMove.winPctBeforeWhite else 100.0 - reviewedMove.winPctBeforeWhite

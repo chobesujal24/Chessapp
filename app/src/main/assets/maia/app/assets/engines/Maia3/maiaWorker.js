@@ -16,6 +16,7 @@
 import * as wasmOrt from '../libraries/onnxruntime-web/ort.wasm.bundle.min.js';
 import { getPersonalModel } from './personal-models.js';
 import { float32Maia3 } from './float32.js';
+import { loadBase } from '../../../../tools/doppelmaia/base-model.js';
 let ort = wasmOrt;
 let provider = 'wasm';
 
@@ -126,8 +127,8 @@ self.onmessage = async (e) => {
 					ort.env.wasm.wasmPaths = new URL('../lc0/dist/', import.meta.url).href;
 				}
 				if(msg.modelId) {
-					const model = await getPersonalModel(msg.modelId);
-					await initSession(await model.file.arrayBuffer(), false);
+					const buffer = msg.modelId === 'base' ? await loadBase() : await (await getPersonalModel(msg.modelId)).file.arrayBuffer();
+					await initSession(buffer, false);
 					if(!session.inputNames.includes('tokens') || !session.outputNames.includes('logits_move')
 						|| !session.outputNames.includes('logits_value')) throw new Error('The uploaded ONNX file is not a compatible Maia 3 network.');
 					postMessage({ type: 'status', status: 'ready', tokenChannels });

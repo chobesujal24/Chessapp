@@ -260,11 +260,12 @@ class ExampleUnitTest {
             result = "1-0"
         )
         assertNotNull(game)
-        val result = com.example.chess.GameReviewAnalyzer.analyzeGame(
-            game = game!!,
-            coordinator = MultiEngineCoordinator(),
-            onProgress = {}
-        )
+        // The production review requires native Stockfish; this JVM test exercises
+        // the review pipeline with its explicitly injected local test evaluator.
+        val coordinator = MultiEngineCoordinator()
+        val result = com.example.chess.GameReviewAnalyzer.analyzeGameWithEvaluator(
+            game = game!!, sessionId = 1L, onProgress = {}
+        ) { pos, history -> coordinator.evaluatePosition(pos, emptyList(), positionHistory = history) }
         assertFalse(result.isAnalyzing)
         assertEquals(7, result.reviewedMoves.size)
         assertTrue(result.whiteAccuracy in 20.0..100.0)
