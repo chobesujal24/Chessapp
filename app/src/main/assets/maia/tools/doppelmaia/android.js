@@ -8,10 +8,11 @@ import { collectGames } from './game-fetch.js';
 import { ratingSummary, filterDatasetElo } from './elo-filter.js';
 import { saveDataset, loadDataset, clearDataset } from './saved-data.js';
 import { drawChart } from './charts.js';
+import { trainingBoard } from './training-board.js';
 import { savePersonalModel, saveLegacyModel, listPersonalModels, deletePersonalModel } from '../../app/assets/engines/Maia3/personal-models.js';
 const $ = id => document.getElementById(id);
 let baseReady = false, busy = false, preparing = false, prepared, savedDataset, baselineDataset, filteredDataset, worker, output, downloadController, fetchController;
-let previewVersion = 0, previewTimer, points = [], updates = 0, collectedPgn, trainingActive = false, trainingRun = 0, elapsedTimer;
+let previewVersion = 0, previewTimer, points = [], updates = 0, collectedPgn, trainingActive = false, trainingRun = 0, elapsedTimer, lastBoardUpdate = 0;
 const request = workerClient(new URL('./data-worker.js', import.meta.url));
 const number = id => Number($(id).value);
 const elos = () => predictionElos(number('prediction-elo'), number('opponent-elo'));
@@ -189,9 +190,15 @@ function currentTrainingRequest() {
         personality:{ strength:number('strength'), weights:Object.fromEntries(personalityTraits.map(({id}) => [id, number(`trait-${id}`)])) } });
 }
 function drawCharts() { drawChart($('loss-chart'), points, 'trainLoss', 'heldOutLoss'); drawChart($('accuracy-chart'), points, 'trainAccuracy', 'validationAccuracy', true); }
+function showTrainingBoard(fen, move) {
+    if(Date.now() - lastBoardUpdate < 200) return;
+    const cells=trainingBoard(fen,move); if(!cells) return;
+    lastBoardUpdate=Date.now(); const board=$('training-board'); board.hidden=false;
+    board.replaceChildren(...cells.map(cell=>{const tile=document.createElement('span'); tile.textContent=cell.piece; tile.className=(cell.dark?'dark ':'')+(cell.highlight?'mark':''); return tile;}));
+}
 drawCharts();
 $('start').onclick = async () => {
-    const run = ++trainingRun; trainingActive=true; busy = true; output = undefined; points=[]; updates=0; const started=Date.now(); clearInterval(elapsedTimer); elapsedTimer=setInterval(() => { $('elapsed').textContent=`Elapsed ${Math.floor((Date.now()-started)/1000)} seconds`; }, 1000); controls(); $('metrics').textContent = ''; $('comparisons').replaceChildren(); $('training-log').textContent=''; $('encoded').textContent='—'; $('examples').textContent='—'; $('updates').textContent='0'; $('epoch').textContent='0'; $('current-position').textContent=''; drawCharts();
+    const run = ++trainingRun; trainingActive=true; busy = true; output = undefined; points=[]; updates=0; const started=Date.now(); clearInterval(elapsedTimer); elapsedTimer=setInterval(() => { $('elapsed').textContent=`Elapsed ${Math.floor((Date.now()-started)/1000)} seconds`; }, 1000); controls(); $('metrics').textContent = ''; $('comparisons').replaceChildren(); $('training-log').textContent=''; $('encoded').textContent='—'; $('examples').textContent='—'; $('updates').textContent='0'; $('epoch').textContent='0'; $('current-position').textContent=''; $('training-board').hidden=true; lastBoardUpdate=0; drawCharts();
     try {
         const legacy = $('network').value === 'legacy';
         if (legacy && $('source').value !== 'games') throw new Error('Original Maia training requires game data.');
@@ -217,8 +224,8 @@ $('start').onclick = async () => {
         worker.onerror = e => { status(e.message || 'Training worker failed.', true); stop(); };
         worker.onmessage = ({data: message}) => {
             if (message.type === 'stage') status(message.stage);
-            if (message.type === 'features') { $('progress').max=message.total; $('progress').value=message.processed; $('encoded').textContent=`${message.processed} / ${message.total}`; $('current-position').textContent=message.move ? `Encoding position ${message.processed} · played move ${message.move}` : ''; }
-            if (message.type === 'batch') { updates++; $('progress').max=message.total; $('progress').value=message.processed; $('examples').textContent=`${message.processed} / ${message.total}`; $('updates').textContent=updates; $('epoch').textContent=message.epoch; $('current-position').textContent=message.move ? `Latest move ${message.move}` + (Number.isFinite(message.probability) ? ` · probability ${(message.probability*100).toFixed(1)}%` : '') : ''; }
+            if (message.type === 'features') { showTrainingBoard(message.fen,message.move); $('progress').max=message.total; $('progress').value=message.processed; $('encoded').textContent=`${message.processed} / ${message.total}`; $('current-position').textContent=message.move ? `Encoding position ${message.processed} · played move ${message.move}` : ''; }
+            if (message.type === 'batch') { showTrainingBoard(message.fen,message.move); updates++; $('progress').max=message.total; $('progress').value=message.processed; $('examples').textContent=`${message.processed} / ${message.total}`; $('updates').textContent=updates; $('epoch').textContent=message.epoch; $('current-position').textContent=message.move ? `Latest move ${message.move}` + (Number.isFinite(message.probability) ? ` · probability ${(message.probability*100).toFixed(1)}%` : '') : ''; }
             if (message.type === 'evaluation') status(`Measuring ${message.epoch ? `epoch ${message.epoch}` : 'the original model baseline'}…`);
             if (message.type === 'log') { $('training-log').textContent += message.line + '\n'; }
             if (message.type === 'epoch') { points.push({...message.point, heldOutLoss:message.point.heldOutLoss ?? message.point.validationLoss}); drawCharts(); $('epoch').textContent=message.point.epoch; $('metrics').textContent = `Epoch ${message.point.epoch} · held-out loss ${(message.point.heldOutLoss ?? message.point.validationLoss).toFixed(3)} · ${config.goal === 'personality' ? 'target agreement' : 'move match'} ${(message.point.validationAccuracy*100).toFixed(1)}%`; }
