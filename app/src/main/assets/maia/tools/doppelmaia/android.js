@@ -4,7 +4,7 @@ import { personalityPresets, personalityTraits, loadPersonalityDataset } from '.
 import { trainingRequest, preparationOptions, predictionElos } from './android-options.js';
 import { exportBlob } from './android-export.js';
 import { unpackWeights, readPolicy } from './weights.js';
-import { collectGames } from './game-fetch.js';
+import { collectGames, gameFetchOptions } from './game-fetch.js';
 import { ratingSummary, filterDatasetElo } from './elo-filter.js';
 import { saveDataset, loadDataset, clearDataset } from './saved-data.js';
 import { drawChart } from './charts.js';
@@ -108,19 +108,22 @@ $('games').onchange = async event => {
 };
 $('fetch-games').onclick = async () => {
     if (busy || preparing) return;
-    resetData(); collectedPgn=undefined; busy=true; fetchController=new AbortController(); controls();
+    let options;
+    try { options=gameFetchOptions({site:$('fetch-site').value, username:$('fetch-user').value.trim(), category:$('fetch-category').value, max:number('fetch-max'), since:$('fetch-since').value, until:$('fetch-until').value}); }
+    catch(e) { $('fetch-status').textContent=e.message; return; }
+    busy=true; fetchController=new AbortController(); controls();
     try {
-        const username=$('fetch-user').value.trim();
+        const username=options.username;
         $('fetch-status').textContent='Contacting the selected public game service…';
-        const result = await collectGames({site:$('fetch-site').value, username, category:$('fetch-category').value, max:number('fetch-max'), since:$('fetch-since').value, until:$('fetch-until').value}, {
+        const result = await collectGames({ ...options, since:$('fetch-since').value, until:$('fetch-until').value }, {
             signal:fetchController.signal, onProgress: p => { $('fetch-status').textContent = `${p.count} collected · ${p.skipped} skipped` + (p.archive ? ` · archive ${p.archive}/${p.archives}` : ''); }
         });
-        collectedPgn=result.text; fetchController=undefined; controls();
+        resetData(); collectedPgn=result.text; fetchController=undefined; controls();
         $('fetch-status').textContent = `${result.count} games collected · ${result.skipped} skipped.${result.partial ? ` Partial collection: ${result.warning}` : ''} Checking moves…`;
         await importInputs([detectImport(result.text,'collected.pgn')], username);
         status(result.partial ? 'Partial collection loaded. Check the data before training.' : 'Games collected. Preparing training and validation sets…');
     } catch(e) { $('fetch-status').textContent=e.name === 'AbortError' ? 'Collection stopped.' : e.message; status($('fetch-status').textContent,true); }
-    finally { fetchController=undefined; busy=false; controls(); if(prepared) schedulePreview(true); }
+    finally { fetchController=undefined; busy=false; controls(); if(prepared && !filteredDataset) schedulePreview(true); }
 };
 $('cancel-fetch').onclick = () => fetchController?.abort();
 $('export-fetched').onclick = () => { if(collectedPgn) doExport(new Blob([collectedPgn],{type:'application/x-chess-pgn'}),'collected-games.pgn','application/octet-stream'); };
