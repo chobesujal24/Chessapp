@@ -5,9 +5,16 @@ const $ = id => document.getElementById(id);
 let baseReady = false, busy = false, dataset, prepared, worker, output;
 const request = workerClient(new URL('./data-worker.js', import.meta.url));
 function status(text, error = false) { $('status').textContent = text; $('status').classList.toggle('error', error); }
-function controls() { $('start').disabled = busy || !baseReady || !prepared; $('stop').disabled = !busy || !worker; $('use').disabled = busy || !output; }
+function controls() { $('start').disabled = busy || !baseReady || !prepared; $('stop').disabled = !busy || !worker; $('use').disabled = busy || !output; $('use-base').disabled = busy || !baseReady; }
 async function checkBase() { try { await loadBase(); baseReady = true; $('base-status').textContent = 'Verified base model is available locally.'; } catch { baseReady = false; $('base-status').textContent = 'Import the base model to start.'; } controls(); }
 $('base').onchange = async event => { const file = event.target.files[0]; if (!file) return; busy = true; controls(); try { $('base-status').textContent = 'Checking and saving base model…'; await saveBase(file); await checkBase(); } catch (e) { $('base-status').textContent = e.message; } finally { busy = false; controls(); } };
+$('use-base').onclick = () => {
+    const elo = Number($('base-elo').value);
+    if (!baseReady || !Number.isInteger(elo) || elo < 600 || elo > 2600) { status('Choose an Elo from 600 to 2600.', true); return; }
+    MaiaAndroid.useModel('base', elo);
+    $('selected').textContent = `Original Maia 3 selected · Elo ${elo}.`;
+    status('Original neural Maia selected. Open Board or Live to see the prediction.');
+};
 $('games').onchange = async event => {
     prepared = undefined; output = undefined; controls();
     const files = [...event.target.files]; if (!files.length) return;
@@ -62,7 +69,7 @@ async function refreshModels() {
     const models = await listPersonalModels();
     $('models').replaceChildren(new Option('Choose a model', ''), ...models.map((model, i) => new Option(`Model ${i + 1} · Elo ${model.elo}`, model.id)));
     $('models').value = MaiaAndroid.selectedModel();
-    $('selected').textContent = $('models').value ? 'A trained neural model is selected.' : 'Neural predictions are disabled.';
+    $('selected').textContent = MaiaAndroid.selectedModel() === 'base' ? 'Original Maia 3 is selected.' : $('models').value ? 'A trained neural model is selected.' : 'Neural predictions are disabled.';
     $('models').onchange = () => { const m = models.find(x => x.id === $('models').value), r = m?.summary; $('selected').textContent = r ? `${r.method} · ${r.validationPositions} held-out positions · base ${(100*r.baselineAccuracy).toFixed(1)}% → model ${(100*r.accuracy).toFixed(1)}% move match. Press Use to activate.` : 'Press Use selected model to activate it.'; };
     $('select').onclick = () => { const model = models.find(m => m.id === $('models').value); if (model) { MaiaAndroid.useModel(model.id, model.elo); $('selected').textContent = 'Neural model selected.'; } };
 }

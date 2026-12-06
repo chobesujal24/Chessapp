@@ -19,7 +19,7 @@ class MaiaTrainerActivity : Activity() {
         web = MaiaWebView.create(this)
         web.addJavascriptInterface(object {
             @JavascriptInterface fun useModel(id: String, elo: Int) {
-                if (!id.matches(Regex("maia3-[a-f0-9-]{36}")) || elo !in 600..2600) return
+                if ((id != "base" && !id.matches(Regex("maia3-[a-f0-9-]{36}"))) || elo !in 600..2600) return
                 prefs.edit().putString("model", id).putInt("elo", elo).apply()
                 runOnUiThread { Toast.makeText(this@MaiaTrainerActivity, "Neural Maia selected. Enable Human prediction overlay.", Toast.LENGTH_LONG).show() }
             }

@@ -138,7 +138,7 @@ fun EnginesModelsScreen(
                 Column {
                     Text("AI Lab • Engines & LLMs", style = MaterialTheme.typography.titleLarge, color = theme.textPrimary)
                     Text(
-                        "One analysis source is used at a time: external UCI, cloud cache, local Stockfish, then Kotlin fallback. Board arrows and evaluation use this source and its limits. Bot opponents use their own strength settings. The human-style predictor adds a separate heuristic guess; it is not Maia.",
+                        "Arrow analysis uses the enabled engine and its limits. The evaluation bar and game review use Stockfish 19 Full independently. Bot opponents use their own strength settings. The optional neural Maia prediction is separate from the heuristic human-style predictor.",
                         style = MaterialTheme.typography.bodySmall,
                         color = theme.textSecondary
                     )

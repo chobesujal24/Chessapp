@@ -619,12 +619,12 @@ fun LiveArenaScreen(
 
         // WebView Viewport + Live Vertical Eval Bar (No rounded RenderNode clip directly over WebView)
         val viewportContent: @Composable () -> Unit = {
-            val isFreshEvalForBar = live.evaluation != null && live.evaluation?.fen == live.detectedFen
+            val isFreshEvalForBar = live.barEvaluation != null && live.barEvaluation?.fen == live.detectedFen
             Row(modifier = Modifier.fillMaxSize()) {
                 if (showLiveEvalBar && !rendererCrashed) {
                     VerticalEvalBar(
-                        scoreCpWhite = if (isFreshEvalForBar) (live.evaluation?.scoreCpWhite ?: 0) else 0,
-                        mateIn = if (isFreshEvalForBar) live.evaluation?.mateIn else null,
+                        scoreCpWhite = if (isFreshEvalForBar) (live.barEvaluation?.scoreCpWhite ?: 0) else 0,
+                        mateIn = if (isFreshEvalForBar) live.barEvaluation?.mateIn else null,
                         orientationWhite = live.orientationWhite,
                         isLiveActive = live.boardDetected && isFreshEvalForBar,
                         maxPawnsScale = settings.engineBoardTweaks.evalBarMaxPawns,

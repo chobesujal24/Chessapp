@@ -24,6 +24,8 @@ The smoke test verifies the base model's SHA-256, performs a CPU gradient update
 
 ## Android status and limitations
 
-The app has an experimental local WebView Maia 3 adapter/full-transformer trainer, model selection and inference bridge. Actual Android WebView, file picker, IndexedDB quota, GPU support, model memory consumption and lifecycle behavior have not been verified. The Android screen currently supports imitation from game files only, not the original Maia/Lc0 trainer, goal editors, saved dataset import/export, or all upstream controls. It must not be described as a complete upstream port. CPU and WebGPU failures must be surfaced rather than silently switched. No model is downloaded automatically.
+The app has an experimental local WebView Maia 3 adapter/full-transformer trainer, model selection and inference bridge. Actual Android WebView, file picker, IndexedDB quota, GPU support, model memory consumption and lifecycle behavior have not been verified. The Android screen currently supports imitation from game files only, not the original Maia/Lc0 trainer, goal editors, saved dataset import/export, or all upstream controls. It must not be described as a complete upstream port. CPU and WebGPU failures must be surfaced rather than silently switched. No model is downloaded automatically. A checksum-verified imported base model can be selected directly for inference without training.
 
 An optional test of the actual Android-packaged JS paths and CPU runtime is `MAIA_MODEL_PATH=/path/to/maia3_simplified.onnx node third_party/acas_maia/tests/android-assets-smoke.mjs`. Its in-memory IndexedDB stub and Node execution do not test Android WebView.
+
+The Android worker base-model path can also be checked using `MAIA_MODEL_PATH=/path/to/maia3_simplified.onnx node third_party/acas_maia/tests/base-inference-smoke.mjs`. This Node smoke test is not an Android device test.

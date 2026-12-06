@@ -472,9 +472,9 @@ fun AnalysisStudioScreen(
                         // Clean Material 3 Eval Bar + Compact Status
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             MaterialEvalBar(
-                                scoreCpWhite = studio.evaluation?.scoreCpWhite ?: 25,
-                                mateIn = studio.evaluation?.mateIn,
-                                isEvalFresh = isEvalFresh,
+                                scoreCpWhite = studio.barEvaluation?.scoreCpWhite ?: 0,
+                                mateIn = studio.barEvaluation?.mateIn,
+                                isEvalFresh = studio.barEvaluation?.let { it.fen == currentFen && it.variant == studio.position.variant } == true,
                                 maxPawnsScale = settings.engineBoardTweaks.evalBarMaxPawns
                             )
                             Row(
@@ -1492,9 +1492,9 @@ private fun FullscreenStudioBoard(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 MaterialEvalBar(
-                    scoreCpWhite = studio.evaluation?.scoreCpWhite ?: 25,
-                    mateIn = studio.evaluation?.mateIn,
-                    isEvalFresh = isEvalFresh,
+                    scoreCpWhite = studio.barEvaluation?.scoreCpWhite ?: 0,
+                    mateIn = studio.barEvaluation?.mateIn,
+                    isEvalFresh = studio.barEvaluation?.let { it.fen == studio.position.toFen() && it.variant == studio.position.variant } == true,
                     maxPawnsScale = settings.engineBoardTweaks.evalBarMaxPawns
                 )
                 ChessgroundBoardCanvas(

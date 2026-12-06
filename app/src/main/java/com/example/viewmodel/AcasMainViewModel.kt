@@ -27,6 +27,7 @@ import com.example.chess.GameStatus
 import com.example.chess.GameTermination
 import com.example.chess.MaiaPersonalityConfig
 import com.example.chess.MoveQuality
+import com.example.chess.StockfishProfiles
 import com.example.chess.StudioMoveAnalysis
 import com.example.chess.MoveRecord
 import com.example.chess.MultiEngineCoordinator
@@ -127,6 +128,7 @@ data class StudioUiState(
     val variant: ChessVariant = ChessVariant.STANDARD,
     val position: ChessPosition = ChessBoardEngine.initialPosition(ChessVariant.STANDARD),
     val evaluation: EngineEvaluation? = null,
+    val barEvaluation: EngineEvaluation? = null,
     val selectedSquare: Square? = null,
     val legalTargetsForSelected: List<Square> = emptyList(),
     val lastMove: ChessMove? = null,
@@ -160,6 +162,7 @@ data class LiveArenaUiState(
     val detectedFen: String = ChessBoardEngine.STANDARD_START_FEN,
     val orientationWhite: Boolean = true,
     val evaluation: EngineEvaluation? = null,
+    val barEvaluation: EngineEvaluation? = null,
     val isEvaluating: Boolean = false,
     val isHudExpanded: Boolean = true
 )
@@ -303,6 +306,10 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     private val _puzzleState = MutableStateFlow(TacticalPuzzleUiState())
     val puzzleState: StateFlow<TacticalPuzzleUiState> = _puzzleState.asStateFlow()
 
+    private var studioBarJob: Job? = null
+    private var liveBarJob: Job? = null
+    private var studioBarTarget: Pair<String, ChessVariant>? = null
+    private var liveBarTarget: String? = null
     private var studioEvalJob: Job? = null
     private var studioBotJob: Job? = null
     private var liveEvalJob: Job? = null
@@ -418,6 +425,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     }
 
     override fun onCleared() {
+        studioBarJob?.cancel()
+        liveBarJob?.cancel()
         studioEvalJob?.cancel()
         studioBotJob?.cancel()
         liveEvalJob?.cancel()
@@ -495,6 +504,52 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         catch (e: Exception) { _statusBanner.value = "Neural Maia failed: ${e.message ?: "unknown error"}"; null }
     }
 
+    // The native engines share one UCI session. Submit the bar first and keep it
+    // alive across arrow-profile changes; never label a fallback as Stockfish.
+    private val barProfile = EngineProfile(
+        id = StockfishProfiles.FULL_ID, name = StockfishProfiles.FULL_NAME,
+        kind = EngineKind.NATIVE_STOCKFISH_UCI, multiPv = 1, depth = 0,
+        skillLevel = 20, limitStrength = false, threads = 1, hashMb = 32, moveTimeMs = 2000
+    )
+
+    private fun evaluateStudioBar(pos: ChessPosition, history: List<ChessPosition>) {
+        val target = pos.toFen() to pos.variant
+        if (studioBarTarget == target && (studioBarJob?.isActive == true || _studioState.value.barEvaluation?.let { it.fen == target.first && it.variant == target.second } == true)) return
+        studioBarJob?.cancel()
+        studioBarTarget = target
+        _studioState.update { it.copy(barEvaluation = null) }
+        if (pos.variant !in setOf(ChessVariant.STANDARD, ChessVariant.CHESS960)) return
+        studioBarJob = viewModelScope.launch {
+            engineCoordinator.evaluatePositionStream(pos, listOf(barProfile), positionHistory = history).collect { update ->
+                val eval = update.evaluation
+                if (eval.activeEngineNames.any { it == StockfishProfiles.FULL_NAME || it == "Local rules" }) {
+                    _studioState.update { current ->
+                        if (current.position.toFen() != target.first || current.position.variant != target.second) current
+                        else current.copy(barEvaluation = eval)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun evaluateLiveBar(pos: ChessPosition, history: List<ChessPosition>) {
+        val target = pos.toFen()
+        if (liveBarTarget == target && (liveBarJob?.isActive == true || _liveState.value.barEvaluation?.fen == target)) return
+        liveBarJob?.cancel()
+        liveBarTarget = target
+        _liveState.update { it.copy(barEvaluation = null) }
+        liveBarJob = viewModelScope.launch {
+            engineCoordinator.evaluatePositionStream(pos, listOf(barProfile), positionHistory = history).collect { update ->
+                val eval = update.evaluation
+                if (eval.activeEngineNames.any { it == StockfishProfiles.FULL_NAME || it == "Local rules" }) {
+                    _liveState.update { current ->
+                        if (current.detectedFen != target) current else current.copy(barEvaluation = eval)
+                    }
+                }
+            }
+        }
+    }
+
     private fun activeMaiaConfig(): MaiaPersonalityConfig {
         val active = doppelMaiaProfiles.value.firstOrNull { it.isActive }
         return active?.toMaiaConfig() ?: MaiaPersonalityConfig()
@@ -518,6 +573,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     fun selectLiveSite(site: LiveChessSite, botPractice: Boolean = false) {
         neuralLiveJob?.cancel()
         liveEvalJob?.cancel()
+        liveBarJob?.cancel()
+        liveBarTarget = null
         val targetUrl = if (botPractice) site.botPracticeUrl else site.playUrl
         _liveState.update {
             it.copy(
@@ -526,6 +583,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 boardDetected = false,
                 detectedHost = site.displayName,
                 evaluation = null,
+                barEvaluation = null,
                 isEvaluating = false
             )
         }
@@ -585,10 +643,6 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             val basePerspective = if (orientationWhite) PieceColor.WHITE else PieceColor.BLACK
             val perspective = if (s.reverseSideMode) basePerspective.opposite() else basePerspective
 
-            if (s.onlyCalculateOwnTurn && pos.sideToMove != perspective && !s.showPremoveArrow) {
-                _liveState.update { it.copy(isEvaluating = false) }
-                return@launch
-            }
 
             if (s.moveDisplayDelayMs > 0) {
                 delay(s.moveDisplayDelayMs.toLong())
@@ -606,6 +660,12 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             if (livePositionHistory.lastOrNull()?.toFen() != fen) {
                 livePositionHistory.addLast(pos)
                 while (livePositionHistory.size > 80) livePositionHistory.removeFirst()
+            }
+
+            evaluateLiveBar(pos, historySnapshot)
+            if (s.onlyCalculateOwnTurn && pos.sideToMove != perspective && !s.showPremoveArrow) {
+                _liveState.update { it.copy(isEvaluating = false) }
+                return@launch
             }
 
             var finalEval: EngineEvaluation? = null
@@ -1337,6 +1397,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 stSnapshot.boardFlipped -> PieceColor.BLACK
                 else -> PieceColor.WHITE
             }
+            evaluateStudioBar(pos, stSnapshot.positionHistory)
             val profiles = if (neuralMaia.selected()) s.engineProfiles.filterNot { it.kind == EngineKind.MAIA_HUMAN } else s.engineProfiles
             // A fast move may arrive while the previous position is still being searched.
             // Obtain a completed before-evaluation instead of inventing a zero baseline.
@@ -2614,7 +2675,6 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                     game = game,
                     coordinator = engineCoordinator,
                     sessionId = sessionId,
-                    selectedStockfish = settings.value.engineProfiles.firstOrNull { it.enabled && it.kind == EngineKind.NATIVE_STOCKFISH_UCI },
                     onProgress = { progressState ->
                         _gameReviewState.update { prev ->
                             if (prev.sessionId != sessionId || !prev.isActive || prev.analysisCancelled) return@update prev
@@ -2892,17 +2952,17 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
 
     private fun evaluateReviewVariationPosition(pos: ChessPosition, targetSessionId: Long) {
         reviewVariationEvalJob?.cancel()
-        val s = settings.value
         val targetFen = pos.toFen()
         reviewVariationEvalJob = viewModelScope.launch {
-            val eval = engineCoordinator.evaluatePosition(
-                pos = pos,
-                profiles = s.engineProfiles,
-                perspective = if (_gameReviewState.value.boardFlipped) PieceColor.BLACK else PieceColor.WHITE,
-                globalContemptCp = s.engineBoardTweaks.globalContemptCp,
-                moveOverheadMs = s.engineBoardTweaks.moveOverheadMs,
-                premoveSafetyThresholdCp = s.engineBoardTweaks.premoveSafetyThresholdCp
-            )
+            val eval = try { GameReviewAnalyzer.evaluateReviewPosition(pos, engineCoordinator) }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) {
+                _gameReviewState.update { current ->
+                    if (current.sessionId == targetSessionId) current.copy(isEvaluatingVariation = false) else current
+                }
+                _statusBanner.value = e.message ?: "Variation evaluation failed."
+                return@launch
+            }
             _gameReviewState.update { cur ->
                 if (cur.sessionId == targetSessionId &&
                     cur.isExploringVariation &&
@@ -2928,13 +2988,15 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         val targetSessionId = st.sessionId
         val targetPlyIndex = st.currentPlyIndex
         viewModelScope.launch {
-            val feedback = GameReviewAnalyzer.evaluateRetryAttempt(
+            val feedback = try { GameReviewAnalyzer.evaluateRetryAttempt(
                 reviewedMove = reviewed,
                 attemptedMove = candidate,
                 variant = st.variant,
-                coordinator = engineCoordinator,
-                selectedStockfish = settings.value.engineProfiles.firstOrNull { it.enabled && it.kind == EngineKind.NATIVE_STOCKFISH_UCI }
-            )
+                coordinator = engineCoordinator
+            ) } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                _statusBanner.value = e.message ?: "Retry evaluation failed."
+                return@launch
+            }
             soundEngine.play(
                 if (feedback.succeeded) ChessSoundEvent.MOVE else ChessSoundEvent.CHECK,
                 settings.value.selectedSoundPackId

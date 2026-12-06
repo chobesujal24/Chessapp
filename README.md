@@ -70,20 +70,25 @@ This is a small statistical fit to the existing handcrafted predictor, **not Mai
 
 ### Experimental neural Maia 3
 
-Tools → DoppelMaia → Train and select a neural Maia 3 model opens the experimental local trainer. Import the original [`maia3_simplified.onnx`](https://github.com/Psyyke/A.C.A.S/blob/95c0d0014d6ca1bfcd17ffee37dc9d5e902ec764/app/assets/engines/Maia3/model/maia3_simplified.onnx) (SHA-256 `405bf76c15727dad8728b352c06a8f3c1b80fb2760e8d666b32485c63d75b856`) and game files explicitly; no model is downloaded automatically. Choose a player, CPU adapter or WebGPU training, and save a verified export. A selected neural model supplies the Human prediction arrow in standard chess; Stockfish analysis remains independent. Reported held-out move matching is not a strength rating. Models stay in WebView storage, require significant free storage and memory, and can be cleared with app data.
+Tools → DoppelMaia → Use or train a neural Maia 3 model opens the experimental local trainer. Import the original [`maia3_simplified.onnx`](https://github.com/Psyyke/A.C.A.S/blob/95c0d0014d6ca1bfcd17ffee37dc9d5e902ec764/app/assets/engines/Maia3/model/maia3_simplified.onnx) (SHA-256 `405bf76c15727dad8728b352c06a8f3c1b80fb2760e8d666b32485c63d75b856`) explicitly; no model is downloaded automatically. Choose an Elo and tap Use original Maia 3 for neural predictions without training. To personalize it, also import games, choose a player, CPU adapter or WebGPU training, and save a verified export. A selected neural model supplies the Human prediction arrow in standard chess; Stockfish analysis remains independent. Reported held-out move matching is not a strength rating. Models stay in WebView storage, require significant free storage and memory, and can be cleared with app data.
 
 This is an **experimental, incomplete port**, not the full upstream DoppelMaia: original Maia/Lc0 training and several upstream goals/data controls are not implemented. Android WebView/WebGPU availability, training, inference, file picker and actual device behavior have not been verified. The separate style-profile editor below remains heuristic and is not neural training.
 
 ### Board evaluation, arrows, and sound
 
-AI Lab's enabled analysis sources are tried in this order: raw UCI WebSocket,
-Lichess cloud cache, local Stockfish, then local Kotlin search. The board's
-engine arrows, evaluation and local move-quality labels use that analysis;
-check the displayed source and completed depth to see what actually ran. If
-an external source is enabled, it has priority over local Stockfish, and an
-unavailable source can fall back. The separate human-style/Maia prediction
-arrow is not the main evaluation. Bot opponents use their own strength settings,
-and Game Review uses fixed search limits with the selected Stockfish flavour (Full by default).
+AI Lab's enabled sources supply arrow analysis in this order: raw UCI WebSocket,
+Lichess cloud cache, local Stockfish, then local Kotlin search. The evaluation
+bar separately uses full-strength Stockfish 19 Full, one line and no depth cap,
+with a 2-second search budget. Game Review and its variation/retry analysis use
+Stockfish 19 Full independently of AI Lab, one line, no depth cap and a
+15-second budget per position. Actual completed depths depend on the device and
+position; the budget is not a guarantee of a particular or maximum depth.
+Reviews of long games can take tens of minutes; the single-line search cannot assign Great labels that require a second-best gap. Review reports an error rather than
+silently treating a Kotlin fallback as Stockfish. The bar is unavailable for
+variants other than standard chess and Chess960 or if Full fails. AI Lab's
+selected source still supplies other analysis such as coach hints and move
+labels. The separate neural or heuristic human prediction is not Stockfish.
+Use assistance only where the chess service's fair-play rules permit it.
 
 AI Lab includes native **Stockfish 19 Full** and **Stockfish 19 Lite**. Enabling one disables the other; existing local Stockfish settings migrate to Full. Lite uses the smaller P_hm neural network and is weaker. Both support standard chess and Chess960; other variants use the configured external engine or Kotlin fallback. The Full network is downloaded and checksum-verified when building the app, packaged in the APK, and copied to private storage on first use. This requires about 100 MB of additional free storage and substantial memory. If native initialization fails, analysis falls back to local Kotlin search; check the displayed engine source.
 
