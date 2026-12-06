@@ -4,6 +4,12 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import android.content.pm.PackageManager
+import android.os.Build
+import android.Manifest
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -99,6 +105,14 @@ class MainActivity : ComponentActivity() {
         )
         setContent {
             val viewModel: AcasMainViewModel = viewModel()
+            val notificationRequests by viewModel.notificationPermissionRequest.collectAsStateWithLifecycle()
+            val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+            LaunchedEffect(notificationRequests) {
+                if (notificationRequests > 0 && Build.VERSION.SDK_INT >= 33 &&
+                    ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                    notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
             val settings by viewModel.settings.collectAsStateWithLifecycle()
             val fontChoice = remember(settings.selectedFontId) {
                 AcasFontChoice.fromId(settings.selectedFontId)

@@ -102,3 +102,9 @@ The Kotlin fallback has its own maximum depth of 16 and a 6-second time budget;
 cloud-cache depth is determined by the cached result, not the slider. Completed
 MultiPV lines are kept at the same depth and bounded scores are not shown as
 exact evaluations. Search progress may appear before the final best move.
+
+### Background downloads
+
+Model, voice-pack, APK, and quick-update downloads started in the app use a data-sync foreground service. You can leave the app while they run; the download notification shows progress (when the server supplies a length) and can cancel all active transfers. Individual cancellation remains available in the app. On Android 13 and later, allow notifications to see download progress and results in the notification drawer; denying permission does not itself stop the transfer. APKs are still checksum-verified and installation requires your confirmation. Catalog assets with a published checksum are verified; custom URLs and catalog entries without a checksum are not authenticated.
+
+Transfers are not resumed after the app process is killed, force-stopped, or restarted; retry them in the app. Android may limit or stop foreground data-sync work (including the Android 15 time budget), and very large transfers can therefore fail to finish in the background. No automatic retry is currently provided. Reopen the update screen to install a verified APK while the app process is still running.

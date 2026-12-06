@@ -19,6 +19,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.currentCoroutineContext
 import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -137,6 +139,7 @@ class AppUpdateManager(
         channel: String,
         silent: Boolean = false
     ) {
+        if (_state.value.isDownloading) return
         cancelDownload()
         val baseUrl = manifestUrl.trim().ifBlank { BuildConfig.UPDATE_MANIFEST_URL }
         val resolvedUrl = if (channel.equals("beta", ignoreCase = true) && !baseUrl.contains("channel=")) {
@@ -279,8 +282,8 @@ class AppUpdateManager(
         }
     }
 
-    fun applyOtaHotPatch() {
-        val manifest = _state.value.latestManifest ?: return
+    fun applyOtaHotPatch(): Job? {
+        val manifest = _state.value.latestManifest ?: return null
         cancelDownload()
         activeJob = scope.launch(Dispatchers.IO) {
             val otaDir = File(context.filesDir, "ota").apply { mkdirs() }
@@ -358,17 +361,22 @@ class AppUpdateManager(
                 throw ce
             } catch (e: Exception) {
                 tmpDir.deleteRecursively()
+                if (!currentCoroutineContext()[Job]!!.isActive) {
+                    _state.update { it.copy(status = AppUpdateState.Idle, isDownloading = false, downloadProgress = 0f) }
+                    return@launch
+                }
                 val msg = e.localizedMessage ?: "Hot-patch update failed."
                 _state.update { it.copy(status = AppUpdateState.Error(msg), isDownloading = false, errorMessage = msg, statusMessage = msg) }
             } finally {
                 activeCall.set(null)
             }
         }
+        return activeJob
     }
 
-    fun downloadApkUpdate() {
-        val manifest = _state.value.latestManifest ?: return
-        if (manifest.apkUrl.isBlank()) return
+    fun downloadApkUpdate(): Job? {
+        val manifest = _state.value.latestManifest ?: return null
+        if (manifest.apkUrl.isBlank()) return null
         cancelDownload()
         activeJob = scope.launch(Dispatchers.IO) {
             val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
@@ -414,12 +422,17 @@ class AppUpdateManager(
                 throw ce
             } catch (e: Exception) {
                 partFile.delete()
+                if (!currentCoroutineContext()[Job]!!.isActive) {
+                    _state.update { it.copy(status = AppUpdateState.Idle, isDownloading = false, downloadProgress = 0f) }
+                    return@launch
+                }
                 val msg = e.localizedMessage ?: "APK download failed."
                 _state.update { it.copy(status = AppUpdateState.Error(msg), isDownloading = false, errorMessage = msg, statusMessage = msg) }
             } finally {
                 activeCall.set(null)
             }
         }
+        return activeJob
     }
 
     fun cancelDownload() {
@@ -484,6 +497,7 @@ class AppUpdateManager(
                     var copied = 0L
                     var lastReport = 0L
                     while (true) {
+                        currentCoroutineContext().ensureActive()
                         val n = input.read(buf)
                         if (n == -1) break
                         output.write(buf, 0, n)

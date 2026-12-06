@@ -216,9 +216,10 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     private val localGgufCoach = LocalGgufCoach()
     private val geminiCoach = GeminiChessCoach()
     private val customLlmClient = CustomLlmEndpointClient()
-    val modelManager = ModelAssetManager(application, viewModelScope)
+    private val downloadRuntime = com.example.download.DownloadRuntime.get(application)
+    val modelManager = downloadRuntime.models
     val pieceSpriteCache = ChessComPieceSpriteCache(application)
-    val updateManager = AppUpdateManager(application, viewModelScope)
+    val updateManager = downloadRuntime.updates
     private val voiceEngine = StreamingVoiceEngine(application)
 
     val settings: StateFlow<AcasSettings> = prefsStore.settingsFlow.stateIn(
@@ -1913,11 +1914,11 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun applyOtaHotPatch() {
-        updateManager.applyOtaHotPatch()
+        startBackgroundDownload(com.example.download.DownloadService.OTA)
     }
 
     fun downloadApkUpdate() {
-        updateManager.downloadApkUpdate()
+        startBackgroundDownload(com.example.download.DownloadService.APK)
     }
 
     fun cancelUpdateDownload() {
@@ -1930,19 +1931,20 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
 
     fun canInstallApkPackages(): Boolean = updateManager.canInstallPackages()
 
-    fun downloadModel(modelId: String) {
-        modelManager.startDownload(modelId) { path ->
-            viewModelScope.launch {
-                val lower = path.lowercase()
-                if (lower.endsWith(".litertlm") || lower.endsWith(".gguf") || lower.endsWith(".bin") || lower.endsWith(".task")) {
-                    prefsStore.setLfm3ModelPath(path)
-                } else {
-                    prefsStore.setSherpaVoicePath(path)
-                    voiceEngine.updateSherpaPackStatus(path)
-                }
-                _statusBanner.value = if (lower.endsWith(".tar.bz2")) "Neural voice pack saved. Choose neural voice in settings." else "Model file saved. Select on-device GGUF in coach settings to use it."
-            }
+    private val _notificationPermissionRequest = kotlinx.coroutines.flow.MutableStateFlow(0)
+    val notificationPermissionRequest = _notificationPermissionRequest.asStateFlow()
+
+    private fun startBackgroundDownload(action: String, id: String = "", url: String = "") {
+        _notificationPermissionRequest.value += 1
+        try {
+            com.example.download.DownloadService.start(getApplication(), action, id, url)
+        } catch (e: Exception) {
+            _statusBanner.value = "Couldn't start background download: ${e.localizedMessage}"
         }
+    }
+
+    fun downloadModel(modelId: String) {
+        startBackgroundDownload(com.example.download.DownloadService.MODEL, modelId)
     }
 
     fun cancelModelDownload(modelId: String) {
@@ -1982,13 +1984,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun downloadCustomLlmFromUrl(displayName: String, url: String) {
-        modelManager.downloadCustomLlmFromUrl(displayName, url) { path ->
-            viewModelScope.launch {
-                prefsStore.setLfm3ModelPath(path)
-                val name = java.io.File(path).name
-                _statusBanner.value = if (name.endsWith(".gguf", true)) "Model saved: $name. Choose on-device GGUF in settings." else "Model saved: $name. Only GGUF runs locally."
-            }
-        }
+        startBackgroundDownload(com.example.download.DownloadService.CUSTOM, displayName, url)
     }
 
     fun cancelCustomLlmDownload() {
