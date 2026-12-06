@@ -1,5 +1,7 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
 import java.io.File
+import java.io.BufferedInputStream
+import java.util.zip.GZIPInputStream
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -200,10 +202,10 @@ abstract class PrepareStockfishNetwork : DefaultTask() {
           setRequestProperty("Accept-Encoding", "identity")
         }
         connection.getInputStream().use { raw ->
-          val buffered = java.io.BufferedInputStream(raw)
+          val buffered = BufferedInputStream(raw)
           buffered.mark(2)
           val a = buffered.read(); val b = buffered.read(); buffered.reset()
-          val input = if (a == 0x1f && b == 0x8b) java.util.zip.GZIPInputStream(buffered) else buffered
+          val input = if (a == 0x1f && b == 0x8b) GZIPInputStream(buffered) else buffered
           input.use { stream -> part.outputStream().buffered().use { out -> stream.copyTo(out) } }
         }
         check(digest(part) == expectedSha256.get()) { "Stockfish network checksum mismatch" }

@@ -12,15 +12,6 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
-/** JNI entry points for the two independently namespaced Stockfish 19 engines. */
-internal object StockfishNative {
-    val available = try { System.loadLibrary("acas_sf_bridge"); true } catch (_: LinkageError) { false }
-    external fun init(lite: Boolean): Int
-    external fun run(lite: Boolean): Int
-    external fun write(lite: Boolean, line: String): Boolean
-    external fun read(lite: Boolean): String?
-}
-
 internal object StockfishProfiles {
     const val FULL_ID = "stockfish_arm64" // retained for existing installations
     const val LITE_ID = "stockfish_19_lite"

@@ -7,17 +7,17 @@ int stockfish_init(); int stockfish_main(); char* stockfish_stdout_read(); ssize
 int stockfish_light_init(); int stockfish_light_main(); char* stockfish_light_stdout_read(); ssize_t stockfish_light_stdin_write(char*);
 }
 
-extern "C" JNIEXPORT jint JNICALL Java_com_example_chess_StockfishNative_init(JNIEnv*, jobject, jboolean lite) {
+extern "C" JNIEXPORT jint JNICALL Java_com_example_chess_StockfishNative_init(JNIEnv*, jclass, jboolean lite) {
     return lite ? stockfish_light_init() : stockfish_init();
 }
-extern "C" JNIEXPORT jint JNICALL Java_com_example_chess_StockfishNative_run(JNIEnv*, jobject, jboolean lite) {
+extern "C" JNIEXPORT jint JNICALL Java_com_example_chess_StockfishNative_run(JNIEnv*, jclass, jboolean lite) {
     return lite ? stockfish_light_main() : stockfish_main();
 }
-extern "C" JNIEXPORT jstring JNICALL Java_com_example_chess_StockfishNative_read(JNIEnv* env, jobject, jboolean lite) {
+extern "C" JNIEXPORT jstring JNICALL Java_com_example_chess_StockfishNative_read(JNIEnv* env, jclass, jboolean lite) {
     const char* chunk = lite ? stockfish_light_stdout_read() : stockfish_stdout_read();
     return chunk ? env->NewStringUTF(chunk) : nullptr;
 }
-extern "C" JNIEXPORT jboolean JNICALL Java_com_example_chess_StockfishNative_write(JNIEnv* env, jobject, jboolean lite, jstring value) {
+extern "C" JNIEXPORT jboolean JNICALL Java_com_example_chess_StockfishNative_write(JNIEnv* env, jclass, jboolean lite, jstring value) {
     if (!value) return false;
     const char* chars = env->GetStringUTFChars(value, nullptr);
     if (!chars) return false;

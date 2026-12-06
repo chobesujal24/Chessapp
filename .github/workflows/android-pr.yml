@@ -47,6 +47,8 @@ jobs:
           PYCODE
           fi
           exit "$result"
+      - name: Native Stockfish 19 Full and Lite UCI smoke tests
+        run: tests/stockfish_native_smoke.sh app/build/generated/stockfish-assets/stockfish/nn-1a298aa575a0.nnue
       - name: Maia data and adapter tests
         run: node --test third_party/acas_maia/tools/doppelmaia/data.test.mjs third_party/acas_maia/tests/adapter.test.mjs third_party/acas_maia/tests/android-data.test.mjs
       - name: Release script tests
