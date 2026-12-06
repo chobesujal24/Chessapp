@@ -20,6 +20,7 @@ import com.example.chess.CoachPayload
 import com.example.chess.EngineEvaluation
 import com.example.chess.EngineKind
 import com.example.chess.EngineProfile
+import com.example.chess.EvalBarSource
 import com.example.chess.GameReviewAnalyzer
 import com.example.chess.GameReviewSubMode
 import com.example.chess.GameReviewUiState
@@ -27,6 +28,7 @@ import com.example.chess.GameStatus
 import com.example.chess.GameTermination
 import com.example.chess.MaiaPersonalityConfig
 import com.example.chess.MoveQuality
+import com.example.chess.NeuralMaiaRole
 import com.example.chess.StockfishProfiles
 import com.example.chess.StudioMoveAnalysis
 import com.example.chess.MoveRecord
@@ -83,6 +85,7 @@ import com.example.live.LiveChessSite
 import com.example.maia.MaiaAvailability
 import com.example.maia.MaiaPrediction
 import com.example.maia.NeuralMaia
+import com.example.maia.NeuralMaiaSelection
 import com.example.service.LiveHudTelemetryBus
 import com.example.ui.ChessComPieceSpriteCache
 import com.example.ui.debug.RecompositionDebugRegistry
@@ -375,9 +378,12 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         // changes. Delay coalesces slider updates; do not interrupt a coach-match
         // evaluation that is responsible for starting the bot's turn.
         viewModelScope.launch {
-            combine(settings.map { it.engineProfiles }, doppelMaiaProfiles.map { profiles ->
-                profiles.firstOrNull { it.isActive }?.toMaiaConfig()
-            }) { engines, humanStyle -> engines to humanStyle }
+            combine(
+                settings.map { Triple(it.engineProfiles, it.neuralMaiaRole, it.evalBarSource) },
+                doppelMaiaProfiles.map { profiles ->
+                    profiles.firstOrNull { it.isActive }?.toMaiaConfig()
+                }
+            ) { enginePrefs, humanStyle -> enginePrefs to humanStyle }
                 .distinctUntilChanged()
                 .drop(1)
                 .collectLatest {
@@ -494,10 +500,21 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     /** Current lifecycle state of the neural helper; drives UI hints. */
     val maiaAvailability = MutableStateFlow(MaiaAvailability.IDLE)
 
+    private val _neuralMaiaSelection = MutableStateFlow(neuralMaia.selectionSnapshot())
+
+    /** Active neural model id, friendly name, prediction target, and Elo settings for UI. */
+    val neuralMaiaSelection: StateFlow<NeuralMaiaSelection> = _neuralMaiaSelection.asStateFlow()
+
     private val _maiaStatusLine = MutableStateFlow<String?>(null)
 
     /** One-line reason shown next to the Maia arrow toggle ("Failed: wasm missing"). */
     val maiaStatusLine: StateFlow<String?> = _maiaStatusLine.asStateFlow()
+
+    private fun isMaiaPrimaryFor(variant: ChessVariant, s: AcasSettings = settings.value): Boolean =
+        variant == ChessVariant.STANDARD && neuralMaia.selected() && s.neuralMaiaRole == NeuralMaiaRole.PRIMARY
+
+    private fun usesMaiaEvalBarFor(variant: ChessVariant, s: AcasSettings = settings.value): Boolean =
+        variant == ChessVariant.STANDARD && neuralMaia.selected() && s.evalBarSource == EvalBarSource.MAIA_WIN_PROB
 
     private fun clearMaiaStatusLines() {
         _maiaStatusLine.value = null
@@ -513,6 +530,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         neuralStudioRequestedAnchor = null
         neuralLivePredictionFen = null
         neuralLiveRequestedAnchor = null
+        _neuralMaiaSelection.value = neuralMaia.selectionSnapshot()
         viewModelScope.launch {
             if (neuralMaia.selected()) {
                 prefsStore.setShowMaiaArrow(true)
@@ -539,8 +557,31 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    /** Retry a model that previously failed; exposed for the board overlay and live menu. */
+    /** Retry a model that previously failed; exposed for the board overlay, AI Lab, and live menu. */
     fun retryNeuralMaia() = refreshNeuralMaiaSelection(forceReload = true)
+
+    fun setNeuralMaiaRole(role: NeuralMaiaRole) {
+        viewModelScope.launch { prefsStore.setNeuralMaiaRole(role) }
+    }
+
+    fun setEvalBarSource(source: EvalBarSource) {
+        viewModelScope.launch { prefsStore.setEvalBarSource(source) }
+    }
+
+    fun setNeuralMaiaPredictionTarget(currentPosition: Boolean) {
+        neuralMaia.setPredictionTarget(currentPosition)
+        refreshNeuralMaiaSelection(forceReload = false)
+    }
+
+    fun selectBundledLegacyMaia(rating: Int) {
+        neuralMaia.selectBundledLegacyModel(rating)
+        refreshNeuralMaiaSelection(forceReload = false)
+    }
+
+    fun disableNeuralMaia() {
+        neuralMaia.clearSelectedModel()
+        refreshNeuralMaiaSelection(forceReload = false)
+    }
 
     private fun neuralAnchorBestMoveUci(
         pos: ChessPosition,
@@ -555,20 +596,22 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         pos: ChessPosition,
         evaluation: EngineEvaluation?,
         perspective: PieceColor,
-        history: List<ChessPosition>
-    ): Triple<ChessMove, String, Float>? {
+        history: List<ChessPosition>,
+        forceCurrent: Boolean = false
+    ): ResolvedNeuralPrediction? {
         if (!neuralMaia.selected()) return null
         if (pos.variant != ChessVariant.STANDARD) {
             _statusBanner.value = "Neural Maia supports standard chess only."
             return null
         }
         val sourceFen = pos.toFen()
-        val predictsCurrent = neuralMaia.predictsCurrentPosition()
-        // Without an engine line (e.g. the board is set to analyse only our own turn)
-        // the helper predicts the side to move directly instead of doing nothing.
-        val best = evaluation?.pvLines?.firstOrNull()?.movesUci?.firstOrNull()?.let { uci ->
-            ChessBoardEngine.generateLegalMoves(pos).firstOrNull { it.uci == uci }
-        }
+        val predictsCurrent = forceCurrent || neuralMaia.predictsCurrentPosition()
+        // Without an engine line (or in primary/current mode) predict the side to move directly.
+        val best = if (!predictsCurrent && pos.sideToMove == perspective) {
+            evaluation?.pvLines?.firstOrNull()?.movesUci?.firstOrNull()?.let { uci ->
+                ChessBoardEngine.generateLegalMoves(pos).firstOrNull { it.uci == uci }
+            }
+        } else null
         val predictingReply = !predictsCurrent && pos.sideToMove == perspective && best != null
         val anchorBestMoveUci = if (predictingReply) best?.uci else null
         val target = if (predictingReply) ChessBoardEngine.applyMoveUnchecked(pos, best!!) else pos
@@ -582,31 +625,64 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         }
         val frames = (listOf(targetFen) + (if (targetFen != sourceFen) listOf(sourceFen) else emptyList()) + previous).take(8)
         val model = neuralMaia.selectedModel()
+        val isTargetCurrentBoard = !predictingReply
         // Reuse a verified prediction for this exact analysed position and history.
         neuralMaiaPredictionCache?.let { cached ->
             if (cached.matches(model, targetFen, frames)) {
+                val updatedPrediction = cached.prediction.copy(predictsCurrent = isTargetCurrentBoard)
                 neuralMaiaPredictionCache = cached.copy(
                     sourceFen = sourceFen,
                     sourceSideToMove = pos.sideToMove,
                     perspective = perspective,
-                    predictsCurrent = predictsCurrent,
-                    anchorBestMoveUci = anchorBestMoveUci
+                    predictsCurrent = isTargetCurrentBoard,
+                    anchorBestMoveUci = anchorBestMoveUci,
+                    prediction = updatedPrediction
                 )
-                return cached.prediction
+                return updatedPrediction
             }
         }
         return try {
             when (val prediction = neuralMaia.predict(targetFen, frames)) {
                 is MaiaPrediction.Ready -> {
-                    val move = targetLegal.firstOrNull { it.uci == prediction.uci }
-                        ?: error("Maia returned an illegal move.")
-                    val result = Triple(move, ChessBoardEngine.moveToSan(target, move), prediction.confidence.coerceIn(0f, 1f))
+                    val legalByUci = targetLegal.associateBy { it.uci }
+                    val resolvedMoves = buildList {
+                        val seen = HashSet<String>()
+                        for (candidate in prediction.topMoves) {
+                            val move = legalByUci[candidate.uci] ?: continue
+                            if (seen.add(move.uci)) {
+                                add(
+                                    ResolvedMaiaMove(
+                                        move = move,
+                                        san = ChessBoardEngine.moveToSan(target, move),
+                                        confidence = candidate.confidence.coerceIn(0f, 1f)
+                                    )
+                                )
+                            }
+                            if (size >= 5) break
+                        }
+                        if (isEmpty()) {
+                            val fallback = legalByUci[prediction.uci]
+                                ?: error("Maia returned an illegal move.")
+                            add(
+                                ResolvedMaiaMove(
+                                    move = fallback,
+                                    san = ChessBoardEngine.moveToSan(target, fallback),
+                                    confidence = prediction.confidence.coerceIn(0f, 1f)
+                                )
+                            )
+                        }
+                    }
+                    val result = ResolvedNeuralPrediction(
+                        topMoves = resolvedMoves,
+                        winProbWhite = prediction.winProbWhite?.coerceIn(0f, 1f),
+                        predictsCurrent = isTargetCurrentBoard
+                    )
                     neuralMaiaPredictionCache = NeuralPredictionCache(
                         model = model,
                         sourceFen = sourceFen,
                         sourceSideToMove = pos.sideToMove,
                         perspective = perspective,
-                        predictsCurrent = predictsCurrent,
+                        predictsCurrent = isTargetCurrentBoard,
                         anchorBestMoveUci = anchorBestMoveUci,
                         fen = targetFen,
                         frames = frames,
@@ -632,6 +708,56 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    private fun winProbToApproxCp(winProbWhite: Float?): Int {
+        val wp = winProbWhite?.coerceIn(0.01f, 0.99f) ?: return 0
+        // Logistic inverse (~174 cp per logit unit) for rough ordering when no Stockfish cp exists.
+        return (174.0 * kotlin.math.ln(wp.toDouble() / (1.0 - wp.toDouble()))).toInt().coerceIn(-2500, 2500)
+    }
+
+    private fun buildMaiaPrimaryEvaluation(
+        pos: ChessPosition,
+        perspective: PieceColor,
+        predicted: ResolvedNeuralPrediction,
+        bookHitUci: String?,
+        barEval: EngineEvaluation?
+    ): EngineEvaluation {
+        val modelLabel = _neuralMaiaSelection.value.label
+        val approxCp = barEval?.scoreCpWhite ?: winProbToApproxCp(predicted.winProbWhite)
+        val pvLines = predicted.topMoves.take(3).mapIndexed { idx, item ->
+            val spoken = ChessBoardEngine.sanToSpoken(item.san)
+            PvLine(
+                rank = idx + 1,
+                scoreCp = approxCp,
+                mateIn = barEval?.mateIn,
+                movesUci = listOf(item.move.uci),
+                movesSan = listOf(item.san),
+                bestMoveSpoken = spoken,
+                pvSpoken = listOf(spoken),
+                sourceEngine = modelLabel,
+                policyProbability = item.confidence
+            )
+        }
+        val top = predicted.primary
+        return EngineEvaluation(
+            fen = pos.toFen(),
+            variant = pos.variant,
+            depth = 1,
+            nodesEvaluated = 1L,
+            scoreCpWhite = approxCp,
+            mateIn = barEval?.mateIn,
+            pvLines = pvLines,
+            maiaPredictionUci = top.move.uci,
+            maiaPredictionSan = top.san,
+            maiaPredictionSpoken = ChessBoardEngine.sanToSpoken(top.san),
+            maiaConfidence = top.confidence,
+            maiaWinProbWhite = predicted.winProbWhite,
+            maiaPredictsCurrent = true,
+            squareControl = ChessBoardEngine.computeSquareControlHeatmap(pos, perspective),
+            activeEngineNames = listOf(modelLabel),
+            bookHitMoveUci = bookHitUci
+        )
+    }
+
     /**
      * Every streaming eval update replaces the whole evaluation object. Re-applying the
      * cached neural arrow keeps the human prediction visible while the engine keeps
@@ -646,19 +772,21 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         // leading engine move that this arrow was computed for.
         if (cached.sourceFen != fen) return this
         if (cached.model != neuralMaia.selectedModel()) return this
-        val predictsCurrent = neuralMaia.predictsCurrentPosition()
-        if (cached.predictsCurrent != predictsCurrent) return this
+        val expectedPredictsCurrent = neuralMaia.predictsCurrentPosition() || pos.sideToMove != perspective
+        if (cached.predictsCurrent != expectedPredictsCurrent) return this
         if (cached.perspective != perspective) return this
-        val expectedAnchor = if (!predictsCurrent && pos.sideToMove == perspective) {
+        val expectedAnchor = if (!expectedPredictsCurrent) {
             pvLines.firstOrNull()?.movesUci?.firstOrNull()
         } else null
         if (cached.anchorBestMoveUci != expectedAnchor) return this
-        val predicted = cached.prediction
+        val top = cached.prediction.primary
         return copy(
-            maiaPredictionUci = predicted.first.uci,
-            maiaPredictionSan = predicted.second,
-            maiaPredictionSpoken = ChessBoardEngine.sanToSpoken(predicted.second),
-            maiaConfidence = predicted.third
+            maiaPredictionUci = top.move.uci,
+            maiaPredictionSan = top.san,
+            maiaPredictionSpoken = ChessBoardEngine.sanToSpoken(top.san),
+            maiaConfidence = top.confidence,
+            maiaWinProbWhite = cached.prediction.winProbWhite,
+            maiaPredictsCurrent = cached.prediction.predictsCurrent
         )
     }
 
@@ -666,8 +794,9 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     private fun attachStudioNeuralPrediction(
         targetFen: String,
         anchorBestMoveUci: String?,
-        predicted: Triple<ChessMove, String, Float>
+        predicted: ResolvedNeuralPrediction
     ) {
+        val top = predicted.primary
         _studioState.update { current ->
             val curEval = current.evaluation
             if (current.position.toFen() != targetFen || curEval?.fen != targetFen) return@update current
@@ -677,10 +806,12 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             current.copy(
                 maiaStatusLine = null,
                 evaluation = curEval.copy(
-                    maiaPredictionUci = predicted.first.uci,
-                    maiaPredictionSan = predicted.second,
-                    maiaPredictionSpoken = ChessBoardEngine.sanToSpoken(predicted.second),
-                    maiaConfidence = predicted.third
+                    maiaPredictionUci = top.move.uci,
+                    maiaPredictionSan = top.san,
+                    maiaPredictionSpoken = ChessBoardEngine.sanToSpoken(top.san),
+                    maiaConfidence = top.confidence,
+                    maiaWinProbWhite = predicted.winProbWhite,
+                    maiaPredictsCurrent = predicted.predictsCurrent
                 )
             )
         }
@@ -694,9 +825,10 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     private fun attachLiveNeuralPrediction(
         fen: String,
         anchorBestMoveUci: String?,
-        predicted: Triple<ChessMove, String, Float>,
+        predicted: ResolvedNeuralPrediction,
         allowStandalone: Boolean = false
     ) {
+        val top = predicted.primary
         _liveState.update { current ->
             if (current.detectedFen != fen) return@update current
             val curEval = current.evaluation
@@ -707,10 +839,12 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 current.copy(
                     maiaStatusLine = null,
                     evaluation = curEval.copy(
-                        maiaPredictionUci = predicted.first.uci,
-                        maiaPredictionSan = predicted.second,
-                        maiaPredictionSpoken = ChessBoardEngine.sanToSpoken(predicted.second),
-                        maiaConfidence = predicted.third
+                        maiaPredictionUci = top.move.uci,
+                        maiaPredictionSan = top.san,
+                        maiaPredictionSpoken = ChessBoardEngine.sanToSpoken(top.san),
+                        maiaConfidence = top.confidence,
+                        maiaWinProbWhite = predicted.winProbWhite,
+                        maiaPredictsCurrent = predicted.predictsCurrent
                     )
                 )
             } else if (allowStandalone) {
@@ -722,13 +856,15 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                         variant = ChessVariant.STANDARD,
                         depth = 0,
                         nodesEvaluated = 0L,
-                        scoreCpWhite = bar?.scoreCpWhite ?: 0,
+                        scoreCpWhite = bar?.scoreCpWhite ?: winProbToApproxCp(predicted.winProbWhite),
                         mateIn = bar?.mateIn,
-                        maiaPredictionUci = predicted.first.uci,
-                        maiaPredictionSan = predicted.second,
-                        maiaPredictionSpoken = ChessBoardEngine.sanToSpoken(predicted.second),
-                        maiaConfidence = predicted.third,
-                        activeEngineNames = listOf("Neural Maia")
+                        maiaPredictionUci = top.move.uci,
+                        maiaPredictionSan = top.san,
+                        maiaPredictionSpoken = ChessBoardEngine.sanToSpoken(top.san),
+                        maiaConfidence = top.confidence,
+                        maiaWinProbWhite = predicted.winProbWhite,
+                        maiaPredictsCurrent = predicted.predictsCurrent,
+                        activeEngineNames = listOf(_neuralMaiaSelection.value.label)
                     )
                 )
             } else current
@@ -748,6 +884,16 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         if (_statusBanner.value != message) _statusBanner.value = message
     }
 
+    private data class ResolvedMaiaMove(val move: ChessMove, val san: String, val confidence: Float)
+
+    private data class ResolvedNeuralPrediction(
+        val topMoves: List<ResolvedMaiaMove>,
+        val winProbWhite: Float?,
+        val predictsCurrent: Boolean
+    ) {
+        val primary: ResolvedMaiaMove get() = topMoves.first()
+    }
+
     private data class NeuralPredictionCache(
         val model: String?,
         /** Board shown on screen when the prediction was requested. */
@@ -760,7 +906,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         /** Board Maia analysed (equal to [sourceFen] unless it predicts the reply). */
         val fen: String,
         val frames: List<String>,
-        val prediction: Triple<ChessMove, String, Float>
+        val prediction: ResolvedNeuralPrediction
     ) {
         fun matches(model: String?, fen: String, frames: List<String>) =
             this.model == model && this.fen == fen && this.frames == frames
@@ -783,6 +929,12 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     private fun barHashMb(): Int = settings.value.engineBudget.stockfishHashMb.coerceAtMost(64)
 
     private fun evaluateStudioBar(pos: ChessPosition, history: List<ChessPosition>) {
+        if (usesMaiaEvalBarFor(pos.variant)) {
+            studioBarJob?.cancel()
+            studioBarTarget = null
+            _studioState.update { if (it.barEvaluation != null) it.copy(barEvaluation = null) else it }
+            return
+        }
         val target = pos.toFen() to pos.variant
         if (studioBarTarget == target && (studioBarJob?.isActive == true || _studioState.value.barEvaluation?.let { it.fen == target.first && it.variant == target.second } == true)) return
         studioBarJob?.cancel()
@@ -807,6 +959,12 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun evaluateLiveBar(pos: ChessPosition, history: List<ChessPosition>) {
+        if (usesMaiaEvalBarFor(pos.variant)) {
+            liveBarJob?.cancel()
+            liveBarTarget = null
+            _liveState.update { if (it.barEvaluation != null) it.copy(barEvaluation = null) else it }
+            return
+        }
         val target = pos.toFen()
         if (liveBarTarget == target && (liveBarJob?.isActive == true || _liveState.value.barEvaluation?.fen == target)) return
         liveBarJob?.cancel()
@@ -950,7 +1108,64 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 while (livePositionHistory.size > 80) livePositionHistory.removeFirst()
             }
 
+            val useMaiaPrimary = isMaiaPrimaryFor(ChessVariant.STANDARD, s)
+            val useMaiaBar = usesMaiaEvalBarFor(ChessVariant.STANDARD, s)
             evaluateLiveBar(pos, historySnapshot)
+
+            if (useMaiaPrimary) {
+                // Primary engine role: Maia draws ranked solid arrows (#1–#3) directly
+                // without waiting on or running Stockfish for main arrow analysis.
+                neuralLivePredictionFen = fen
+                neuralLiveRequestedAnchor = null
+                val predicted = neuralPrediction(pos, evaluation = null, perspective, historySnapshot, forceCurrent = true)
+                if (_liveState.value.detectedFen != fen) return@launch
+                val currentBar = _liveState.value.barEvaluation?.takeIf { it.fen == fen }
+                val primaryEval = if (predicted != null) {
+                    buildMaiaPrimaryEvaluation(pos, perspective, predicted, bookHit, currentBar)
+                } else {
+                    EngineEvaluation(
+                        fen = fen,
+                        variant = ChessVariant.STANDARD,
+                        depth = 0,
+                        nodesEvaluated = 0L,
+                        scoreCpWhite = currentBar?.scoreCpWhite ?: 0,
+                        mateIn = currentBar?.mateIn,
+                        activeEngineNames = listOf(_neuralMaiaSelection.value.label),
+                        bookHitMoveUci = bookHit
+                    )
+                }
+                _liveState.update {
+                    if (it.detectedFen != fen) it
+                    else it.copy(
+                        evaluation = primaryEval,
+                        isEvaluating = false,
+                        maiaStatusLine = if (predicted != null) null else it.maiaStatusLine
+                    )
+                }
+                val coachEval = if (useMaiaBar) {
+                    primaryEval
+                } else {
+                    liveBarJob?.join()
+                    if (_liveState.value.detectedFen != fen) return@launch
+                    _liveState.value.barEvaluation?.takeIf { it.fen == fen } ?: primaryEval
+                }
+                val payload = buildCoachPayload(
+                    pos = pos,
+                    eval = coachEval,
+                    prevEvalCpWhite = prevEvalCpWhite,
+                    lastMoveSan = "Live board move",
+                    moveQuality = if (bookHit != null) MoveQuality.BOOK else MoveQuality.GOOD
+                )
+                _latestPayload.value = payload
+                streamCoachFromPayload(
+                    payload = payload,
+                    forceSpeak = speakAlert && s.voiceAdvanced.autoSpeakMove,
+                    siteLabel = host.ifBlank { _liveState.value.activeSite.displayName },
+                    sourceEval = coachEval
+                )
+                return@launch
+            }
+
             if (s.onlyCalculateOwnTurn && pos.sideToMove != perspective && !s.showPremoveArrow) {
                 // The engine deliberately does not run on the opponent's turn, but the
                 // human reply is exactly what Maia is good at there, so ask it on its own
@@ -966,6 +1181,19 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 }
                 _liveState.update { it.copy(isEvaluating = false) }
                 return@launch
+            }
+
+            // In companion overlay mode, when predicting the current side to move (either
+            // configured explicitly or on the opponent's turn), launch Maia immediately in
+            // parallel instead of waiting for Stockfish's first PV line.
+            if (neuralMaia.selected() && (neuralMaia.predictsCurrentPosition() || pos.sideToMove != perspective)) {
+                neuralLivePredictionFen = fen
+                neuralLiveRequestedAnchor = null
+                neuralLiveJob = viewModelScope.launch {
+                    val predicted = neuralPrediction(pos, evaluation = null, perspective, historySnapshot)
+                        ?: return@launch
+                    attachLiveNeuralPrediction(fen, anchorBestMoveUci = null, predicted)
+                }
             }
 
             var finalEval: EngineEvaluation? = null
@@ -984,7 +1212,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             ).collect { update ->
                 if (_liveState.value.detectedFen != fen) return@collect
                 val eval = update.evaluation
-                // Request the neural arrow beside the running search on the first PV.
+                // Reply mode on our own turn needs the engine's leading move first.
                 // A Maia failure must never abort the engine stream below.
                 if (neuralMaia.selected() && neuralLiveJob?.isActive != true && neuralLivePredictionFen != fen &&
                     eval.pvLines.isNotEmpty()
@@ -1022,11 +1250,15 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 }
             }
 
-            liveBarJob?.join()
-            if (_liveState.value.detectedFen != fen) return@launch
-            val coachEval = _liveState.value.barEvaluation?.takeIf { it.fen == fen }
-                ?: engineCoordinator.evaluatePosition(pos = pos, profiles = listOf(barProfile.copy(hashMb = barHashMb())),
-                    bookHitUci = bookHit, perspective = perspective, positionHistory = historySnapshot)
+            val coachEval = if (useMaiaBar) {
+                eval.withCachedNeuralArrow(pos, perspective)
+            } else {
+                liveBarJob?.join()
+                if (_liveState.value.detectedFen != fen) return@launch
+                _liveState.value.barEvaluation?.takeIf { it.fen == fen }
+                    ?: engineCoordinator.evaluatePosition(pos = pos, profiles = listOf(barProfile.copy(hashMb = barHashMb())),
+                        bookHitUci = bookHit, perspective = perspective, positionHistory = historySnapshot)
+            }
             if (_liveState.value.detectedFen != fen) return@launch
             val payload = buildCoachPayload(
                 pos = pos,
@@ -1723,19 +1955,168 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 stSnapshot.boardFlipped -> PieceColor.BLACK
                 else -> PieceColor.WHITE
             }
+            val useMaiaPrimary = isMaiaPrimaryFor(pos.variant, s)
+            val useMaiaBar = usesMaiaEvalBarFor(pos.variant, s)
             evaluateStudioBar(pos, stSnapshot.positionHistory)
-            // Keep heuristic MAIA_HUMAN available when no neural model is selected;
-            // exclude it while neural Maia is active so the two do not compete.
-            val profiles = if (neuralMaia.selected()) s.engineProfiles.filterNot { it.kind == EngineKind.MAIA_HUMAN } else s.engineProfiles
+
+            if (useMaiaPrimary) {
+                // Primary engine role: Maia draws ranked solid arrows (#1–#3) with move
+                // probability badges immediately without waiting on Stockfish.
+                neuralPredictionRequestedFen = targetFen
+                neuralStudioRequestedAnchor = null
+                val predicted = neuralPrediction(pos, evaluation = null, perspective, stSnapshot.positionHistory, forceCurrent = true)
+                if (_studioState.value.position.toFen() != targetFen) return@launch
+                val currentBar = _studioState.value.barEvaluation?.takeIf { it.fen == targetFen && it.variant == pos.variant }
+                val primaryEval = if (predicted != null) {
+                    buildMaiaPrimaryEvaluation(pos, perspective, predicted, bookHit, currentBar)
+                } else {
+                    EngineEvaluation(
+                        fen = targetFen,
+                        variant = pos.variant,
+                        depth = 0,
+                        nodesEvaluated = 0L,
+                        scoreCpWhite = currentBar?.scoreCpWhite ?: 0,
+                        mateIn = currentBar?.mateIn,
+                        activeEngineNames = listOf(_neuralMaiaSelection.value.label),
+                        bookHitMoveUci = bookHit
+                    )
+                }
+                // Publish Maia's arrows right away even if Stockfish is still computing the bar.
+                _studioState.update { current ->
+                    if (current.position.toFen() != targetFen) return@update current
+                    current.copy(
+                        evaluation = primaryEval,
+                        isEvaluating = !useMaiaBar && studioBarJob?.isActive == true,
+                        maiaStatusLine = if (predicted != null) null else current.maiaStatusLine
+                    )
+                }
+
+                if (useMaiaBar) {
+                    // Pure Maia mode (zero Stockfish): leave move quality unconfirmed rather
+                    // than fabricating Stockfish blunder/best labels from human probabilities.
+                    _studioState.update { current ->
+                        if (current.position.toFen() != targetFen) return@update current
+                        current.copy(isEvaluating = false)
+                    }
+                    if (triggerBotAfterEvalIfClean) {
+                        triggerBotTurnIfNeeded()
+                    }
+                    val payload = buildCoachPayload(
+                        pos = pos,
+                        eval = primaryEval,
+                        prevEvalCpWhite = beforeEvaluation?.scoreCpWhite ?: primaryEval.scoreCpWhite,
+                        lastMoveSan = lastMoveSan.ifBlank { "Starting position" },
+                        moveQuality = if (bookHit != null) MoveQuality.BOOK else MoveQuality.GOOD
+                    )
+                    _latestPayload.value = payload
+                    streamCoachFromPayload(
+                        payload = payload,
+                        forceSpeak = speakAlert && s.voiceAdvanced.autoSpeakMove,
+                        siteLabel = "Studio (${pos.variant.displayName})",
+                        sourceEval = primaryEval
+                    )
+                    return@launch
+                }
+
+                // Hybrid Primary + Stockfish eval bar: wait for the independent Stockfish 19 Full
+                // bar job to confirm objective move quality (Best / Mistake / Blunder) & Coach.
+                val before = if (moverColor != null && beforePosition != null) {
+                    beforeEvaluation ?: engineCoordinator.evaluatePosition(
+                        pos = beforePosition, profiles = listOf(barProfile.copy(hashMb = barHashMb())),
+                        bookHitUci = repository.lookupBookMoveUci(beforePosition.toFen()),
+                        perspective = perspective, positionHistory = beforeHistory
+                    )
+                } else null
+                studioBarJob?.join()
+                if (_studioState.value.position.toFen() != targetFen) return@launch
+                val coachEval = _studioState.value.barEvaluation?.takeIf { it.fen == targetFen && it.variant == pos.variant }
+                    ?: engineCoordinator.evaluatePosition(pos = pos, profiles = listOf(barProfile.copy(hashMb = barHashMb())),
+                        bookHitUci = bookHit, perspective = perspective, positionHistory = stSnapshot.positionHistory)
+                if (_studioState.value.position.toFen() != targetFen) return@launch
+                val quality = if (moverColor != null && playedMoveUci != null) {
+                    StudioMoveAnalysis.classify(before, coachEval, moverColor, playedMoveUci)
+                } else null
+                val prevEvalCpWhite = before?.scoreCpWhite ?: coachEval.scoreCpWhite
+                val retryMsg = if (
+                    stSnapshot.playMode == StudioPlayMode.PLAY_COACH &&
+                    !fromBot &&
+                    moverColor != null &&
+                    (quality == MoveQuality.BLUNDER || quality == MoveQuality.MISTAKE)
+                ) {
+                    val persona = currentPersona()
+                    "${persona.name}: $lastMoveSan was a ${quality?.label} (${quality?.badge}). Want to retry that move?"
+                } else null
+                _studioState.update { current ->
+                    if (current.position.toFen() != targetFen) return@update current
+                    val updatedHistory = if (current.moveHistory.isNotEmpty() && moverColor != null) {
+                        val last = current.moveHistory.last().copy(
+                            evalAfterCp = coachEval.scoreCpWhite,
+                            quality = quality ?: current.moveHistory.last().quality,
+                            qualityConfirmed = quality != null
+                        )
+                        current.moveHistory.dropLast(1) + last
+                    } else current.moveHistory
+                    current.copy(
+                        evaluation = primaryEval.copy(
+                            scoreCpWhite = coachEval.scoreCpWhite,
+                            mateIn = coachEval.mateIn,
+                            lastMoveQuality = quality
+                        ),
+                        moveHistory = updatedHistory,
+                        isEvaluating = false,
+                        coachRetryPrompt = retryMsg ?: current.coachRetryPrompt
+                    )
+                }
+                if (triggerBotAfterEvalIfClean && retryMsg == null) {
+                    triggerBotTurnIfNeeded()
+                }
+                val payload = buildCoachPayload(
+                    pos = pos,
+                    eval = coachEval,
+                    prevEvalCpWhite = prevEvalCpWhite,
+                    lastMoveSan = lastMoveSan.ifBlank { "Starting position" },
+                    moveQuality = quality ?: MoveQuality.GOOD
+                )
+                _latestPayload.value = payload
+                streamCoachFromPayload(
+                    payload = payload,
+                    forceSpeak = speakAlert && if (quality == MoveQuality.BLUNDER) s.voiceAdvanced.autoSpeakBlunder else s.voiceAdvanced.autoSpeakMove,
+                    siteLabel = "Studio (${pos.variant.displayName})",
+                    sourceEval = coachEval
+                )
+                return@launch
+            }
+
+            // Keep heuristic MAIA_HUMAN available when no neural model is active for
+            // this variant; exclude it while neural Maia is active so they don't compete.
+            val profiles = if (pos.variant == ChessVariant.STANDARD && neuralMaia.selected()) {
+                s.engineProfiles.filterNot { it.kind == EngineKind.MAIA_HUMAN }
+            } else s.engineProfiles
             // A fast move may arrive while the previous position is still being searched.
-            // Obtain a completed before-evaluation instead of inventing a zero baseline.
-            val before = if (moverColor != null && beforePosition != null) {
+            // Obtain a completed before-evaluation instead of inventing a zero baseline
+            // (skipped when Stockfish bar is intentionally paused for Maia win %).
+            val before = if (!useMaiaBar && moverColor != null && beforePosition != null) {
                 beforeEvaluation ?: engineCoordinator.evaluatePosition(
                     pos = beforePosition, profiles = listOf(barProfile.copy(hashMb = barHashMb())),
                     bookHitUci = repository.lookupBookMoveUci(beforePosition.toFen()),
                     perspective = perspective, positionHistory = beforeHistory
                 )
             } else null
+
+            // In companion overlay mode, launch Maia immediately alongside Stockfish when
+            // predicting the current board (explicit current mode or opponent's turn).
+            if (pos.variant == ChessVariant.STANDARD && neuralMaia.selected() &&
+                (neuralMaia.predictsCurrentPosition() || pos.sideToMove != perspective)
+            ) {
+                neuralPredictionRequestedFen = targetFen
+                neuralStudioRequestedAnchor = null
+                neuralStudioJob = viewModelScope.launch {
+                    val predicted = neuralPrediction(pos, evaluation = null, perspective, stSnapshot.positionHistory)
+                        ?: return@launch
+                    attachStudioNeuralPrediction(targetFen, anchorBestMoveUci = null, predicted)
+                }
+            }
+
             var finalEval: EngineEvaluation? = null
             engineCoordinator.evaluatePositionStream(
                 pos = pos,
@@ -1749,9 +2130,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 positionHistory = stSnapshot.positionHistory
             ).collect { update ->
                 if (_studioState.value.position.toFen() != targetFen) return@collect
-                // Ask Maia for an arrow as soon as the engine has one line, only when
-                // a neural model is actually selected.
-                if (neuralMaia.selected() && neuralStudioJob?.isActive != true &&
+                // Reply mode on our turn asks Maia as soon as the engine has one line.
+                if (pos.variant == ChessVariant.STANDARD && neuralMaia.selected() && neuralStudioJob?.isActive != true &&
                     update.evaluation.pvLines.isNotEmpty() && neuralPredictionRequestedFen != targetFen
                 ) {
                     val anchor = neuralAnchorBestMoveUci(pos, update.evaluation, perspective)
@@ -1777,15 +2157,19 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             // Guard against stale async result overwriting a newer position
             if (_studioState.value.position.toFen() != targetFen) return@launch
 
-            // Coach and move labels use the independent strong profile, never the
-            // AI Lab arrow engine. The bar job may still be finishing in parallel.
-            studioBarJob?.join()
+            // Coach and move labels use the independent strong profile when Stockfish bar
+            // is enabled; when paused for Maia win %, reuse the stream evaluation cleanly.
+            val coachEval = if (useMaiaBar) {
+                eval.withCachedNeuralArrow(pos, perspective)
+            } else {
+                studioBarJob?.join()
+                if (_studioState.value.position.toFen() != targetFen) return@launch
+                _studioState.value.barEvaluation?.takeIf { it.fen == targetFen && it.variant == pos.variant }
+                    ?: engineCoordinator.evaluatePosition(pos = pos, profiles = listOf(barProfile.copy(hashMb = barHashMb())),
+                        bookHitUci = bookHit, perspective = perspective, positionHistory = stSnapshot.positionHistory)
+            }
             if (_studioState.value.position.toFen() != targetFen) return@launch
-            val coachEval = _studioState.value.barEvaluation?.takeIf { it.fen == targetFen && it.variant == pos.variant }
-                ?: engineCoordinator.evaluatePosition(pos = pos, profiles = listOf(barProfile.copy(hashMb = barHashMb())),
-                    bookHitUci = bookHit, perspective = perspective, positionHistory = stSnapshot.positionHistory)
-            if (_studioState.value.position.toFen() != targetFen) return@launch
-            val quality = if (moverColor != null && playedMoveUci != null) {
+            val quality = if (!useMaiaBar && moverColor != null && playedMoveUci != null) {
                 StudioMoveAnalysis.classify(before, coachEval, moverColor, playedMoveUci)
             } else null
             val prevEvalCpWhite = before?.scoreCpWhite ?: coachEval.scoreCpWhite
@@ -1823,7 +2207,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
 
             // If reply-mode analysis started on a shallower PV move and the engine
             // switched its best move at the final depth, refresh the reply prediction.
-            if (neuralMaia.selected() && eval.pvLines.isNotEmpty()) {
+            if (pos.variant == ChessVariant.STANDARD && neuralMaia.selected() && eval.pvLines.isNotEmpty()) {
                 val finalAnchor = neuralAnchorBestMoveUci(pos, eval, perspective)
                 if (neuralPredictionRequestedFen != targetFen || neuralStudioRequestedAnchor != finalAnchor) {
                     neuralPredictionRequestedFen = targetFen

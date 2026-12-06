@@ -11,6 +11,8 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.chess.EngineKind
 import com.example.chess.EngineProfile
+import com.example.chess.EvalBarSource
+import com.example.chess.NeuralMaiaRole
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
@@ -254,6 +256,8 @@ data class AcasSettings(
     val autoSpeakCoach: Boolean = true,
     val showSquareHeatmap: Boolean = false,
     val showMaiaArrow: Boolean = true,
+    val neuralMaiaRole: NeuralMaiaRole = NeuralMaiaRole.PRIMARY,
+    val evalBarSource: EvalBarSource = EvalBarSource.STOCKFISH,
     val selectedPersonaId: String = "coach_danny",
     val selectedAppThemeId: String = "soft_pastel_light",
     val selectedBoardThemeId: String = "icy_sea",
@@ -419,6 +423,8 @@ class AcasPreferencesStore(private val context: Context) {
         val AUTO_SPEAK = booleanPreferencesKey("auto_speak_coach")
         val SHOW_HEATMAP = booleanPreferencesKey("show_square_heatmap")
         val SHOW_MAIA = booleanPreferencesKey("show_maia_arrow")
+        val NEURAL_MAIA_ROLE = stringPreferencesKey("neural_maia_role")
+        val EVAL_BAR_SOURCE = stringPreferencesKey("eval_bar_source")
         val PERSONA_ID = stringPreferencesKey("persona_id")
         val APP_THEME = stringPreferencesKey("app_theme_id")
         val BOARD_THEME = stringPreferencesKey("board_theme")
@@ -482,6 +488,8 @@ class AcasPreferencesStore(private val context: Context) {
             autoSpeakCoach = p[Keys.AUTO_SPEAK] ?: true,
             showSquareHeatmap = p[Keys.SHOW_HEATMAP] ?: false,
             showMaiaArrow = p[Keys.SHOW_MAIA] ?: true,
+            neuralMaiaRole = NeuralMaiaRole.fromStored(p[Keys.NEURAL_MAIA_ROLE]),
+            evalBarSource = EvalBarSource.fromStored(p[Keys.EVAL_BAR_SOURCE]),
             selectedPersonaId = p[Keys.PERSONA_ID] ?: "coach_danny",
             selectedAppThemeId = p[Keys.APP_THEME] ?: "soft_pastel_light",
             selectedBoardThemeId = (p[Keys.BOARD_THEME] ?: "icy_sea").let {
@@ -540,6 +548,8 @@ class AcasPreferencesStore(private val context: Context) {
     suspend fun setAutoSpeak(enabled: Boolean) { context.acasDataStore.edit { it[Keys.AUTO_SPEAK] = enabled } }
     suspend fun setShowHeatmap(enabled: Boolean) { context.acasDataStore.edit { it[Keys.SHOW_HEATMAP] = enabled } }
     suspend fun setShowMaiaArrow(enabled: Boolean) { context.acasDataStore.edit { it[Keys.SHOW_MAIA] = enabled } }
+    suspend fun setNeuralMaiaRole(role: NeuralMaiaRole) { context.acasDataStore.edit { it[Keys.NEURAL_MAIA_ROLE] = role.name } }
+    suspend fun setEvalBarSource(source: EvalBarSource) { context.acasDataStore.edit { it[Keys.EVAL_BAR_SOURCE] = source.name } }
     suspend fun setPersona(id: String) { context.acasDataStore.edit { it[Keys.PERSONA_ID] = id } }
     suspend fun setAppTheme(id: String) { context.acasDataStore.edit { it[Keys.APP_THEME] = id } }
     suspend fun setBoardTheme(id: String) { context.acasDataStore.edit { it[Keys.BOARD_THEME] = id } }
@@ -647,6 +657,8 @@ class AcasPreferencesStore(private val context: Context) {
         obj.put("autoSpeakCoach", s.autoSpeakCoach)
         obj.put("showSquareHeatmap", s.showSquareHeatmap)
         obj.put("showMaiaArrow", s.showMaiaArrow)
+        obj.put("neuralMaiaRole", s.neuralMaiaRole.name)
+        obj.put("evalBarSource", s.evalBarSource.name)
         obj.put("showOpponentMoveGuess", s.showOpponentMoveGuess)
         obj.put("selectedPersonaId", s.selectedPersonaId)
         obj.put("selectedAppThemeId", s.selectedAppThemeId)
@@ -701,6 +713,8 @@ class AcasPreferencesStore(private val context: Context) {
                 if (obj.has("autoSpeakCoach")) prefs[Keys.AUTO_SPEAK] = obj.optBoolean("autoSpeakCoach", true)
                 if (obj.has("showSquareHeatmap")) prefs[Keys.SHOW_HEATMAP] = obj.optBoolean("showSquareHeatmap", false)
                 if (obj.has("showMaiaArrow")) prefs[Keys.SHOW_MAIA] = obj.optBoolean("showMaiaArrow", true)
+                if (obj.has("neuralMaiaRole")) prefs[Keys.NEURAL_MAIA_ROLE] = NeuralMaiaRole.fromStored(obj.optString("neuralMaiaRole")).name
+                if (obj.has("evalBarSource")) prefs[Keys.EVAL_BAR_SOURCE] = EvalBarSource.fromStored(obj.optString("evalBarSource")).name
                 if (obj.has("showOpponentMoveGuess")) prefs[Keys.SHOW_OPP_GUESS] = obj.optBoolean("showOpponentMoveGuess", true)
                 if (obj.has("selectedPersonaId")) prefs[Keys.PERSONA_ID] = obj.optString("selectedPersonaId", "coach_danny")
                 if (obj.has("selectedAppThemeId")) prefs[Keys.APP_THEME] = obj.optString("selectedAppThemeId", "soft_pastel_light")

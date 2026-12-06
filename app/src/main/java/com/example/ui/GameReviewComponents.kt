@@ -86,6 +86,7 @@ import com.example.chess.GameReviewSubMode
 import com.example.chess.GameReviewUiState
 import com.example.chess.MoveQuality
 import com.example.chess.ReviewedMove
+import com.example.chess.formatMaiaWinProb
 import com.example.coach.NpcPersona
 import kotlin.math.roundToInt
 import kotlin.math.tanh
@@ -121,7 +122,8 @@ fun MaterialEvalBar(
     mateIn: Int?,
     isEvalFresh: Boolean = true,
     maxPawnsScale: Int = 8,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    winProbWhite: Float? = null
 ) {
     val cs = MaterialTheme.colorScheme
     val isDarkTheme = cs.surface.luminance() < 0.5f
@@ -131,8 +133,10 @@ fun MaterialEvalBar(
     val blackSideText = if (isDarkTheme) cs.onSurface else cs.inverseOnSurface
 
     val scaleCp = (maxPawnsScale.coerceIn(4, 15) * 52.5).coerceAtLeast(210.0)
+    val clampedWinProb = winProbWhite?.takeIf { it.isFinite() }?.coerceIn(0f, 1f)
     val targetFraction = when {
         !isEvalFresh -> 0.5f
+        clampedWinProb != null -> clampedWinProb.coerceIn(0.04f, 0.96f)
         mateIn != null -> if (GameReviewAnalyzer.mateIsWhiteWin(scoreCpWhite, mateIn)) 0.96f else 0.04f
         else -> (0.5 + 0.46 * tanh(scoreCpWhite / scaleCp)).toFloat().coerceIn(0.04f, 0.96f)
     }
@@ -141,8 +145,16 @@ fun MaterialEvalBar(
         animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessLow),
         label = "m3_eval_bar"
     )
-    val label = if (!isEvalFresh) "…" else GameReviewAnalyzer.formatCp(scoreCpWhite, mateIn)
-    val whiteAdvantage = (mateIn != null && GameReviewAnalyzer.mateIsWhiteWin(scoreCpWhite, mateIn)) || (mateIn == null && scoreCpWhite >= 0)
+    val label = when {
+        !isEvalFresh -> "…"
+        clampedWinProb != null -> formatMaiaWinProb(clampedWinProb)
+        else -> GameReviewAnalyzer.formatCp(scoreCpWhite, mateIn)
+    }
+    val whiteAdvantage = when {
+        clampedWinProb != null -> clampedWinProb >= 0.5f
+        mateIn != null -> GameReviewAnalyzer.mateIsWhiteWin(scoreCpWhite, mateIn)
+        else -> scoreCpWhite >= 0
+    }
 
     Surface(
         shape = RoundedCornerShape(10.dp),

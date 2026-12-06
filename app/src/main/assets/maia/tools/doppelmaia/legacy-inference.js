@@ -12,7 +12,7 @@ export class LegacyMaia {
                 if(data.id === undefined) { this.ready = false; this.rejectInit(error); }
                 else { const waiter = this.pending.get(data.id); if(waiter) { this.pending.delete(data.id); waiter.reject(error); } }
             }
-            if(data.type === 'result') { const waiter = this.pending.get(data.id); if(waiter) { this.pending.delete(data.id); waiter.resolve({move:data.move, confidence:data.confidence}); } }
+            if(data.type === 'result') { const waiter = this.pending.get(data.id); if(waiter) { this.pending.delete(data.id); waiter.resolve({move:data.move, confidence:data.confidence, moves:data.moves, value:data.value}); } }
         };
         this.worker.onerror = event => this.fail(new Error(event.message || 'Original Maia worker failed.'));
         this.worker.onmessageerror = () => this.fail(new Error('Original Maia worker returned an unreadable message.'));

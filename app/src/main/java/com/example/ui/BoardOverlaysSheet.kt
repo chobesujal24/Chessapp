@@ -45,7 +45,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.chess.ChessVariant
+import com.example.chess.EvalBarSource
+import com.example.chess.NeuralMaiaRole
 import com.example.data.AcasSettings
+import com.example.maia.NeuralMaiaSelection
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -57,6 +60,9 @@ fun BoardOverlaysSheet(
     onTogglePremove: () -> Unit,
     onToggleOppGuess: () -> Unit,
     onToggleHuman: () -> Unit,
+    neuralMaiaSelection: NeuralMaiaSelection = NeuralMaiaSelection(),
+    onSelectMaiaRole: (NeuralMaiaRole) -> Unit = {},
+    onSelectEvalBarSource: (EvalBarSource) -> Unit = {},
     /** Why the neural helper is unavailable, or null when it is fine/idle. */
     maiaStatusLine: String? = null,
     onRetryMaia: () -> Unit = {},
@@ -176,6 +182,52 @@ fun BoardOverlaysSheet(
                         },
                         modifier = Modifier.testTag("studio_ghost_toggle")
                     )
+                }
+            }
+
+            if (neuralMaiaSelection.isSelected) {
+                HorizontalDivider(color = cs.outlineVariant)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Neural Maia · ${neuralMaiaSelection.label}",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = cs.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        NeuralMaiaRole.entries.forEach { role ->
+                            FilterChip(
+                                selected = settings.neuralMaiaRole == role,
+                                onClick = { onSelectMaiaRole(role) },
+                                label = { Text(role.label) },
+                                modifier = Modifier.testTag("sheet_maia_role_${role.name.lowercase()}")
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Eval Bar Source",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = cs.onSurfaceVariant
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        EvalBarSource.entries.forEach { source ->
+                            FilterChip(
+                                selected = settings.evalBarSource == source,
+                                onClick = { onSelectEvalBarSource(source) },
+                                label = { Text(source.label) },
+                                modifier = Modifier.testTag("sheet_eval_bar_${source.name.lowercase()}")
+                            )
+                        }
+                    }
                 }
             }
 

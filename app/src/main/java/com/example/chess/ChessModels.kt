@@ -1,6 +1,7 @@
 package com.example.chess
 
 import androidx.compose.runtime.Immutable
+import kotlin.math.roundToInt
 
 enum class PieceColor {
     WHITE, BLACK;
@@ -188,6 +189,40 @@ enum class SquareControlStatus {
     SAFE, CONTESTED, ENEMY_CONTROLLED, NEUTRAL
 }
 
+/** How Neural Maia participates when a model is selected on standard chess. */
+enum class NeuralMaiaRole(val label: String, val summary: String) {
+    PRIMARY(
+        label = "Primary arrows",
+        summary = "Maia draws solid ranked arrows (#1–#3) with move probability badges immediately, without running Stockfish for arrows."
+    ),
+    OVERLAY(
+        label = "Companion overlay",
+        summary = "Your enabled engine draws solid arrows; Maia adds a dashed human prediction arrow beside it."
+    );
+
+    companion object {
+        fun fromStored(raw: String?): NeuralMaiaRole =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: PRIMARY
+    }
+}
+
+/** Source backing the evaluation bar (and move-quality confirmation in Studio). */
+enum class EvalBarSource(val label: String, val summary: String) {
+    STOCKFISH(
+        label = "Stockfish (cp)",
+        summary = "Objective Stockfish 19 Full centipawn/mate bar and Best/Blunder move-quality badges."
+    ),
+    MAIA_WIN_PROB(
+        label = "Maia win %",
+        summary = "Human win probability from Neural Maia; pauses Stockfish bar searches on standard chess."
+    );
+
+    companion object {
+        fun fromStored(raw: String?): EvalBarSource =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: STOCKFISH
+    }
+}
+
 @Immutable
 data class PvLine(
     val rank: Int,
@@ -197,10 +232,12 @@ data class PvLine(
     val movesSan: List<String>,
     val bestMoveSpoken: String,
     val pvSpoken: List<String>,
-    val sourceEngine: String = "Stockfish-UCI"
+    val sourceEngine: String = "Stockfish-UCI",
+    val policyProbability: Float? = null
 ) {
     val formattedScore: String
         get() = when {
+            policyProbability != null -> "${(policyProbability.coerceIn(0f, 1f) * 100f).roundToInt()}%"
             mateIn != null -> if (mateIn > 0) "M$mateIn" else "-M${kotlin.math.abs(mateIn)}"
             scoreCp >= 0 -> "+${"%.2f".format(scoreCp / 100.0)}"
             else -> "%.2f".format(scoreCp / 100.0)
@@ -266,6 +303,10 @@ data class EngineEvaluation(
     val maiaPredictionSan: String? = null,
     val maiaPredictionSpoken: String? = null,
     val maiaConfidence: Float = 0f,
+    /** White expected score (`0f..1f`) from Maia's value/WDL head, when available. */
+    val maiaWinProbWhite: Float? = null,
+    /** True when [maiaPredictionUci] predicts a move for the current side to move rather than a reply after PV #1. */
+    val maiaPredictsCurrent: Boolean = false,
     val opponentReplyUci: String? = null,
     val opponentReplySan: String? = null,
     val premoveUci: String? = null,
@@ -280,7 +321,11 @@ data class EngineEvaluation(
     val opponentThreatSpoken: String = "",
     val activeEngineNames: List<String> = emptyList(),
     val bookHitMoveUci: String? = null
-)
+) {
+    /** True when the solid ranked [pvLines] come directly from Neural Maia policy probabilities. */
+    val isMaiaPrimary: Boolean
+        get() = pvLines.isNotEmpty() && pvLines.all { it.policyProbability != null }
+}
 
 @Immutable
 data class CoachPayload(

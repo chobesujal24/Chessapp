@@ -406,6 +406,10 @@ private fun AcasMainShell(
                                     onOpenAdvancedHub = {
                                         viewModel.requestToolsSubTab("ADVANCED")
                                         navigateTo(AcasRoutes.ACAS_TOOLS)
+                                    },
+                                    onOpenDoppelMaia = {
+                                        viewModel.requestToolsSubTab("DOPPEL_MAIA")
+                                        navigateTo(AcasRoutes.ACAS_TOOLS)
                                     }
                                 )
                             }

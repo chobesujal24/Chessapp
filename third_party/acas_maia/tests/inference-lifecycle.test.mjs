@@ -278,3 +278,70 @@ test('maiaWorker latches tokenChannels only after session.run() succeeds', async
     assert.ok(runIdx > 0 && latchIdx > 0, 'expected session.run and tokenChannels latch in maiaWorker.js');
     assert.ok(latchIdx > runIdx, 'tokenChannels must not be latched before session.run() succeeds');
 });
+
+test('inference.js sends top-K moves and White win probability via resultDetail when available', async () => {
+    window.unloadModel();
+    resetLogs();
+    const detailed = [];
+    globalThis.MaiaAndroid.resultDetail = (id, json) => detailed.push({ id, payload: JSON.parse(json) });
+    try {
+        const id = 'maia3-00000000-0000-0000-0000-000000000007';
+        const warm = window.warmUp(id);
+        const worker = workers.at(-1);
+        worker.emit({ type: 'status', status: 'ready', tokenChannels: 12 });
+        await warm;
+
+        window.predict(30, id, 1500, 1500, START_FEN, [START_FEN]);
+        await tick();
+        const req = worker.messages.splice(0).find(m => m.type === 'inference');
+        const logitsValue = new Float32Array([-1.0, 0.0, 2.0]); // Favors White win (wdl = [L, D, W])
+        worker.emit({
+            type: 'inference-result',
+            id: req.id,
+            logitsMove: new Float32Array(4352).buffer,
+            logitsValue: logitsValue.buffer
+        });
+        await tick();
+
+        assert.equal(detailed.length, 1);
+        assert.equal(detailed[0].id, 30);
+        const { payload } = detailed[0];
+        assert.equal(payload.error, '');
+        assert.equal(payload.moves.length, 8);
+        assert.equal(payload.move, payload.moves[0].move);
+        assert.ok(payload.value > 0.8 && payload.value <= 1.0, `expected high White winProb, got ${payload.value}`);
+    } finally {
+        delete globalThis.MaiaAndroid.resultDetail;
+    }
+});
+
+test('LegacyMaia forwards ranked top moves and White win probability', async () => {
+    const { LegacyMaia } = await import('../../../app/src/main/assets/maia/tools/doppelmaia/legacy-inference.js');
+    const legacy = new LegacyMaia('legacy-base-1500');
+    const worker = workers.at(-1);
+    worker.emit({ type: 'ready' });
+    await legacy.initialization;
+
+    const pending = legacy.predict(START_FEN, [START_FEN]);
+    await tick();
+    const req = worker.messages.find(m => m.type === 'predict');
+    worker.emit({
+        type: 'result',
+        id: req.request,
+        move: 'e2e4',
+        confidence: 0.45,
+        moves: [
+            { move: 'e2e4', confidence: 0.45 },
+            { move: 'd2d4', confidence: 0.30 },
+            { move: 'g1f3', confidence: 0.12 }
+        ],
+        value: 0.54
+    });
+    const out = await pending;
+    assert.equal(out.move, 'e2e4');
+    assert.equal(out.confidence, 0.45);
+    assert.equal(out.moves.length, 3);
+    assert.equal(out.value, 0.54);
+    legacy.dispose();
+});
+

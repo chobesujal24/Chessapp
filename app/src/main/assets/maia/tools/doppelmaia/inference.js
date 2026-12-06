@@ -54,8 +54,20 @@ function report(status, detail = '') {
     try { MaiaAndroid.status(status, detail); } catch (_) { /* page can outlive the bridge */ }
 }
 
-function sendResult(request, move, confidence, error) {
-    try { MaiaAndroid.result(request, move, confidence, error); } catch (_) { /* page can outlive the bridge */ }
+function sendResult(request, move, confidence, error, moves = null, value = null) {
+    try {
+        if (typeof MaiaAndroid?.resultDetail === 'function') {
+            MaiaAndroid.resultDetail(request, JSON.stringify({
+                move: move || '',
+                confidence: Number.isFinite(confidence) ? confidence : 0,
+                error: error || '',
+                moves: Array.isArray(moves) ? moves : [],
+                value: Number.isFinite(value) ? value : null
+            }));
+            return;
+        }
+        MaiaAndroid.result(request, move, confidence, error);
+    } catch (_) { /* page can outlive the bridge */ }
 }
 
 function disposeInstance(instance) {
@@ -180,8 +192,20 @@ async function predict(request, id, elo, opponentElo, fen, history) {
         }
         const entry = isLegacy(id) ? [result.move, result.confidence] : policyEntries[0];
         if (!entry || !Number.isFinite(entry[1])) throw new Error('Maia did not produce a legal prediction.');
+        const topMoves = isLegacy(id)
+            ? (Array.isArray(result.moves) && result.moves.length
+                ? result.moves.slice(0, 8)
+                    .filter(item => item && typeof item.move === 'string' && Number.isFinite(item.confidence))
+                    .map(item => ({ move: item.move, confidence: Math.min(1, Math.max(0, item.confidence)) }))
+                : [{ move: entry[0], confidence: Math.min(1, Math.max(0, entry[1])) }])
+            : policyEntries.slice(0, 8)
+                .filter(([, prob]) => Number.isFinite(prob))
+                .map(([move, prob]) => ({ move, confidence: Math.min(1, Math.max(0, prob)) }));
+        const winProbWhite = typeof result.value === 'number' && Number.isFinite(result.value)
+            ? Math.min(1, Math.max(0, result.value))
+            : null;
         report('ready', id);
-        sendResult(request, entry[0], entry[1], '');
+        sendResult(request, entry[0], entry[1], '', topMoves, winProbWhite);
     } catch (e) {
         if (isAbortError(e)) {
             sendResult(request, '', 0, SUPERSEDED_ERROR);
