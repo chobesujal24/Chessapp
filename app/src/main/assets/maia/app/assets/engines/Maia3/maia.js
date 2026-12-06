@@ -176,14 +176,19 @@ class Maia {
 		// declaring the model unusable.
 		const width = this.tokenChannels ?? this.assumedChannels ?? 12;
 		try {
-			return await this.evaluateAt(board, eloSelf, eloOppo, history, width);
+			const result = await this.evaluateAt(board, eloSelf, eloOppo, history, width);
+			if(this.tokenChannels === undefined) {
+				this.assumedChannels = width;
+				this.channelsConfident = true;
+			}
+			return result;
 		} catch (e) {
 			if(this.tokenChannels || this.channelsConfident) throw e;
 			const message = String(e?.message || e);
-			if(!/do not match|board format|shape|tokens/i.test(message)) throw e;
+			if(!/do not match|board format|shape|tokens|dimension/i.test(message)) throw e;
 			const other = width === 96 ? 12 : 96;
-			this.assumedChannels = other;
 			const result = await this.evaluateAt(board, eloSelf, eloOppo, history, other);
+			this.assumedChannels = other;
 			this.channelsConfident = true;
 			return result;
 		}
@@ -207,6 +212,7 @@ class Maia {
 		const batchSize = boards.length;
 		if(histories !== undefined && (!Array.isArray(histories) || histories.length !== batchSize))
 			throw new Error('Maia 3 batch histories must match the analyzed boards.');
+		if(batchSize === 0) return { result: [], time: 0 };
 		const boardInputs = [];
 		const legalMovesArr = [];
 

@@ -123,23 +123,36 @@ async function initSession(buffer, bundled = true) {
 	const runtime = await loadOrt();
 	// Preserve the bundled weights, but avoid half-precision GPU accumulation.
 	if(provider === 'webgpu' && bundled) buffer = float32Maia3(new Uint8Array(buffer));
-	session = await runtime.InferenceSession.create(buffer, {
+	const created = await runtime.InferenceSession.create(buffer, {
 		executionProviders: [provider]
 	});
-	const input = inputByName(session, 'tokens');
-	// Metadata is authoritative when present; when a runtime omits it, infer the
-	// board width from the first inference result instead of refusing the model.
-	if(input) {
-		if(!input.isTensor || input.type !== 'float32' || input.shape?.length !== 3 || input.shape[1] !== 64
-			|| ![12, 96].includes(input.shape?.[2]))
+	try {
+		const input = inputByName(created, 'tokens');
+		// Metadata is authoritative when present; when a runtime omits it, infer the
+		// board width from the first successful inference instead of refusing the model.
+		let detectedChannels;
+		if(input) {
+			if(!input.isTensor || input.type !== 'float32' || input.shape?.length !== 3 || input.shape[1] !== 64
+				|| ![12, 96].includes(input.shape?.[2]))
+				throw new Error('The ONNX file needs supported Maia 3 board inputs, Elo inputs and policy and value outputs.');
+			detectedChannels = input.shape[2];
+		} else {
+			detectedChannels = undefined;
+		}
+		if(!created.inputNames.includes('tokens') || !created.inputNames.includes('elo_self') || !created.inputNames.includes('elo_oppo')
+			|| !created.outputNames.includes('logits_move') || !created.outputNames.includes('logits_value'))
 			throw new Error('The ONNX file needs supported Maia 3 board inputs, Elo inputs and policy and value outputs.');
-		tokenChannels = input.shape[2];
-	} else {
-		tokenChannels = undefined;
+		if(session && typeof session.release === 'function') {
+			try { await session.release(); } catch(_) { /* previous session already closed */ }
+		}
+		session = created;
+		tokenChannels = detectedChannels;
+	} catch(err) {
+		if(typeof created.release === 'function') {
+			try { await created.release(); } catch(_) { /* ignore release failure */ }
+		}
+		throw err;
 	}
-	if(!session.inputNames.includes('elo_self') || !session.inputNames.includes('elo_oppo')
-		|| !session.outputNames.includes('logits_move') || !session.outputNames.includes('logits_value'))
-		throw new Error('The ONNX file needs supported Maia 3 board inputs, Elo inputs and policy and value outputs.');
 }
 
 self.onmessage = async (e) => {
@@ -243,10 +256,6 @@ self.onmessage = async (e) => {
 					|| tokens.byteLength !== batchSize * 64 * width * 4
 					|| eloSelfs.byteLength !== batchSize * 4 || eloOppos.byteLength !== batchSize * 4)
 					throw new Error('Maia 3 inference inputs do not match the loaded model.');
-				if(tokenChannels !== width) {
-					tokenChannels = width;
-					postMessage({ type: 'status', status: 'ready', tokenChannels });
-				}
 
 				const runtime = await loadOrt();
 				const feeds = {
@@ -258,6 +267,12 @@ self.onmessage = async (e) => {
 				let result;
 				try {
 					result = await session.run(feeds);
+					// Only latch and publish the inferred width after session.run succeeds,
+					// so a 12<->96 fallback retry is never blocked by an unverified guess.
+					if(tokenChannels !== width) {
+						tokenChannels = width;
+						postMessage({ type: 'status', status: 'ready', tokenChannels });
+					}
 
 					const logitsMove = new Float32Array(result.logits_move.data);
 					const logitsValue = new Float32Array(result.logits_value.data);

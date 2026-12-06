@@ -18,7 +18,7 @@ internal data class UciPositionHistory(val rootFen: String, val moves: List<Stri
                 next = previous
                 nextFen = previous.toFen()
             }
-            return UciPositionHistory(next.toFen(), reverseMoves.asReversed())
+            return UciPositionHistory(nextFen, reverseMoves.asReversed())
         }
     }
 }

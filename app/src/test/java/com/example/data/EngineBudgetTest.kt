@@ -83,4 +83,38 @@ class EngineBudgetTest {
         val result = budget.rebase(listOf(tuned), force = true)
         assertEquals(budget.stockfishThreads, result.single().threads)
     }
+
+    @Test fun highRamLowCoreDeviceDoesNotOversubscribe() {
+        val oneCore = EngineBudget.compute(totalRamMb = 8_000, memoryClassMb = 512, lowRamDevice = false, cpuCount = 1)
+        assertEquals(1, oneCore.stockfishThreads)
+        val twoCores = EngineBudget.compute(totalRamMb = 8_000, memoryClassMb = 512, lowRamDevice = false, cpuCount = 2)
+        assertEquals(1, twoCores.stockfishThreads)
+    }
+
+    @Test fun rebaseChecksEachProfileAgainstItsOwnHistoricalDefault() {
+        val budget = EngineBudget.compute(totalRamMb = 12_000, memoryClassMb = 512, lowRamDevice = false, cpuCount = 8)
+        // User manually lowered Stockfish Full to 2 threads / 64 MB (which happened to be Lite's old default).
+        val loweredFull = EngineProfile(
+            id = "stockfish_arm64", name = "Stockfish 19 Full (local)",
+            kind = EngineKind.NATIVE_STOCKFISH_UCI, threads = 2, hashMb = 64
+        )
+        val untouchedLite = EngineProfile(
+            id = "stockfish_19_lite", name = "Stockfish 19 Lite (local)",
+            kind = EngineKind.NATIVE_STOCKFISH_UCI, threads = 2, hashMb = 64
+        )
+        val result = budget.rebase(listOf(loweredFull, untouchedLite))
+        assertEquals(2, result[0].threads)
+        assertEquals(64, result[0].hashMb)
+        assertEquals(budget.liteThreads, result[1].threads)
+        assertEquals(budget.liteHashMb, result[1].hashMb)
+    }
+
+    @Test fun rebaseIsIdempotentOnFreshDefaultProfiles() {
+        val budget = EngineBudget.compute(totalRamMb = 12_000, memoryClassMb = 512, lowRamDevice = false, cpuCount = 8)
+        val defaults = AcasSettings.defaultEngineProfiles(budget)
+        assertEquals(defaults, budget.rebase(defaults))
+        val fallback = defaults.single { it.id == "wasm_lozza" }
+        assertEquals(1, fallback.threads)
+        assertEquals(budget.liteHashMb, fallback.hashMb)
+    }
 }

@@ -765,7 +765,10 @@ object AcasWebBridgeScripts {
 
             const castling = deriveCastlingRights(grid);
             const stm = guessSideToMove(boardEl, grid, lastFenSent, boardPart, orientation);
-            const epSq = deriveEnPassantSquare(lastGrid, grid, lastBoardPart, boardPart, lastFenSent);
+            const rawEpSq = deriveEnPassantSquare(lastGrid, grid, lastBoardPart, boardPart, lastFenSent);
+            const epSq = rawEpSq !== '-' && ((stm === 'w' && rawEpSq[1] === '6') || (stm === 'b' && rawEpSq[1] === '3'))
+              ? rawEpSq
+              : '-';
             const fullFen = boardPart + ' ' + stm + ' ' + castling + ' ' + epSq + ' 0 1';
 
             if (fullFen !== lastFenSent || orientation !== lastOrientation) {

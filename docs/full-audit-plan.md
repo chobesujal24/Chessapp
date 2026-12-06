@@ -401,7 +401,7 @@ Status legend: **DONE** = code changed here · **STATIC** = changed but not comp
 
 | Fix | File(s) | Status |
 |---|---|---|
-| Base/personal/bundled Maia 3 models could never load: `maiaWorker.js` imported `libraries/onnxruntime-web/ort.wasm.bundle.min.js`, a bundle shipped **without any `.wasm`** (ORT 1.23.2). It now lazily imports the only bundle that has its runtime on disk — `lc0/dist/ort.webgpu.bundle.min.mjs` (ORT 1.31.1 + `ort-wasm-simd-threaded.asyncify.wasm`), with `wasmPaths` set for every model path, not just webgpu. | `assets/maia/app/assets/engines/Maia3/maiaWorker.js` | STATIC |
+| Non-`modelId` WASM loads in `maiaWorker.js` imported `libraries/onnxruntime-web/ort.wasm.bundle.min.js`, a bundle shipped **without any `.wasm`** (ORT 1.23.2); `modelId` and `webgpu` loads already switched to `lc0/dist/ort.webgpu.bundle.min.mjs`. It now lazily imports `lc0/dist/ort.webgpu.bundle.min.mjs` (ORT 1.31.1 + `ort-wasm-simd-threaded.asyncify.wasm`) for every model path, with `wasmPaths` set unconditionally. | `assets/maia/app/assets/engines/Maia3/maiaWorker.js` | STATIC |
 | Second copy of the same broken runtime was imported on the **main thread** purely for a `Tensor` wrapper. `maia.js` now passes typed arrays (the logits are only ever read via `.data`). | `.../Maia3/maia.js` | STATIC |
 | `session.inputMetadata.find(...)` would throw once the runtime loaded — ORT exposes it as an array in some builds and a name-keyed record in others. Both are handled. | `.../Maia3/maiaWorker.js` | STATIC |
 | Failure → dispose → retry **forever**, once per evaluation tick (re-reading a 44 MiB blob and re-creating the ORT session each time). Replaced by an explicit `idle/loading/ready/failed` state machine with per-model failure memory, a 60 s cooldown, and an explicit `retryModel` escape hatch. | `assets/maia/tools/doppelmaia/inference.js` | STATIC |
@@ -410,7 +410,7 @@ Status legend: **DONE** = code changed here · **STATIC** = changed but not comp
 | Unbounded prediction queue + several in-flight requests. One inference in flight (newer position cancels the older), queue capped at 3, cancelled entries dropped. | `inference.js`, `NeuralMaia.kt` | STATIC |
 | `close()` raced the page: it cancelled waiters and destroyed the WebView without letting the ORT session go. Now the page is asked to unload first, then waiters complete, then `destroy()`. | `NeuralMaia.kt` | STATIC |
 | Result caching: every streaming eval tick re-ran Maia for an identical position. Results are cached per `model + FEN + 8-frame history`. | `AcasMainViewModel.kt` | STATIC |
-| Two competing "human" arrows: the heuristic `MAIA_HUMAN` profile stayed enabled inside the engine stream while the neural helper drew its own arrow for the same slot. It is now always filtered out of the analysis stream. | `AcasMainViewModel.kt` | STATIC |
+| Two competing "human" arrows: heuristic `MAIA_HUMAN` is excluded whenever a neural model is selected, and remains available when no neural model is active so the AI Lab toggle still works. | `AcasMainViewModel.kt` | STATIC |
 
 ### 9.2 Engine flow (the A.C.A.S. progressive behaviour)
 
@@ -425,10 +425,10 @@ Status legend: **DONE** = code changed here · **STATIC** = changed but not comp
 | Neural arrow is merged into the *live* evaluation by a single helper instead of being duplicated inline in two places, so a streaming update and the arrow cannot diverge. | `AcasMainViewModel.kt` | STATIC |
 | Failure visibility: "Retry Maia: <reason>" button in the board overlay sheet and a red "Neural Maia unavailable: <reason>" line in the Live HUD, fed by `maiaStatusLine`; each distinct cause is reported once instead of every evaluation tick. | `BoardOverlaysSheet.kt`, `AnalysisStudioScreen.kt`, `LiveArenaScreen.kt`, `AcasMainViewModel.kt` | STATIC |
 | Budget is visible and reversible: the AI Lab shows the detected threads/hash/time and a **Re-detect** action (`resetEngineBudgetToDevice`). | `EnginesModelsScreen.kt` | STATIC |
-| `MaiaAndroid.status(...)` exists on both bridges; without it, warm-up logged `JavascriptInterface not found` spam on the trainer page. | `MaiaTrainerHost.kt`, `NeuralMaia.kt` | STATIC |
-| Model load can no longer hang forever: the page times out a worker that never answers (180 s), and the Kotlin side times out page startup (30 s). | `inference.js`, `NeuralMaia.kt` | STATIC |
-| Neural arrow now runs **beside** the search, A.C.A.S-style: it is requested as soon as the first eval line exists, merged into every later streaming snapshot (`withCachedNeuralArrow`), and never delays or aborts the engine flow. When the board is set to analyse only your own turn, Maia still predicts the opponent reply on its own. | `AcasMainViewModel.kt` | STATIC |
-| The heuristic `MAIA_HUMAN` profile was still passed into the live stream while the neural helper ran; both produced a "human" arrow for the same slot. The live stream now always excludes it and uses the same `maiaConfig` as the studio. | `AcasMainViewModel.kt` | STATIC |
+| `MaiaAndroid.status(...)` is stubbed on the trainer bridge so both hosts share one interface contract (the trainer page does not load `inference.js`). | `MaiaTrainerHost.kt`, `NeuralMaia.kt` | STATIC |
+| Model load can no longer hang forever: the page times out a worker that never answers (180 s), and the Kotlin side times out page startup (30 s) and warm-up watchdogs (185 s). | `inference.js`, `NeuralMaia.kt` | STATIC |
+| Neural arrow now runs **beside** the search, A.C.A.S-style: it is requested as soon as the first eval line exists, merged into every later streaming and final snapshot (`withCachedNeuralArrow`), and never delays or aborts the engine flow. When the board is set to analyse only your own turn, Maia attaches a standalone depth-0 snapshot so the arrow still renders. | `AcasMainViewModel.kt` | STATIC |
+| The heuristic `MAIA_HUMAN` profile is excluded when a neural model is selected so both cannot compete for the same slot, and remains active when no neural model is selected. | `AcasMainViewModel.kt` | STATIC |
 | Prediction cache is keyed by `model + source board + analysed board + 8-frame history`, so a stale arrow can never land on a different position, and repeated ticks are free. | `AcasMainViewModel.kt` | STATIC |
 
 ### 9.3 Tests added / verification performed
@@ -442,17 +442,30 @@ Verified in this sandbox (no Android toolchain needed):
 * `node --check` on every edited runtime module;
 * the new inference page was driven end-to-end in Node with a stubbed worker and a `file:` fetch shim: warm-up → `loading,ready`, one queued prediction answered, cancelled request dropped, a failing load reported once and **not** retried during the 60 s cooldown, an immediate reload for a different model, and the `legacy-*` wrapper path.
 
-### 9.5 Why Maia could not work before (short version)
+### 9.6 Post-merge audit & lifecycle fixes (supersedes PR #21)
 
-1. The worker imported an ONNX Runtime bundle that has **no** `.wasm` beside it — every base/personal/bundled Maia 3 load died there.
-2. Even with a working runtime, `inputMetadata.find(...)` would throw on releases that expose an array.
-3. Every failure disposed the model and the next evaluation tick rebuilt it (44 MiB blob + ONNX session) with no backoff, no state, no message the user could act on — the same visible symptom: "Maia is selected but no arrow appears".
-4. The arrow was only computed after the final evaluation and was then overwritten by the next partial update.
-5. Two "human" predictors (heuristic profile + neural helper) competed for one overlay slot on the live board.
+Full verification of PR #20 (`9759225`) and PR #21 (`d3e78c3`) fixed all items from PR #21 plus the additional lifecycle, UI, validation, and budget defects found:
+
+* **`inference.js` state machine:** `load()` now awaits the active `loadPromise` while `state === 'loading'` (fixing immediate `"Maia is not ready."` failures during `warmUp()`), honours `force` in `retryModel()`, tracks `loadGeneration` before disposing so switching models or calling `unloadModel()` mid-load cannot terminate the new worker or enter a 60 s failure cooldown, detects post-load worker crashes via `setStatus('error')` and `isModelAlive()`, resolves evicted queue entries (`>3` pending) with `'Prediction superseded.'` instead of hanging waiters, avoids poisoning status on terminal 0-legal-move boards, and restores `report('ready', id)` on subsequent successful predictions.
+* **`maiaWorker.js` & `maia.js`:** `tokenChannels` is now latched and emitted **after** `session.run(feeds)` succeeds so the 12↔96 channel fallback can actually retry when ONNX metadata is omitted; `initSession()` validates before replacing `session` (releasing invalid sessions); `batchEvaluateMaia3([])` returns an empty result cleanly.
+* **`legacy-inference.js`:** Initializes and resets `this.ready` on failure/dispose, terminates the worker inside `fail()`, and guards `!this.worker` in `predict()`.
+* **`NeuralMaia.kt`:** Restores `warmedModel` on `"ready"` status (and tracks `loadingModel`), makes the watchdog timeout transition to `FAILED` (`185 s`, aligned above JS's `180 s` load timeout), notifies `observer` on `onRendererGone` / startup failure / `unload()` / `close()`, destroys dead WebViews after 30 s page-start timeouts, switches `pending` to `ConcurrentHashMap`, confides WebView calls to the main thread, and adds `MaiaPrediction.Cancelled` so queue eviction and `close()` never show false failure banners.
+* **`AcasMainViewModel.kt`:** Adds missing `neuralMaia.selected()` guard in `evaluateStudioPosition()`, re-merges `withCachedNeuralArrow()` on the final Studio snapshot, drops permanent negative caching, keys cache + attaches arrows by `perspective`, `predictsCurrent`, and reply-mode anchor best move (re-querying if final depth changes the best move), skips terminal 0-legal-move boards (including mate-in-1 replies), supports standalone depth-0 snapshots for live `onlyCalculateOwnTurn`, clears `neuralPredictionRequestedFen` on re-evaluation and clears `_liveState.maiaStatusLine` / `_studioState.maiaStatusLine` when ready/cleared/training, restores conditional `if (neuralMaia.selected())` `MAIA_HUMAN` filtering, validates and canonicalizes live FENs through the existing `FenValidation.parse(..., STANDARD)` (with `epSq` aligned to `stm` in `AcasWebBridgeScripts.kt`), caps `host` on both board callbacks, bounds `onWebViewGameFinished` JSON, and uses live `barHashMb()` at all 6 `barProfile` call sites.
+* **`LiveArenaScreen.kt` & `BoardOverlaysSheet.kt`:** Ranks premove/opponent lines first in the Live HUD, restricts `theme.danger` strictly to when the Maia error line is actually rendered (never tinting Stockfish's reply red), adds a **Retry Neural Maia** menu item (`live_maia_retry`) on Live Arena, handles standalone neural-only depth-0 snapshots in the HUD headline and drawer eval bar, and removes the premature `.take(48)` chop in `BoardOverlaysSheet` so `maxLines = 2, overflow = TextOverflow.Ellipsis` works properly.
+* **`EngineBudget.kt` & `AcasPreferencesStore.kt`:** `parseEngineBudget()` falls back to `EngineBudget.detect(context)`, `rebase()` checks each profile against its own historical default and keeps `wasm_lozza` idempotent on fresh installs, `compute()` clamps high-RAM low-core devices to `MIN_THREADS` (`1`) instead of `2`, and `kotlinMoveTimeMs` is wired into `FAIRY_VARIANT`.
+* **`UciPositionHistory.kt`:** Returns the already-computed `nextFen`.
+* **Tests:** Added 8 Node tests in `third_party/acas_maia/tests/inference-lifecycle.test.mjs` (wired into `.github/workflows/android-pr.yml`) and 3 unit tests in `EngineBudgetTest.kt`.
+
+### 9.5 Why Maia had issues before (short version)
+
+1. Non-`modelId` WASM loads in the worker pointed at an ONNX Runtime bundle shipped without its `.wasm` binary (now lazily loaded from `lc0/dist/ort.webgpu.bundle.min.mjs` for every path).
+2. `inputMetadata.find(...)` would throw on runtimes that expose metadata as a name-keyed record/object instead of an array.
+3. Every failure disposed the model and the next evaluation rebuilt it (44 MiB blob + ONNX session) with no backoff, no state machine, and no actionable retry control.
+4. The arrow was only computed after the final evaluation instead of running beside the deepening search.
 
 ### 9.4 Still open from the audit (not touched in this pass)
 
-* P0-1 Gradle/Kotlin/Compose/KSP version mismatch — needs a real build to validate.
-* P0-4 debug keystore, P0-5 UCI cancel/stop race details in `NativeStockfishClient` (the flow is now correct for cancellation but the 40 s poll and double 5 s joins remain).
+* P0-1 Gradle/Kotlin/Compose/KSP version matrix check.
+* P0-4 debug keystore, P0-5 UCI cancel/stop race details in `NativeStockfishClient` (40 s poll and double 5 s joins remain), plus `barProfile` vs main profile sharing one UCI `Session` (re-allocating Hash/Threads per move).
 * P0-6 release CI (45 min timeout, JDK 17 vs 21).
-* P1 bridge hardening (`LiveArenaScreen` `@JavascriptInterface` reachable from the page, no FEN validation), Room `exportSchema=false`, 180 hardcoded strings, `DownloadService` ordering.
+* P1 bridge hardening — *partially done in §9.6*: canonical `FenValidation.parse`, payload/move bounds, and host length caps are in. Remaining: origin check inside `AcasCommLinkJsBridge`, Room `exportSchema=false`, 180 hardcoded strings, `DownloadService` ordering.
