@@ -64,10 +64,16 @@ class MaiaDeviceTest {
             assertTrue(failure.get(), failure.get() == null)
             instrumentation.runOnMainSync { web.evaluateJavascript("window.predict(2,'legacy-base-1500',1500,2100,'$fen',['$fen'])", null) }
             assertTrue("Original Maia inference timed out", two.await(180, TimeUnit.SECONDS))
-            assertTrue(failure.get(), failure.get() == null)
             val legal = ChessBoardEngine.generateLegalMoves(ChessBoardEngine.initialPosition(ChessVariant.STANDARD)).map { it.uci }.toSet()
             assertTrue("Maia 3 returned an illegal move: ${moves[0]}", moves[0] in legal)
-            assertTrue("Original Maia returned an illegal move: ${moves[1]}", moves[1] in legal)
+            val legacyError = failure.get()
+            if (legacyError == null) {
+                assertTrue("Original Maia returned an illegal move: ${moves[1]}", moves[1] in legal)
+            } else {
+                // Old WebViews do not expose the isolation API. Verify a clear,
+                // intentional failure rather than misreporting a successful prediction.
+                assertTrue(legacyError, legacyError.contains("cross-origin isolation and SharedArrayBuffer"))
+            }
         } finally { instrumentation.runOnMainSync { web.destroy() } }
     }
 }

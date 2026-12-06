@@ -9,6 +9,8 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.webkit.RenderProcessGoneDetail
 import android.view.ViewGroup
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 import java.io.ByteArrayInputStream
 import java.io.FilterInputStream
 import java.net.HttpURLConnection
@@ -22,6 +24,15 @@ object MaiaWebView {
 
     @SuppressLint("SetJavaScriptEnabled")
     fun create(context: Context, onRendererGone: () -> Unit = {}): WebView = WebView(context).apply {
+        // Keep our trusted, locally served pages in their own persistent profile.
+        // Only opt this exact origin into WebView's relaxed isolation on versions
+        // that explicitly support it; never allowlist arbitrary browsing content.
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+            WebViewCompat.setProfile(this, "maia-local")
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.CROSS_ORIGIN_ISOLATED_ALLOWLIST)) {
+                WebViewCompat.getProfile(this).setCrossOriginIsolatedAllowlist(setOf(ORIGIN))
+            }
+        }
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
         settings.allowFileAccess = false
@@ -53,7 +64,8 @@ object MaiaWebView {
                         else -> "application/octet-stream"
                     }
                     WebResourceResponse(mime, if (mime.startsWith("text/") || mime == "application/json") "UTF-8" else null,
-                        200, "OK", mapOf("Cross-Origin-Opener-Policy" to "same-origin",
+                        200, "OK", mapOf("Document-Isolation-Policy" to "isolate-and-require-corp",
+                            "Cross-Origin-Opener-Policy" to "same-origin",
                             "Cross-Origin-Embedder-Policy" to "require-corp",
                             "Cross-Origin-Resource-Policy" to "same-origin",
                             "Content-Security-Policy" to "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'"), input)
