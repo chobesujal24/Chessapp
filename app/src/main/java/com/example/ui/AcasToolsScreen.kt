@@ -1,5 +1,10 @@
 package com.example.ui
 
+import android.content.Intent
+import androidx.compose.material3.Button
+import androidx.compose.ui.platform.LocalContext
+import com.example.maia.MaiaTrainerActivity
+
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -73,6 +78,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.material3.Button
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
@@ -1155,6 +1161,13 @@ private fun EloEyeModule(viewModel: AcasMainViewModel) {
 
 @Composable
 private fun DoppelMaiaModule(viewModel: AcasMainViewModel) {
+    val context = LocalContext.current
+    val neuralTrainer = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        viewModel.refreshNeuralMaiaSelection()
+    }
+    Button(onClick = { viewModel.prepareNeuralMaiaTraining(); neuralTrainer.launch(Intent(context, MaiaTrainerActivity::class.java)) }, modifier = Modifier.fillMaxWidth()) {
+        Text("Train and select a neural Maia 3 model")
+    }
     val profiles by viewModel.doppelMaiaProfiles.collectAsStateWithLifecycle()
     val theme = LocalAcasTheme.current
     var name by remember { mutableStateOf("") }

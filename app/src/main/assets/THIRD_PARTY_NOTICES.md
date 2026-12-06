@@ -15,3 +15,13 @@ Redistributors must comply with the applicable GPL terms, including correspondin
 - Apache Commons Compress 1.27.1, Apache-2.0: https://github.com/apache/commons-compress/blob/rel/commons-compress-1.27.1/LICENSE.txt
 
 Model and voice weights are downloaded separately. Their licenses are independent of the runtime licenses; review each model's terms before use or redistribution. In particular LFM3 uses the LFM Open License, not the MIT llama.cpp license.
+
+## DoppelMaia and Maia 3 runtime
+
+The Android assets under `app/src/main/assets/maia` include modified DoppelMaia and Maia 3 JavaScript from Psyyke/A.C.A.S at commit `95c0d0014d6ca1bfcd17ffee37dc9d5e902ec764`, GPL-3.0: https://github.com/Psyyke/A.C.A.S/tree/95c0d0014d6ca1bfcd17ffee37dc9d5e902ec764 . The GPL text is packaged as `maia/ACAS-GPL-3.0.txt`; the original selected sources are in `third_party/acas_maia`. Modifications and the Android host code are in this repository. Redistributions must meet all applicable corresponding-source and notice requirements.
+
+- chess.js: BSD-2-Clause; copyright and full notice appear in `maia/app/assets/engines/libraries/chessjs/chess.js`.
+- ONNX Runtime Web 1.31.1: MIT; license and third-party notices in `maia/app/assets/engines/lc0/dist/` (source: https://github.com/microsoft/onnxruntime).
+- TensorFlow.js WebGPU: Apache-2.0 and bundled dependency notices in `maia/tools/doppelmaia/training-runtime/` (source: https://github.com/tensorflow/tfjs).
+
+The Maia 3 base weights are not packaged or automatically downloaded; the user imports them separately. Weight distribution and use are subject to their own terms. No claim is made that bundled runtime licenses grant rights to redistribute those weights.

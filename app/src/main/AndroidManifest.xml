@@ -35,6 +35,8 @@
             android:name="android.webkit.WebView.MetricsOptOut"
             android:value="true" />
 
+        <activity android:name=".maia.MaiaTrainerActivity" android:exported="false" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"
