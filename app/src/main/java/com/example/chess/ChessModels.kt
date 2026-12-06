@@ -245,7 +245,7 @@ data class EngineProfile(
 )
 
 enum class EngineKind(val displayName: String) {
-    NATIVE_STOCKFISH_UCI("Stockfish 18 (local)"),
+    NATIVE_STOCKFISH_UCI("Stockfish 19 (local)"),
     FAIRY_VARIANT("Kotlin variant search"),
     MAIA_HUMAN("Heuristic human-style predictor"),
     WASM_FALLBACK("Kotlin fallback search"),

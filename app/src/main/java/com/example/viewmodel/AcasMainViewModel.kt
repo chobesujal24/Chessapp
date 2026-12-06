@@ -205,7 +205,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
 
     private val prefsStore = AcasPreferencesStore(application)
     private val repository = AcasLocalRepository(AcasDatabase.getInstance(application).acasDao())
-    private val engineCoordinator = MultiEngineCoordinator()
+    private val engineCoordinator = MultiEngineCoordinator(application)
     private val neuralMaia = NeuralMaia(application)
     private var neuralStudioJob: kotlinx.coroutines.Job? = null
     private var neuralLiveJob: kotlinx.coroutines.Job? = null
@@ -1287,7 +1287,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                         perspective = cur.position.sideToMove,
                         positionHistory = cur.positionHistory
                     )
-                    if (bot.rating >= 2300 && "Stockfish 18 (local)" !in eval.activeEngineNames) {
+                    if (bot.rating >= 2300 && eval.activeEngineNames.none { it.startsWith("Stockfish 19 ") }) {
                         strongEngineUnavailable = true
                         return@withContext null
                     }
@@ -2614,6 +2614,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                     game = game,
                     coordinator = engineCoordinator,
                     sessionId = sessionId,
+                    selectedStockfish = settings.value.engineProfiles.firstOrNull { it.enabled && it.kind == EngineKind.NATIVE_STOCKFISH_UCI },
                     onProgress = { progressState ->
                         _gameReviewState.update { prev ->
                             if (prev.sessionId != sessionId || !prev.isActive || prev.analysisCancelled) return@update prev
@@ -2931,7 +2932,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 reviewedMove = reviewed,
                 attemptedMove = candidate,
                 variant = st.variant,
-                coordinator = engineCoordinator
+                coordinator = engineCoordinator,
+                selectedStockfish = settings.value.engineProfiles.firstOrNull { it.enabled && it.kind == EngineKind.NATIVE_STOCKFISH_UCI }
             )
             soundEngine.play(
                 if (feedback.succeeded) ChessSoundEvent.MOVE else ChessSoundEvent.CHECK,

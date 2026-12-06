@@ -6,7 +6,7 @@ import org.junit.Test
 class StudioMoveAnalysisTest {
     private val line = PvLine(rank = 1, scoreCp = 40, movesUci = listOf("e2e4"),
         movesSan = listOf("e4"), bestMoveSpoken = "e4", pvSpoken = listOf("e4"))
-    private fun eval(cp: Int, source: String = "Stockfish 18 (local)", pv: Boolean = true) = EngineEvaluation(
+    private fun eval(cp: Int, source: String = "Stockfish 19 Full (local)", pv: Boolean = true) = EngineEvaluation(
         fen = "test", variant = ChessVariant.STANDARD, depth = 12, nodesEvaluated = 1,
         scoreCpWhite = cp, activeEngineNames = listOf(source), pvLines = if (pv) listOf(line) else emptyList())
 

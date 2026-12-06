@@ -304,7 +304,7 @@ data class AcasSettings(
         fun defaultEngineProfiles(): List<EngineProfile> = listOf(
             EngineProfile(
                 id = "stockfish_arm64",
-                name = "Stockfish 18 (local)",
+                name = "Stockfish 19 Full (local)",
                 kind = EngineKind.NATIVE_STOCKFISH_UCI,
                 enabled = true,
                 multiPv = 3,
@@ -314,6 +314,19 @@ data class AcasSettings(
                 uciElo = 3600,
                 threads = 4,
                 hashMb = 256,
+                moveTimeMs = 1800
+            ),
+            EngineProfile(
+                id = "stockfish_19_lite",
+                name = "Stockfish 19 Lite (local)",
+                kind = EngineKind.NATIVE_STOCKFISH_UCI,
+                enabled = false,
+                multiPv = 3,
+                depth = 12,
+                skillLevel = 20,
+                limitStrength = false,
+                threads = 2,
+                hashMb = 64,
                 moveTimeMs = 1800
             ),
             EngineProfile(
@@ -551,7 +564,14 @@ class AcasPreferencesStore(private val context: Context) {
         context.acasDataStore.edit { prefs ->
             val current = parseEngineProfiles(prefs[Keys.ENGINE_PROFILES_JSON])
             prefs[Keys.ENGINE_PROFILES_JSON] = serializeEngineProfiles(
-                current.map { if (it.id == profile.id) profile else it }
+                current.map {
+                    when {
+                        it.id == profile.id -> profile
+                        profile.enabled && profile.kind == EngineKind.NATIVE_STOCKFISH_UCI &&
+                            it.kind == EngineKind.NATIVE_STOCKFISH_UCI -> it.copy(enabled = false)
+                        else -> it
+                    }
+                }
             )
         }
     }
@@ -768,7 +788,8 @@ class AcasPreferencesStore(private val context: Context) {
                 list.add(
                     EngineProfile(
                         id = o.getString("id"),
-                        name = if (o.optString("id") == "stockfish_arm64" && o.optString("name") == "Stockfish 19 Max (Local UCI)") "Stockfish 18 (local)"
+                        name = if (o.optString("id") == "stockfish_arm64") "Stockfish 19 Full (local)"
+                        else if (o.optString("id") == "stockfish_19_lite") "Stockfish 19 Lite (local)"
                         else if (o.optString("id") == "maia_human" && o.optString("name") == "Maia Human Predictor (1100–1900)") "Human-style heuristic predictor"
                         else if (o.optString("id") == "fairy_stockfish" && o.optString("name") == "Fairy-Stockfish Variants") "Kotlin variant search"
                         else if (o.optString("id") == "wasm_lozza" && o.optString("name") == "WASM Fallback (ZeroFish/Lozza)") "Kotlin fallback search"
@@ -790,6 +811,10 @@ class AcasPreferencesStore(private val context: Context) {
                 )
             }
             if (list.isEmpty()) return AcasSettings.defaultEngineProfiles()
+            // Add Lite to existing installations without changing their enabled engine.
+            if (list.none { it.id == "stockfish_19_lite" }) {
+                list.add(AcasSettings.defaultEngineProfiles().first { it.id == "stockfish_19_lite" })
+            }
             // Existing installs predate the optional cloud profile.
             if (list.none { it.kind == EngineKind.LICHESS_CLOUD }) {
                 list.add(AcasSettings.defaultEngineProfiles().first { it.kind == EngineKind.LICHESS_CLOUD })

@@ -56,7 +56,7 @@ The quick dark-mode toggle selects Matte Midnight (the existing `deep_tide` them
 
 ### APK download size
 
-Release CI publishes a universal APK and processor-specific APKs (arm64-v8a, armeabi-v7a, x86_64, and x86). Each contains the same app and supported local runtimes, but only the native libraries for that processor. Newer in-app updaters choose a compatible APK automatically and verify its SHA-256; older installed versions still download the universal APK for their first update. On the GitHub release page, choose the APK matching your device, or the universal APK if unsure. The full Stockfish NNUE networks remain included; coach and neural voice models remain separate downloads. CPU-specific APKs do not add functionality that was unavailable on that processor in the universal build. CI reports the actual APK size breakdown for each release.
+Release CI publishes a universal APK and processor-specific APKs (arm64-v8a, armeabi-v7a, x86_64, and x86). Each contains the same app and supported local runtimes, but only the native libraries for that processor. Newer in-app updaters choose a compatible APK automatically and verify its SHA-256; older installed versions still download the universal APK for their first update. On the GitHub release page, choose the APK matching your device, or the universal APK if unsure. The Stockfish 19 Full NNUE network and smaller Lite network are included; coach and neural voice models remain separate downloads. CPU-specific APKs do not add functionality that was unavailable on that processor in the universal build. CI reports the actual APK size breakdown for each release.
 
 ### Asking the on-device coach
 
@@ -83,7 +83,9 @@ check the displayed source and completed depth to see what actually ran. If
 an external source is enabled, it has priority over local Stockfish, and an
 unavailable source can fall back. The separate human-style/Maia prediction
 arrow is not the main evaluation. Bot opponents use their own strength settings,
-and Game Review currently uses its own fixed local Stockfish profile.
+and Game Review uses fixed search limits with the selected Stockfish flavour (Full by default).
+
+AI Lab includes native **Stockfish 19 Full** and **Stockfish 19 Lite**. Enabling one disables the other; existing local Stockfish settings migrate to Full. Lite uses the smaller P_hm neural network and is weaker. Both support standard chess and Chess960; other variants use the configured external engine or Kotlin fallback. The Full network is downloaded and checksum-verified when building the app, packaged in the APK, and copied to private storage on first use. This requires about 100 MB of additional free storage and substantial memory. If native initialization fails, analysis falls back to local Kotlin search; check the displayed engine source.
 
 The AI Lab **Strong analysis preset** requests depth 30, one principal variation,
 full strength and up to 15 seconds per position on local Stockfish. This is a

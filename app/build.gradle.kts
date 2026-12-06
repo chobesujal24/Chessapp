@@ -1,11 +1,15 @@
 import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
 import java.io.File
+import java.io.BufferedInputStream
+import java.util.zip.GZIPInputStream
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import org.gradle.api.DefaultTask
 import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
 import org.gradle.api.tasks.OutputFile
@@ -169,6 +173,64 @@ val prepareSherpaRuntime = tasks.register<PrepareSherpaRuntime>("prepareSherpaRu
   outputFile.set(sherpaRuntime)
 }
 
+// Fetch the exact full Stockfish 19 network at build time; the verified asset is
+// distributed in the APK. Lite's matching network is in the vendored source.
+abstract class PrepareStockfishNetwork : DefaultTask() {
+  @get:Input abstract val sourceUrls: org.gradle.api.provider.ListProperty<String>
+  @get:Input abstract val expectedSha256: Property<String>
+  @get:OutputDirectory abstract val outputDirectory: DirectoryProperty
+
+  @TaskAction fun prepare() {
+    val dir = outputDirectory.get().asFile.resolve("stockfish")
+    dir.mkdirs()
+    val output = File(dir, "nn-1a298aa575a0.nnue")
+    fun digest(file: File): String {
+      val md = MessageDigest.getInstance("SHA-256")
+      file.inputStream().use { input ->
+        val buffer = ByteArray(64 * 1024)
+        while (true) { val n = input.read(buffer); if (n < 0) break; md.update(buffer, 0, n) }
+      }
+      return md.digest().joinToString("") { "%02x".format(it) }
+    }
+    if (output.isFile && digest(output) == expectedSha256.get()) return
+    val part = File(dir, output.name + ".part")
+    var lastFailure: Exception? = null
+    for (url in sourceUrls.get()) {
+      try {
+        val connection = URI(url).toURL().openConnection().apply {
+          connectTimeout = 30000; readTimeout = 300000
+          setRequestProperty("Accept-Encoding", "identity")
+        }
+        connection.getInputStream().use { raw ->
+          val buffered = BufferedInputStream(raw)
+          buffered.mark(2)
+          val a = buffered.read(); val b = buffered.read(); buffered.reset()
+          val input = if (a == 0x1f && b == 0x8b) GZIPInputStream(buffered) else buffered
+          input.use { stream -> part.outputStream().buffered().use { out -> stream.copyTo(out) } }
+        }
+        check(digest(part) == expectedSha256.get()) { "Stockfish network checksum mismatch" }
+        Files.move(part.toPath(), output.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        return
+      } catch (e: Exception) {
+        lastFailure = e
+      } finally { part.delete() }
+    }
+    throw IllegalStateException("Could not retrieve the verified Stockfish 19 network", lastFailure)
+  }
+}
+
+val prepareStockfishNetwork = tasks.register<PrepareStockfishNetwork>("prepareStockfishNetwork") {
+  sourceUrls.set(listOf(
+    "https://tests.stockfishchess.org/api/nn/nn-1a298aa575a0.nnue",
+    "https://github.com/official-stockfish/networks/raw/master/nn-1a298aa575a0.nnue"
+  ))
+  expectedSha256.set("1a298aa575a085434d29027978dc36867fe9c5bcea9376654b7a8eba1e52dfc2")
+  outputDirectory.set(layout.buildDirectory.dir("generated/stockfish-assets"))
+}
+androidComponents.onVariants { variant ->
+  variant.sources.assets?.addGeneratedSourceDirectory(prepareStockfishNetwork, PrepareStockfishNetwork::outputDirectory)
+}
+
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.
 dependencies {
@@ -216,8 +278,6 @@ dependencies {
   implementation(libs.okhttp)
   implementation(files(sherpaRuntime).builtBy(prepareSherpaRuntime))
   implementation("org.apache.commons:commons-compress:1.27.1")
-  // Stockfish 18 (full NNUE), GPL-3.0. See THIRD_PARTY_NOTICES.md.
-  implementation("fr.axl-lvy:stockfish-multiplatform:0.1.0")
   // implementation(libs.play.services.location)
   // implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)

@@ -584,7 +584,7 @@ private fun EngineProfileCard(
                     when (profile.kind) {
                         EngineKind.MAIA_HUMAN -> "This switch enables the heuristic prediction overlay; tune its style in DoppelMaia."
                         EngineKind.LICHESS_CLOUD -> "Cloud cache uses MultiPV only; other search options do not control the cache."
-                        EngineKind.NATIVE_STOCKFISH_UCI -> "Local Stockfish uses the standard search controls; custom UCI options are only sent to external servers."
+                        EngineKind.NATIVE_STOCKFISH_UCI -> "Choose one local Stockfish engine at a time. Lite uses a smaller, weaker neural network; Full uses more memory. Standard chess and Chess960 only. External and cloud sources still take priority."
                         EngineKind.EXTERNAL_WS -> "The external server receives these UCI options."
                         else -> "Kotlin search uses depth (up to 16), time (up to 6 seconds), MultiPV and strength controls; threads, hash and custom UCI options are not used."
                     }, style = MaterialTheme.typography.bodySmall, color = theme.textSecondary

@@ -305,10 +305,12 @@ object GameReviewAnalyzer {
         game: ParsedPgnGame,
         coordinator: MultiEngineCoordinator,
         sessionId: Long = System.nanoTime(),
+        selectedStockfish: EngineProfile? = null,
         onProgress: (GameReviewUiState) -> Unit
     ): GameReviewUiState = analyzeGameWithEvaluator(game, sessionId, onProgress) { pos, history ->
+        val profile = reviewEngineProfile.first().copy(id = selectedStockfish?.id ?: StockfishProfiles.FULL_ID)
         coordinator.evaluatePosition(
-            pos = pos, profiles = reviewEngineProfile, perspective = pos.sideToMove,
+            pos = pos, profiles = listOf(profile), perspective = pos.sideToMove,
             moveOverheadMs = 10, positionHistory = history
         )
     }
@@ -516,7 +518,8 @@ object GameReviewAnalyzer {
         reviewedMove: ReviewedMove,
         attemptedMove: ChessMove,
         variant: ChessVariant,
-        coordinator: MultiEngineCoordinator
+        coordinator: MultiEngineCoordinator,
+        selectedStockfish: EngineProfile? = null
     ): RetryFeedback = withContext(Dispatchers.Default) {
         val posBefore = ChessBoardEngine.fromFen(reviewedMove.fenBefore, variant)
         val san = ChessBoardEngine.moveToSan(posBefore, attemptedMove)
@@ -539,7 +542,7 @@ object GameReviewAnalyzer {
         val posAfter = ChessBoardEngine.applyMoveUnchecked(posBefore, attemptedMove)
         val evalAfter = coordinator.evaluatePosition(
             pos = posAfter,
-            profiles = reviewEngineProfile,
+            profiles = listOf(reviewEngineProfile.first().copy(id = selectedStockfish?.id ?: StockfishProfiles.FULL_ID)),
             perspective = posAfter.sideToMove,
             moveOverheadMs = 140
         )
