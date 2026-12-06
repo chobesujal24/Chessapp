@@ -66,7 +66,7 @@ class MaiaTrainerDeviceTest {
                                 document.getElementById('save-data').click();
                                 wait(() => document.getElementById('status').textContent.includes('saved locally'), () => {
                                     document.getElementById('restore-data').click();
-                                    wait(() => document.getElementById('status').textContent.includes('restored'), () => {
+                                    wait(() => document.getElementById('data-status').textContent.includes('Checked saved positions'), () => {
                                         wait(() => !document.getElementById('dataset-stats').hidden, () => finish('OK'));
                                     });
                                 });

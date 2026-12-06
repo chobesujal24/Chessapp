@@ -147,7 +147,8 @@ function applyFilter() {
         showDataset(filteredDataset);
         const count = filteredDataset.train.samples.length + filteredDataset.validation.samples.length;
         $('rating-status').textContent = `${summary.minimum}–${summary.maximum} Elo in imported games · ${count.toLocaleString()} selected positions` + (summary.missing && $('filter-enabled').checked ? ` · ${summary.missing} unrated games excluded` : '');
-    } catch(e) { $('dataset-stats').hidden=true; $('rating-status').textContent=e.message; }
+        if(!busy) status('Training data is ready. Choose settings and start.');
+    } catch(e) { $('dataset-stats').hidden=true; $('rating-status').textContent=e.message; if(!busy) status(e.message,true); }
     controls();
 }
 function schedulePreview(resetRating = false) {
