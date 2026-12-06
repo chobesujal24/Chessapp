@@ -1065,21 +1065,23 @@ fun LiveArenaScreen(
                         val premoveSafeTag = if (live.evaluation?.premoveIsSafe == true) "Safe" else "Spec"
                         Text(
                             text = when {
-                                !live.maiaStatusLine.isNullOrBlank() ->
-                                    "Neural Maia unavailable: ${live.maiaStatusLine}"
                                 !premoveSan.isNullOrBlank() && !maiaSan.isNullOrBlank() ->
                                     "Opp: $maiaSan  •  ⚡ Premove: $premoveSan ($premoveSafeTag)"
                                 !premoveSan.isNullOrBlank() ->
                                     "⚡ Premove: $premoveSan ($premoveSafeTag)  •  ${persona.name}"
                                 !maiaSan.isNullOrBlank() ->
                                     "${locale.humanReply}: $maiaSan  •  ${persona.name} (${persona.titleBadge})"
+                                // Surfaced last: a Maia problem must not hide the premove,
+                                // and this line is too small for a raw JS/bridge message.
+                                !live.maiaStatusLine.isNullOrBlank() ->
+                                    "Neural Maia unavailable — open Overlays to retry"
                                 else ->
                                     "${persona.name} (${persona.titleBadge} ${persona.rating})"
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = when {
-                                !live.maiaStatusLine.isNullOrBlank() -> theme.danger
                                 !premoveSan.isNullOrBlank() -> theme.premoveAccent
+                                !live.maiaStatusLine.isNullOrBlank() -> theme.danger
                                 else -> theme.textSecondary
                             },
                             maxLines = 1,
