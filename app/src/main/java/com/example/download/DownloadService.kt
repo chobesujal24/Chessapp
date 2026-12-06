@@ -126,6 +126,7 @@ class DownloadService : Service() {
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
+        postResult("Android stopped downloads after the background time limit. Retry in the app.")
         cancelTransfers()
         stopSelf()
     }

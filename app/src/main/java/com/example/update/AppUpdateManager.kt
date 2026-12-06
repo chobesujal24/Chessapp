@@ -285,6 +285,7 @@ class AppUpdateManager(
     fun applyOtaHotPatch(): Job? {
         val manifest = _state.value.latestManifest ?: return null
         cancelDownload()
+        _state.update { it.copy(isDownloading = true, errorMessage = null, statusMessage = "Preparing download…") }
         activeJob = scope.launch(Dispatchers.IO) {
             val otaDir = File(context.filesDir, "ota").apply { mkdirs() }
             val tmpDir = File(otaDir, "tmp").apply {
@@ -325,6 +326,7 @@ class AppUpdateManager(
                     }
                 }
 
+                currentCoroutineContext().ensureActive()
                 for ((fileName, _, _) in tasks) {
                     val src = File(tmpDir, fileName)
                     val dst = File(otaDir, fileName)
@@ -378,6 +380,7 @@ class AppUpdateManager(
         val manifest = _state.value.latestManifest ?: return null
         if (manifest.apkUrl.isBlank()) return null
         cancelDownload()
+        _state.update { it.copy(isDownloading = true, errorMessage = null, statusMessage = "Preparing download…") }
         activeJob = scope.launch(Dispatchers.IO) {
             val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
             val partFile = File(updatesDir, "acas-${manifest.appVersionCode}.apk.part")
@@ -400,6 +403,7 @@ class AppUpdateManager(
                         throw IllegalStateException("APK SHA-256 verification failed! Update aborted for safety.")
                     }
                 }
+                currentCoroutineContext().ensureActive()
                 if (apkFile.exists()) apkFile.delete()
                 if (!partFile.renameTo(apkFile)) {
                     partFile.copyTo(apkFile, overwrite = true)
@@ -552,11 +556,12 @@ class AppUpdateManager(
         )
     }
 
-    private fun sha256Of(file: File): String {
+    private suspend fun sha256Of(file: File): String {
         val digest = MessageDigest.getInstance("SHA-256")
         FileInputStream(file).use { fis ->
             val buf = ByteArray(16 * 1024)
             while (true) {
+                currentCoroutineContext().ensureActive()
                 val n = fis.read(buf)
                 if (n <= 0) break
                 digest.update(buf, 0, n)
