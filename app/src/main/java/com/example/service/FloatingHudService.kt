@@ -247,8 +247,13 @@ class FloatingHudService : Service() {
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    params.x = initialX + (event.rawX - initialTouchX).toInt()
-                    params.y = initialY + (event.rawY - initialTouchY).toInt()
+                    val dm = resources.displayMetrics
+                    val viewW = if (container.width > 0) container.width else dp(250)
+                    val viewH = if (container.height > 0) container.height else dp(80)
+                    val maxX = (dm.widthPixels - viewW).coerceAtLeast(0)
+                    val maxY = (dm.heightPixels - viewH).coerceAtLeast(0)
+                    params.x = (initialX + (event.rawX - initialTouchX).toInt()).coerceIn(0, maxX)
+                    params.y = (initialY + (event.rawY - initialTouchY).toInt()).coerceIn(0, maxY)
                     try {
                         windowManager?.updateViewLayout(container, params)
                     } catch (_: Exception) {

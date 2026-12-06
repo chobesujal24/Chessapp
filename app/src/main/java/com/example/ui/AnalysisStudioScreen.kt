@@ -534,13 +534,21 @@ fun AnalysisStudioScreen(
                                             maxLines = 1
                                         )
                                     }
-                                } else if (isEvalFresh && studio.evaluation != null) {
-                                    Text(
-                                        text = "${studio.evaluation!!.activeEngineNames.joinToString()} · depth ${studio.evaluation!!.depth}",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                        color = cs.primary,
-                                        maxLines = 1
-                                    )
+                                } else if (isEvalFresh) {
+                                    studio.evaluation?.let { freshEval ->
+                                        val detailLabel = when {
+                                            freshEval.isMaiaPrimary -> "neural policy"
+                                            freshEval.depth > 0 -> "depth ${freshEval.depth}"
+                                            else -> "neural"
+                                        }
+                                        Text(
+                                            text = "${freshEval.activeEngineNames.joinToString()} · $detailLabel",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                            color = cs.primary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -774,9 +782,18 @@ fun AnalysisStudioScreen(
                                         text = if (isMaiaPrimary) "Maia Policy Moves" else "Engine Lines",
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = cs.onSurface
+                                        color = cs.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
                                     )
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Spacer(Modifier.width(8.dp))
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier
+                                            .widthIn(max = 200.dp)
+                                            .horizontalScroll(rememberScrollState())
+                                    ) {
                                         val maiaWin = if (isEvalFresh) studio.evaluation?.maiaWinProbWhite else null
                                         if (maiaWin != null && settings.evalBarSource != EvalBarSource.MAIA_WIN_PROB) {
                                             Surface(
@@ -788,6 +805,7 @@ fun AnalysisStudioScreen(
                                                     style = MaterialTheme.typography.labelSmall,
                                                     fontWeight = FontWeight.SemiBold,
                                                     color = cs.onTertiaryContainer,
+                                                    maxLines = 1,
                                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                                 )
                                             }
@@ -807,6 +825,7 @@ fun AnalysisStudioScreen(
                                                     style = MaterialTheme.typography.labelSmall,
                                                     fontWeight = FontWeight.SemiBold,
                                                     color = cs.onSecondaryContainer,
+                                                    maxLines = 1,
                                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                                 )
                                             }
@@ -824,6 +843,7 @@ fun AnalysisStudioScreen(
                                                         style = MaterialTheme.typography.labelSmall,
                                                         fontWeight = FontWeight.SemiBold,
                                                         color = cs.onSecondaryContainer,
+                                                        maxLines = 1,
                                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                                     )
                                                 }
@@ -843,10 +863,18 @@ fun AnalysisStudioScreen(
                                     )
                                 }
                                 if (lines.isEmpty()) {
+                                    val gameResult = studio.gameResultText
+                                    val maiaErr = studio.maiaStatusLine
+                                    val emptyText = when {
+                                        !gameResult.isNullOrBlank() -> gameResult
+                                        studio.isEvaluating -> "Calculating lines…"
+                                        !maiaErr.isNullOrBlank() -> maiaErr
+                                        else -> "No engine lines yet"
+                                    }
                                     Text(
-                                        text = "Calculating lines…",
+                                        text = emptyText,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = cs.onSurfaceVariant
+                                        color = if (!studio.isEvaluating && !maiaErr.isNullOrBlank()) cs.error else cs.onSurfaceVariant
                                     )
                                 } else {
                                     lines.forEach { pv ->
@@ -1503,19 +1531,41 @@ private fun FullscreenStudioBoard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        val topPv = if (isEvalFresh) studio.evaluation?.pvLines?.firstOrNull() else null
+                        val freshEval = if (isEvalFresh) studio.evaluation else null
+                        val topPv = freshEval?.pvLines?.firstOrNull()
+                        val isFsMaiaPrimary = freshEval?.isMaiaPrimary == true
+                        val fsWinText = freshEval?.maiaWinProbWhite?.let { formatMaiaWinProb(it) }
+                        val fsBarScore = studio.barEvaluation
+                            ?.takeIf { it.fen == studio.position.toFen() && it.variant == studio.position.variant }
+                            ?.pvLines?.firstOrNull()?.formattedScore
+                        val fsTitleScore = when {
+                            settings.evalBarSource == EvalBarSource.MAIA_WIN_PROB && fsWinText != null -> fsWinText
+                            fsBarScore != null -> fsBarScore
+                            isFsMaiaPrimary -> fsWinText ?: topPv?.formattedScore ?: "…"
+                            else -> topPv?.formattedScore ?: "…"
+                        }
+                        val fsSubtitleMove = when {
+                            settings.ghostMode -> "${locale.ghostMode} active"
+                            isFsMaiaPrimary && topPv != null ->
+                                "Maia ${topPv.movesSan.firstOrNull() ?: "—"} (${topPv.formattedScore})"
+                            topPv != null -> "Best ${topPv.movesSan.firstOrNull() ?: "—"}"
+                            !freshEval?.maiaPredictionSan.isNullOrBlank() ->
+                                "Maia ${freshEval?.maiaPredictionSan} (${formatMaiaBadge(freshEval?.maiaConfidence ?: 0f)})"
+                            else -> "Best —"
+                        }
                         Text(
-                            text = "${studio.opening?.name ?: studio.variant.displayName} · ${topPv?.formattedScore ?: "…"}",
+                            text = "${studio.opening?.name ?: studio.variant.displayName} · $fsTitleScore",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "${studio.position.sideToMove.displayName()} to move · Best ${topPv?.movesSan?.firstOrNull() ?: "—"}",
+                            text = "${studio.position.sideToMove.displayName()} to move · $fsSubtitleMove",
                             style = MaterialTheme.typography.labelSmall,
                             color = cs.onSurfaceVariant,
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                     IconButton(onClick = { viewModel.playRecommendedTopMove() }) {

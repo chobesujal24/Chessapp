@@ -1,6 +1,7 @@
 package com.example.chess
 
 import androidx.compose.runtime.Immutable
+import java.util.Locale
 import kotlin.math.roundToInt
 
 enum class PieceColor {
@@ -239,8 +240,8 @@ data class PvLine(
         get() = when {
             policyProbability != null -> "${(policyProbability.coerceIn(0f, 1f) * 100f).roundToInt()}%"
             mateIn != null -> if (mateIn > 0) "M$mateIn" else "-M${kotlin.math.abs(mateIn)}"
-            scoreCp >= 0 -> "+${"%.2f".format(scoreCp / 100.0)}"
-            else -> "%.2f".format(scoreCp / 100.0)
+            scoreCp >= 0 -> "+${String.format(Locale.US, "%.2f", scoreCp / 100.0)}"
+            else -> String.format(Locale.US, "%.2f", scoreCp / 100.0)
         }
 }
 

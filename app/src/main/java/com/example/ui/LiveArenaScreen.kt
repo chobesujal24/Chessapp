@@ -88,6 +88,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -932,8 +933,28 @@ fun LiveArenaScreen(
 
                     // Draggable Modern M3 Floating Tactical Pill (strictly verified against fresh FEN)
                     val isFreshLiveEval = live.evaluation != null && live.evaluation?.fen == live.detectedFen
-                    val topPv = if (isFreshLiveEval) live.evaluation?.pvLines?.firstOrNull() else null
-                    val livePremoveSan = if (isFreshLiveEval && settings.showPremoveArrow) live.evaluation?.premoveSan else null
+                    val liveEvalObj = if (isFreshLiveEval) live.evaluation else null
+                    val liveBarObj = live.barEvaluation?.takeIf { it.fen == live.detectedFen }
+                    val topPv = liveEvalObj?.pvLines?.firstOrNull()
+                    val isPillMaiaPrimary = liveEvalObj?.isMaiaPrimary == true
+                    val pillMaiaWin = liveEvalObj?.maiaWinProbWhite?.let { formatMaiaWinProb(it) }
+                    val pillGhostScore = when {
+                        settings.evalBarSource == EvalBarSource.MAIA_WIN_PROB && pillMaiaWin != null -> pillMaiaWin
+                        liveBarObj != null -> liveBarObj.pvLines.firstOrNull()?.formattedScore ?: "+0.00"
+                        isPillMaiaPrimary -> pillMaiaWin ?: "—"
+                        else -> topPv?.formattedScore ?: "+0.00"
+                    }
+                    val livePremoveSan = if (isFreshLiveEval && settings.showPremoveArrow) liveEvalObj?.premoveSan else null
+                    val currentViewportSize by rememberUpdatedState(viewportSize)
+                    val currentPillSize by rememberUpdatedState(pillSize)
+                    LaunchedEffect(viewportSize, pillSize) {
+                        if (viewportSize.width > 0 && viewportSize.height > 0 && pillSize.width > 0 && pillSize.height > 0) {
+                            val maxX = (viewportSize.width - pillSize.width).coerceAtLeast(0).toFloat()
+                            val maxY = (viewportSize.height - pillSize.height).coerceAtLeast(0).toFloat()
+                            pillOffsetX = pillOffsetX.coerceIn(0f, maxX)
+                            pillOffsetY = pillOffsetY.coerceIn(0f, maxY)
+                        }
+                    }
                     Surface(
                         shape = CircleShape,
                         color = cs.surfaceContainerHigh.copy(alpha = if (settings.ghostMode) 0.55f else 0.94f),
@@ -942,11 +963,13 @@ fun LiveArenaScreen(
                         modifier = Modifier
                             .offset { IntOffset(pillOffsetX.roundToInt(), pillOffsetY.roundToInt()) }
                             .onSizeChanged { pillSize = it }
-                            .pointerInput(viewportSize, pillSize) {
+                            .pointerInput(Unit) {
                                 detectDragGestures { change, dragAmount ->
                                     change.consume()
-                                    val maxX = (viewportSize.width - pillSize.width).coerceAtLeast(0).toFloat()
-                                    val maxY = (viewportSize.height - pillSize.height).coerceAtLeast(0).toFloat()
+                                    val vp = currentViewportSize
+                                    val ps = currentPillSize
+                                    val maxX = (vp.width - ps.width).coerceAtLeast(0).toFloat()
+                                    val maxY = (vp.height - ps.height).coerceAtLeast(0).toFloat()
                                     pillOffsetX = (pillOffsetX + dragAmount.x).coerceIn(0f, maxX)
                                     pillOffsetY = (pillOffsetY + dragAmount.y).coerceIn(0f, maxY)
                                 }
@@ -968,8 +991,13 @@ fun LiveArenaScreen(
                                 text = when {
                                     !live.boardDetected -> "Waiting for board..."
                                     live.isEvaluating || !isFreshLiveEval -> "Analyzing..."
-                                    settings.ghostMode -> "${locale.ghostMode} • ${topPv?.formattedScore ?: "+0.00"}"
-                                    else -> "${topPv?.formattedScore ?: "+0.00"} • ${topPv?.movesSan?.firstOrNull() ?: "—"}"
+                                    settings.ghostMode -> "${locale.ghostMode} • $pillGhostScore"
+                                    isPillMaiaPrimary -> "Maia • ${topPv?.movesSan?.firstOrNull() ?: "—"} (${topPv?.formattedScore ?: "—"})"
+                                    topPv != null -> "${topPv.formattedScore} • ${topPv.movesSan.firstOrNull() ?: "—"}"
+                                    !liveEvalObj?.maiaPredictionSan.isNullOrBlank() ->
+                                        "Maia • ${liveEvalObj?.maiaPredictionSan} (${formatMaiaBadge(liveEvalObj?.maiaConfidence ?: 0f)})"
+                                    !live.maiaStatusLine.isNullOrBlank() -> "Maia unavailable"
+                                    else -> "+0.00 • —"
                                 },
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.SemiBold,
@@ -1116,13 +1144,23 @@ fun LiveArenaScreen(
                         val isMaiaPrimary = isFresh && live.evaluation?.isMaiaPrimary == true
                         val hasEngineLine = isFresh && (live.evaluation?.depth ?: 0) > 0
                         val top = if (hasEngineLine) live.evaluation?.pvLines?.firstOrNull() else null
+                        val maiaWinText = if (isFresh) live.evaluation?.maiaWinProbWhite?.let { formatMaiaWinProb(it) } else null
+                        val hudBarScore = live.barEvaluation?.takeIf { it.fen == live.detectedFen }?.pvLines?.firstOrNull()?.formattedScore
+                        val hudGhostScore = when {
+                            settings.evalBarSource == EvalBarSource.MAIA_WIN_PROB && maiaWinText != null -> maiaWinText
+                            hudBarScore != null -> hudBarScore
+                            isMaiaPrimary -> maiaWinText ?: "—"
+                            else -> top?.formattedScore ?: "+0.00"
+                        }
                         Text(
                             text = when {
                                 !live.boardDetected -> "Ad-Shielded • ${live.activeSite.displayName}"
+                                settings.ghostMode -> "${locale.ghostMode} • $hudGhostScore"
                                 isMaiaPrimary -> "Maia: ${top?.movesSan?.firstOrNull() ?: "—"} (${top?.formattedScore ?: "—"})"
                                 hasEngineLine -> "${locale.bestMove}: ${top?.movesSan?.firstOrNull() ?: "—"} (${top?.formattedScore ?: "+0.00"})"
                                 isFresh && !live.evaluation?.maiaPredictionSan.isNullOrBlank() ->
                                     "Maia: ${live.evaluation?.maiaPredictionSan} (${formatMaiaBadge(live.evaluation?.maiaConfidence ?: 0f)})"
+                                !live.isEvaluating && !live.maiaStatusLine.isNullOrBlank() -> "Neural Maia unavailable"
                                 else -> "Syncing live position..."
                             },
                             style = MaterialTheme.typography.labelLarge,
@@ -1139,7 +1177,6 @@ fun LiveArenaScreen(
                             "$prefix: $overlayMaiaSan (${formatMaiaBadge(live.evaluation?.maiaConfidence ?: 0f)})"
                         } else null
                         val oppSan = if (isFresh && settings.showOpponentMoveGuess) live.evaluation?.opponentReplySan else null
-                        val maiaWinText = if (isFresh) live.evaluation?.maiaWinProbWhite?.let { formatMaiaWinProb(it) } else null
                         val premoveSan = if (isFresh && settings.showPremoveArrow) live.evaluation?.premoveSan else null
                         val premoveSafeTag = if (live.evaluation?.premoveIsSafe == true) "Safe" else "Spec"
                         val secondaryReply = maiaLabel ?: oppSan?.let { "Opp: $it" }
@@ -1147,6 +1184,8 @@ fun LiveArenaScreen(
                             !live.maiaStatusLine.isNullOrBlank()
                         Text(
                             text = when {
+                                settings.ghostMode ->
+                                    "Audio alerts only  •  ${persona.name} (${persona.titleBadge})"
                                 !premoveSan.isNullOrBlank() && !secondaryReply.isNullOrBlank() ->
                                     "$secondaryReply  •  ⚡ Premove: $premoveSan ($premoveSafeTag)"
                                 !premoveSan.isNullOrBlank() ->
@@ -1162,6 +1201,7 @@ fun LiveArenaScreen(
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = when {
+                                settings.ghostMode -> theme.textSecondary
                                 !premoveSan.isNullOrBlank() -> theme.premoveAccent
                                 showingMaiaError -> theme.danger
                                 else -> theme.textSecondary

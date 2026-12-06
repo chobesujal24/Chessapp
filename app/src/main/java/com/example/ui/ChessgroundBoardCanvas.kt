@@ -38,6 +38,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -353,6 +354,7 @@ fun ChessgroundBoardCanvas(
     val currentOnDragMove by rememberUpdatedState(onDragMove)
     val currentHaptics by rememberUpdatedState(hapticFeedbackEnabled)
     val currentPremoveColor by rememberUpdatedState(canPremoveColor)
+    val currentMotionPreset by rememberUpdatedState(motionPreset)
 
     val posFen = remember(position) { position.toFen() }
     val legalMovesNow = remember(position) { ChessBoardEngine.generateLegalMoves(position) }
@@ -375,11 +377,20 @@ fun ChessgroundBoardCanvas(
         "${lastMove?.uci.orEmpty()}@$posFen#$moveHistoryCount"
     }
     var lastHandledMoveKey by remember { mutableStateOf(animatedMoveKey) }
-    val isPendingForwardSlide = remember(animatedMoveKey, lastHandledMoveKey, moveHistoryCount, motionPreset) {
+    val isPendingForwardSlide = remember(
+        animatedMoveKey,
+        lastHandledMoveKey,
+        moveHistoryCount,
+        prevMoveCount,
+        lastMove,
+        lastDraggedPair,
+        motionPreset
+    ) {
+        val dragged = lastDraggedPair
         val draggedMatch = lastMove != null &&
-            lastDraggedPair != null &&
-            lastDraggedPair!!.first == lastMove.from.index &&
-            lastDraggedPair!!.second == lastMove.to.index
+            dragged != null &&
+            dragged.first == lastMove.from.index &&
+            dragged.second == lastMove.to.index
         animatedMoveKey != lastHandledMoveKey &&
             lastMove != null &&
             lastMove.dropPiece == null &&
@@ -417,10 +428,20 @@ fun ChessgroundBoardCanvas(
         }
     }
 
-    // Smooth arrow reveal animation strictly tied to FRESH evaluation matching current FEN
+    // Smooth arrow reveal animation tied once per fresh position once any arrow is ready,
+    // avoiding a full blink-and-regrow every time PV #1 fluctuates during deepening.
     val isEvalFresh = evaluation != null && evaluation.fen == posFen
     val evalArrowKey = remember(evaluation, isEvalFresh) {
-        if (isEvalFresh) "${evaluation!!.fen}|${evaluation.pvLines.firstOrNull()?.movesUci?.firstOrNull().orEmpty()}" else ""
+        val eval = evaluation
+        if (!isEvalFresh || eval == null) {
+            ""
+        } else {
+            val hasArrow = eval.pvLines.isNotEmpty() ||
+                !eval.maiaPredictionUci.isNullOrBlank() ||
+                !eval.opponentReplyUci.isNullOrBlank() ||
+                !eval.premoveUci.isNullOrBlank()
+            if (hasArrow) "${eval.fen}|1" else ""
+        }
     }
     val arrowGrowProgress = remember { Animatable(1f) }
     LaunchedEffect(evalArrowKey) {
@@ -450,20 +471,28 @@ fun ChessgroundBoardCanvas(
     var snapbackPiece by remember { mutableStateOf<Piece?>(null) }
     var snapbackStartOffset by remember { mutableStateOf(Offset.Zero) }
     val snapbackProgress = remember { Animatable(1f) }
+    var snapbackJob by remember { mutableStateOf<Job?>(null) }
 
     fun triggerSnapback(fromSq: Square, liftedOffset: Offset) {
+        snapbackJob?.cancel()
+        snapbackJob = null
         val piece = currentPosition.pieceAt(fromSq) ?: return
-        if (motionPreset == MotionSpeedPreset.INSTANT) return
+        val preset = currentMotionPreset
+        if (preset == MotionSpeedPreset.INSTANT) {
+            snapbackSquare = null
+            snapbackPiece = null
+            return
+        }
         snapbackSquare = fromSq
         snapbackPiece = piece
         snapbackStartOffset = liftedOffset
-        snapbackScope.launch {
+        snapbackJob = snapbackScope.launch {
             snapbackProgress.snapTo(0f)
             snapbackProgress.animateTo(
                 targetValue = 1f,
                 animationSpec = spring(
                     dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMedium
+                    stiffness = preset.pieceStiffness
                 )
             )
             if (snapbackSquare == fromSq) {
@@ -475,6 +504,8 @@ fun ChessgroundBoardCanvas(
 
     // Reset active drag & snapback cleanly if board position or orientation flips mid-drag
     LaunchedEffect(posFen, flipped) {
+        snapbackJob?.cancel()
+        snapbackJob = null
         draggingFrom = null
         dragHoverSquare = null
         dragLegalTargets = emptySet()
@@ -546,6 +577,10 @@ fun ChessgroundBoardCanvas(
 
                             if ((isOwnTurnPiece || isPremoveDragPiece) &&
                                 canDragBoardPiece(p?.color, currentPosition.sideToMove, currentPremoveColor)) {
+                                snapbackJob?.cancel()
+                                snapbackJob = null
+                                snapbackSquare = null
+                                snapbackPiece = null
                                 draggingFrom = sq
                                 dragFingerOffset = startOffset
                                 dragHoverSquare = sq

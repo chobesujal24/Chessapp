@@ -620,12 +620,6 @@ private fun AcasExpandingDockTab(
             .height(48.dp)
             .widthIn(min = 48.dp)
             .scale(scale)
-            .animateContentSize(
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMediumLow
-                )
-            )
             .clip(CircleShape)
             .background(pillBg)
             .border(0.85.dp, pillBorder, CircleShape)
