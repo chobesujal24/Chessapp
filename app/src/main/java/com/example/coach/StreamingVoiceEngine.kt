@@ -25,12 +25,18 @@ data class VoiceInfoItem(
     val isNetworkRequired: Boolean
 )
 
-class StreamingVoiceEngine(context: Context) {
+class StreamingVoiceEngine(
+    context: Context,
+    private val createSystemTts: (Context, TextToSpeech.OnInitListener) -> TextToSpeech = { ctx, listener ->
+        TextToSpeech(ctx, listener)
+    }
+) {
     private val appContext = context.applicationContext
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private var focusRequest: AudioFocusRequest? = null
     private var tts: TextToSpeech? = null
     private var isReady = false
+    private var systemTtsFailed = false
     private var sherpaPackFileName: String? = null
     private var sherpaPackPath: String? = null
     private val neuralVoice = EmbeddedNeuralVoice(appContext)
@@ -55,26 +61,40 @@ class StreamingVoiceEngine(context: Context) {
     val availableVoices: StateFlow<List<VoiceInfoItem>> = _availableVoices.asStateFlow()
 
     init {
-        tts = TextToSpeech(appContext) { status ->
-            isReady = status == TextToSpeech.SUCCESS
-            if (isReady) {
-                tts?.setAudioAttributes(AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-                tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) {
-                        mainHandler.post { if (utteranceId in systemUtterances) _isSpeaking.value = true }
+        // A broken or unavailable vendor TTS service must not prevent the app
+        // from opening. Voice can remain unavailable while the board still works.
+        try {
+            tts = createSystemTts(appContext, TextToSpeech.OnInitListener { status ->
+                isReady = status == TextToSpeech.SUCCESS
+                systemTtsFailed = !isReady
+                if (isReady) {
+                    try {
+                        tts?.setAudioAttributes(AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                        tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                            override fun onStart(utteranceId: String?) {
+                                mainHandler.post { if (utteranceId in systemUtterances) _isSpeaking.value = true }
+                            }
+                            override fun onDone(utteranceId: String?) = finishSystemUtterance(utteranceId, false)
+                            @Deprecated("Deprecated in Java")
+                            override fun onError(utteranceId: String?) = finishSystemUtterance(utteranceId, true)
+                        })
+                        refreshVoices()
+                        applyConfig(currentConfig, currentLocaleCode)
+                    } catch (_: RuntimeException) {
+                        isReady = false
+                        systemTtsFailed = true
+                        updateBackendLabel()
                     }
-
-                    override fun onDone(utteranceId: String?) = finishSystemUtterance(utteranceId, false)
-
-                    @Deprecated("Deprecated in Java")
-                    override fun onError(utteranceId: String?) = finishSystemUtterance(utteranceId, true)
-                })
-                refreshVoices()
-                applyConfig(currentConfig, currentLocaleCode)
-            } else {
-                _activeVoiceBackend.value = "Android TTS failed to initialize · check device speech settings"
-            }
+                } else {
+                    updateBackendLabel()
+                }
+            })
+        } catch (_: RuntimeException) {
+            tts = null
+            isReady = false
+            systemTtsFailed = true
+            updateBackendLabel()
         }
     }
 
@@ -90,6 +110,7 @@ class StreamingVoiceEngine(context: Context) {
         _activeVoiceBackend.value = when {
             currentConfig.voiceBackend != "android_tts" && sherpaPackPath != null -> "Neural voice selected · ${sherpaPackFileName}"
             currentConfig.voiceBackend == "sherpa_onnx" -> "Android TTS · download a complete neural voice pack"
+            systemTtsFailed -> "Android TTS unavailable · check device speech settings"
             else -> "Android system text-to-speech"
         }
     }
@@ -148,8 +169,14 @@ class StreamingVoiceEngine(context: Context) {
                 if (chosen != null) engine.voice = chosen
             }
         }
-        engine.setPitch(config.pitch.coerceIn(0.6f, 1.6f))
-        engine.setSpeechRate(config.speechRate.coerceIn(0.6f, 1.8f))
+        try {
+            engine.setPitch(config.pitch.coerceIn(0.6f, 1.6f))
+            engine.setSpeechRate(config.speechRate.coerceIn(0.6f, 1.8f))
+        } catch (_: RuntimeException) {
+            isReady = false
+            systemTtsFailed = true
+            updateBackendLabel()
+        }
     }
 
     fun setMuted(muted: Boolean) {
@@ -205,7 +232,7 @@ class StreamingVoiceEngine(context: Context) {
             voiceEpoch++
             neuralPending = 0
             systemUtterances.clear()
-            tts?.stop()
+            runCatching { tts?.stop() }
             neuralVoice.stop()
         }
         val epoch = voiceEpoch
@@ -246,14 +273,21 @@ class StreamingVoiceEngine(context: Context) {
             return
         }
         if (currentConfig.audioFocusDucking) requestDuckFocus()
-        engine.setPitch(pitch.coerceIn(0.6f, 1.6f))
-        engine.setSpeechRate(rate.coerceIn(0.65f, 1.8f))
         val mode = if (flushPrevious) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
         val utteranceId = UUID.randomUUID().toString()
         val params = Bundle().apply { putString(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, utteranceId) }
         if (flushPrevious) systemUtterances.clear()
         systemUtterances.add(utteranceId)
-        if (engine.speak(sentence, mode, params, utteranceId) == TextToSpeech.ERROR) {
+        val result = try {
+            engine.setPitch(pitch.coerceIn(0.6f, 1.6f))
+            engine.setSpeechRate(rate.coerceIn(0.65f, 1.8f))
+            engine.speak(sentence, mode, params, utteranceId)
+        } catch (_: RuntimeException) {
+            isReady = false
+            systemTtsFailed = true
+            TextToSpeech.ERROR
+        }
+        if (result == TextToSpeech.ERROR) {
             systemUtterances.remove(utteranceId)
             _activeVoiceBackend.value = listOfNotNull(failurePrefix, "Android TTS could not play · check device speech settings").joinToString(" · ")
             _isSpeaking.value = false
@@ -303,7 +337,7 @@ class StreamingVoiceEngine(context: Context) {
         neuralPending = 0
         systemUtterances.clear()
         neuralVoice.stop()
-        tts?.stop()
+        runCatching { tts?.stop() }
         _isSpeaking.value = false
         abandonDuckFocus()
     }
@@ -314,8 +348,8 @@ class StreamingVoiceEngine(context: Context) {
         systemUtterances.clear()
         neuralVoice.close()
         abandonDuckFocus()
-        tts?.stop()
-        tts?.shutdown()
+        runCatching { tts?.stop() }
+        runCatching { tts?.shutdown() }
         tts = null
     }
 }

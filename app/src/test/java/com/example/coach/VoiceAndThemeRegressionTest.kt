@@ -1,6 +1,8 @@
 package com.example.coach
 
 import com.example.data.VoiceAdvancedConfig
+import androidx.test.core.app.ApplicationProvider
+import android.content.Context
 import com.example.ui.theme.AcasBoardThemes
 import com.example.ui.theme.appThemeById
 import com.example.ui.theme.AcasAppThemes
@@ -14,6 +16,17 @@ import org.robolectric.RobolectricTestRunner
 
 @RunWith(RobolectricTestRunner::class)
 class VoiceAndThemeRegressionTest {
+    @Test fun brokenSystemTtsDoesNotPreventStartup() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val engine = StreamingVoiceEngine(context) { _, _ -> throw IllegalStateException("TTS unavailable") }
+        assertTrue(engine.activeVoiceBackend.value.contains("unavailable"))
+        engine.applyConfig(VoiceAdvancedConfig(), "en")
+        assertTrue(engine.activeVoiceBackend.value.contains("unavailable"))
+        engine.testSystemVoice("Hello")
+        assertTrue(engine.activeVoiceBackend.value.contains("not ready"))
+        engine.shutdown()
+    }
+
     @Test fun neuralSpeakerChoiceRoundTripsAndOldSettingsUseCoachVoice() {
         assertEquals(7, VoiceAdvancedConfig.fromJson(VoiceAdvancedConfig(neuralSpeakerId = 7).toJson().toString()).neuralSpeakerId)
         assertEquals(-1, VoiceAdvancedConfig.fromJson("{}").neuralSpeakerId)
