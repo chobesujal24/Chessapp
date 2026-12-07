@@ -263,8 +263,10 @@ class Tier2FeaturesTest {
         assertEquals(1, e2Selected!!.pvLines.size)
         assertEquals("e2e4", e2Selected.pvLines[0].movesUci[0])
 
+        assertEquals(ConcealTrigger.OFF, ConcealTrigger.fromId("off"))
         assertEquals(ConcealTrigger.DOUBLE_TAP, ConcealTrigger.fromId("double_tap"))
-        assertEquals(ConcealTrigger.OFF, ConcealTrigger.fromId("unknown_id"))
+        assertEquals(ConcealTrigger.LONG_PRESS, ConcealTrigger.fromId("long_press"))
+        assertEquals(ConcealTrigger.DOUBLE_TAP, ConcealTrigger.fromId("unknown_id"))
         assertEquals(PieceColor.BLACK, HintFilters.flipSideToMove(pos).sideToMove)
     }
 
