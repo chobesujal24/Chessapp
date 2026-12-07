@@ -6,6 +6,8 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import com.example.net.SharedHttpClients
+import com.example.net.readUtf8Limited
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -55,15 +57,17 @@ data class ChessComGameSummary(
  * Requires no API key or OAuth; sends a compliant User-Agent header per Chess.com PubAPI policy.
  */
 class ChessComPubApiClient(
-    private val httpClient: OkHttpClient = OkHttpClient.Builder()
+    private val httpClient: OkHttpClient = SharedHttpClients.base.newBuilder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(12, TimeUnit.SECONDS)
         .build()
 ) {
     companion object {
         private const val USER_AGENT = "AcasMobile/1.0 (Android; Chess.com Game Review Sync)"
+        private const val MAX_RESPONSE_BYTES = 16L * 1024 * 1024 // 16 MB
+        private val USERNAME_LOWER_REGEX = Regex("^[a-z0-9_-]{2,32}$")
         internal fun isArchiveUrlForUser(url: String, username: String): Boolean {
-            if (!username.matches(Regex("^[a-z0-9_-]{2,32}$"))) return false
+            if (!username.matches(USERNAME_LOWER_REGEX)) return false
             return url.matches(Regex("^https://api[.]chess[.]com/pub/player/${Regex.escape(username)}/games/[0-9]{4}/(0[1-9]|1[0-2])$", RegexOption.IGNORE_CASE))
         }
     }
@@ -157,7 +161,7 @@ class ChessComPubApiClient(
 
         httpClient.newCall(request).execute().use { resp ->
             when (resp.code) {
-                200 -> return resp.body?.string() ?: throw IOException("Empty response from Chess.com.")
+                200 -> return resp.body?.readUtf8Limited(MAX_RESPONSE_BYTES) ?: throw IOException("Empty response from Chess.com.")
                 404 -> throw IOException("Chess.com user \"$username\" was not found.")
                 410 -> throw IOException("Chess.com archive unavailable for \"$username\".")
                 429 -> throw IOException("Chess.com rate limit reached. Wait a few seconds and retry.")

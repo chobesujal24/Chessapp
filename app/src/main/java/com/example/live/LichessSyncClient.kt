@@ -4,6 +4,8 @@ import com.example.chess.PgnParser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import com.example.net.SharedHttpClients
+import com.example.net.readUtf8Limited
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -24,13 +26,14 @@ enum class LichessPerfFilter(val id: String, val label: String, val apiParam: St
  * Streams NDJSON with embedded PGN (`pgnInJson=true`) and opening metadata.
  */
 class LichessSyncClient(
-    private val httpClient: OkHttpClient = OkHttpClient.Builder()
+    private val httpClient: OkHttpClient = SharedHttpClients.base.newBuilder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
         .build()
 ) {
     companion object {
         private const val USER_AGENT = "AcasMobile/1.0 (Android; Lichess Game Review Sync)"
+        private const val MAX_RESPONSE_BYTES = 16L * 1024 * 1024 // 16 MB
         private val USERNAME_REGEX = Regex("^[A-Za-z0-9_-]{2,30}$")
 
         fun isValidUsername(username: String): Boolean = USERNAME_REGEX.matches(username.trim())
@@ -146,7 +149,7 @@ class LichessSyncClient(
             httpClient.newCall(request).execute().use { resp ->
                 when (resp.code) {
                     200 -> {
-                        val body = resp.body?.string().orEmpty()
+                        val body = resp.body?.readUtf8Limited(MAX_RESPONSE_BYTES).orEmpty()
                         Result.success(parseNdjsonGames(body))
                     }
                     404 -> Result.failure(IOException("Lichess user \"$username\" was not found."))

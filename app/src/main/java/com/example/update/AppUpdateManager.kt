@@ -9,6 +9,8 @@ import androidx.core.content.FileProvider
 import com.example.BuildConfig
 import com.example.chess.OpeningExplorer
 import com.example.live.AcasWebBridgeScripts
+import com.example.net.SharedHttpClients
+import com.example.net.readUtf8Limited
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -26,7 +28,6 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
 import java.io.File
-import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
@@ -101,10 +102,23 @@ class AppUpdateManager(
     private val context: Context,
     private val scope: CoroutineScope
 ) {
-    private val client = OkHttpClient.Builder()
+    companion object {
+        internal const val MAX_MANIFEST_BYTES = 1L * 1024 * 1024 // 1 MB
+        internal const val MAX_OTA_BRIDGE_BYTES = 2L * 1024 * 1024 // 2 MB
+        internal const val MAX_OTA_OPENINGS_BYTES = 8L * 1024 * 1024 // 8 MB
+        internal const val MAX_APK_BYTES = 512L * 1024 * 1024 // 512 MB
+        private val SHA256_HEX_REGEX = Regex("^[0-9a-fA-F]{64}$")
+
+        internal fun isValidSha256(value: String): Boolean = SHA256_HEX_REGEX.matches(value.trim())
+
+        internal fun isSafeUpdateUrl(url: String): Boolean = SharedHttpClients.isHttpsUrl(url)
+    }
+
+    private val client = SharedHttpClients.base.newBuilder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(45, TimeUnit.SECONDS)
         .followRedirects(true)
+        .followSslRedirects(false)
         .build()
 
     private val activeCall = AtomicReference<Call?>(null)
@@ -121,7 +135,9 @@ class AppUpdateManager(
         scope.launch(Dispatchers.IO) {
             val otaDir = File(context.filesDir, "ota")
             val versionFile = File(otaDir, "ota_version.txt")
-            val savedVer = if (versionFile.exists()) versionFile.readText().trim().toIntOrNull() ?: 0 else 0
+            val savedVer = if (versionFile.exists()) {
+                runCatching { versionFile.readUtf8Limited(64).trim().toIntOrNull() }.getOrNull() ?: 0
+            } else 0
             val bridge = File(otaDir, "bridge_script.js")
             if (bridge.exists() && bridge.length() > 128L) {
                 AcasWebBridgeScripts.loadOtaBridgeOverride(bridge)
@@ -162,6 +178,9 @@ class AppUpdateManager(
 
         activeJob = scope.launch(Dispatchers.IO) {
             try {
+                require(isSafeUpdateUrl(resolvedUrl)) {
+                    "Update manifest URL must use HTTPS without embedded credentials."
+                }
                 val request = Request.Builder()
                     .url(resolvedUrl)
                     .header("User-Agent", "ACAS-Mobile/${BuildConfig.VERSION_NAME}")
@@ -172,6 +191,9 @@ class AppUpdateManager(
 
                 call.execute().use { response ->
                     val now = System.currentTimeMillis()
+                    require(response.request.url.isHttps) {
+                        "Update manifest redirected away from HTTPS."
+                    }
                     if (!response.isSuccessful) {
                         if (!silent) {
                             val msg = "Update feed returned HTTP ${response.code}. Configure a custom manifest URL in Advanced Settings if self-hosting."
@@ -188,7 +210,7 @@ class AppUpdateManager(
                         return@launch
                     }
 
-                    val raw = response.body?.string().orEmpty()
+                    val raw = response.body?.readUtf8Limited(MAX_MANIFEST_BYTES).orEmpty()
                     val manifest = parseManifest(raw)
                     // A ready file belongs to the previous manifest. Do not display or
                     // install it as if it were the newly checked release.
@@ -302,12 +324,13 @@ class AppUpdateManager(
                 require(manifest.coachPromptsUrl.isBlank()) {
                     "This app version does not support coach-prompt quick updates."
                 }
-                val tasks = mutableListOf<Triple<String, String, String>>()
+                data class OtaTask(val fileName: String, val url: String, val sha256: String, val maxBytes: Long)
+                val tasks = mutableListOf<OtaTask>()
                 if (manifest.bridgeScriptUrl.isNotBlank()) {
-                    tasks.add(Triple("bridge_script.js", manifest.bridgeScriptUrl, manifest.bridgeScriptSha256))
+                    tasks.add(OtaTask("bridge_script.js", manifest.bridgeScriptUrl, manifest.bridgeScriptSha256, MAX_OTA_BRIDGE_BYTES))
                 }
                 if (manifest.openingBookUrl.isNotBlank()) {
-                    tasks.add(Triple("openings.json", manifest.openingBookUrl, manifest.openingBookSha256))
+                    tasks.add(OtaTask("openings.json", manifest.openingBookUrl, manifest.openingBookSha256, MAX_OTA_OPENINGS_BYTES))
                 }
                 if (tasks.isEmpty()) {
                     val msg = "Hot-patch manifest contains no downloadable assets."
@@ -315,27 +338,37 @@ class AppUpdateManager(
                     return@launch
                 }
 
-                tasks.forEachIndexed { idx, (fileName, url, sha) ->
-                    val tmpFile = File(tmpDir, fileName)
-                    downloadFileWithProgress(
-                        url = url,
+                // Require HTTPS and a valid 64-hex SHA-256 checksum on every OTA asset before downloading.
+                // Note: manifest authenticity still depends on HTTPS trust of the configured feed host
+                // until a release-signed manifest envelope (e.g. Ed25519) is added to the release pipeline.
+                for (task in tasks) {
+                    require(isSafeUpdateUrl(task.url)) {
+                        "Quick-update asset ${task.fileName} URL must use HTTPS."
+                    }
+                    require(isValidSha256(task.sha256)) {
+                        "Quick-update manifest is missing a valid SHA-256 checksum for ${task.fileName}."
+                    }
+                }
+
+                tasks.forEachIndexed { idx, task ->
+                    val tmpFile = File(tmpDir, task.fileName)
+                    val actual = downloadFileWithProgress(
+                        url = task.url,
                         dest = tmpFile,
-                        label = "Downloading $fileName (${idx + 1}/${tasks.size})..."
+                        label = "Downloading ${task.fileName} (${idx + 1}/${tasks.size})...",
+                        maxBytes = task.maxBytes
                     )
-                    if (sha.isNotBlank()) {
-                        val verifyLabel = "Verifying $fileName SHA-256..."
-                        _state.update { it.copy(status = AppUpdateState.Verifying(verifyLabel), statusMessage = verifyLabel) }
-                        val actual = sha256Of(tmpFile)
-                        if (!actual.equals(sha, ignoreCase = true)) {
-                            throw IllegalStateException("Checksum verification failed for $fileName.")
-                        }
+                    val verifyLabel = "Verifying ${task.fileName} SHA-256..."
+                    _state.update { it.copy(status = AppUpdateState.Verifying(verifyLabel), statusMessage = verifyLabel) }
+                    if (!actual.equals(task.sha256.trim(), ignoreCase = true)) {
+                        throw IllegalStateException("Checksum verification failed for ${task.fileName}.")
                     }
                 }
 
                 currentCoroutineContext().ensureActive()
-                for ((fileName, _, _) in tasks) {
-                    val src = File(tmpDir, fileName)
-                    val dst = File(otaDir, fileName)
+                for (task in tasks) {
+                    val src = File(tmpDir, task.fileName)
+                    val dst = File(otaDir, task.fileName)
                     if (dst.exists()) dst.delete()
                     if (!src.renameTo(dst)) {
                         src.copyTo(dst, overwrite = true)
@@ -343,11 +376,11 @@ class AppUpdateManager(
                     }
                 }
                 val bridgeFile = File(otaDir, "bridge_script.js")
-                if (tasks.any { it.first == "bridge_script.js" }) {
+                if (tasks.any { it.fileName == "bridge_script.js" }) {
                     check(AcasWebBridgeScripts.loadOtaBridgeOverride(bridgeFile)) { "Could not load the downloaded bridge script." }
                 }
                 val openingsFile = File(otaDir, "openings.json")
-                if (tasks.any { it.first == "openings.json" }) {
+                if (tasks.any { it.fileName == "openings.json" }) {
                     check(OpeningExplorer.reloadFromOtaFile(openingsFile)) { "Could not load the downloaded opening book." }
                 }
                 File(otaDir, "ota_version.txt").writeText(manifest.hotPatchVersion.toString())
@@ -395,22 +428,23 @@ class AppUpdateManager(
             val partFile = File(updatesDir, "acas-${manifest.appVersionCode}.apk.part")
             val apkFile = File(updatesDir, "acas-${manifest.appVersionCode}.apk")
             try {
-                require(manifest.apkSha256.matches(Regex("[0-9a-fA-F]{64}"))) {
+                require(isSafeUpdateUrl(manifest.apkUrl)) {
+                    "APK download URL must use HTTPS."
+                }
+                require(isValidSha256(manifest.apkSha256)) {
                     "Update manifest is missing a valid APK SHA-256 checksum."
                 }
-                downloadFileWithProgress(
+                val actual = downloadFileWithProgress(
                     url = manifest.apkUrl,
                     dest = partFile,
-                    label = "Downloading A.C.A.S ${manifest.appVersionName}..."
+                    label = "Downloading A.C.A.S ${manifest.appVersionName}...",
+                    maxBytes = MAX_APK_BYTES
                 )
-                if (manifest.apkSha256.isNotBlank()) {
-                    val verifyLabel = "Verifying APK SHA-256 checksum..."
-                    _state.update { it.copy(status = AppUpdateState.Verifying(verifyLabel), statusMessage = verifyLabel) }
-                    val actual = sha256Of(partFile)
-                    if (!actual.equals(manifest.apkSha256, ignoreCase = true)) {
-                        partFile.delete()
-                        throw IllegalStateException("APK SHA-256 verification failed! Update aborted for safety.")
-                    }
+                val verifyLabel = "Verifying APK SHA-256 checksum..."
+                _state.update { it.copy(status = AppUpdateState.Verifying(verifyLabel), statusMessage = verifyLabel) }
+                if (!actual.equals(manifest.apkSha256.trim(), ignoreCase = true)) {
+                    partFile.delete()
+                    throw IllegalStateException("APK SHA-256 verification failed! Update aborted for safety.")
                 }
                 currentCoroutineContext().ensureActive()
                 if (apkFile.exists()) apkFile.delete()
@@ -481,7 +515,14 @@ class AppUpdateManager(
         }
     }
 
-    private suspend fun downloadFileWithProgress(url: String, dest: File, label: String) = withContext(Dispatchers.IO) {
+    /** Streams [url] into [dest] up to [maxBytes] while computing its SHA-256 in a single pass. */
+    private suspend fun downloadFileWithProgress(
+        url: String,
+        dest: File,
+        label: String,
+        maxBytes: Long
+    ): String = withContext(Dispatchers.IO) {
+        require(isSafeUpdateUrl(url)) { "Download URL must use HTTPS." }
         _state.update {
             it.copy(
                 status = AppUpdateState.Downloading(0f, label),
@@ -498,22 +539,31 @@ class AppUpdateManager(
             .build()
         val call = client.newCall(req)
         activeCall.set(call)
+        val digest = MessageDigest.getInstance("SHA-256")
         call.execute().use { resp ->
+            require(resp.request.url.isHttps) { "Download redirected away from HTTPS." }
             if (!resp.isSuccessful) {
                 throw IllegalStateException("Download failed (HTTP ${resp.code})")
             }
             val body = resp.body ?: throw IllegalStateException("Empty download stream")
             val total = body.contentLength()
+            if (total > maxBytes) {
+                throw IllegalStateException("Download exceeds maximum allowed size.")
+            }
             body.byteStream().use { input ->
                 FileOutputStream(dest).use { output ->
-                    val buf = ByteArray(16 * 1024)
+                    val buf = ByteArray(64 * 1024)
                     var copied = 0L
                     var lastReport = 0L
                     while (true) {
                         currentCoroutineContext().ensureActive()
                         val n = input.read(buf)
                         if (n == -1) break
+                        if (n.toLong() > maxBytes - copied) {
+                            throw IllegalStateException("Download exceeds maximum allowed size.")
+                        }
                         output.write(buf, 0, n)
+                        digest.update(buf, 0, n)
                         copied += n
                         val now = System.currentTimeMillis()
                         if (now - lastReport > 140L) {
@@ -533,6 +583,7 @@ class AppUpdateManager(
                 }
             }
         }
+        digest.digest().joinToString("") { String.format(java.util.Locale.ROOT, "%02x", it) }
     }
 
     private fun parseManifest(raw: String): RemoteUpdateManifest {
@@ -563,19 +614,5 @@ class AppUpdateManager(
             coachPromptsUrl = obj.optString("coachPromptsUrl", ""),
             coachPromptsSha256 = obj.optString("coachPromptsSha256", "")
         )
-    }
-
-    private suspend fun sha256Of(file: File): String {
-        val digest = MessageDigest.getInstance("SHA-256")
-        FileInputStream(file).use { fis ->
-            val buf = ByteArray(16 * 1024)
-            while (true) {
-                currentCoroutineContext().ensureActive()
-                val n = fis.read(buf)
-                if (n <= 0) break
-                digest.update(buf, 0, n)
-            }
-        }
-        return digest.digest().joinToString("") { String.format(java.util.Locale.ROOT, "%02x", it) }
     }
 }

@@ -113,27 +113,11 @@ internal class EmbeddedNeuralVoice(private val context: Context) {
         val destination = File(parent, "pack")
         val marker = File(destination, ".complete")
         val key = "${archive.absolutePath}|${archive.length()}|${archive.lastModified()}"
-        if (marker.isFile && marker.readText() == key) return findRoot(destination)
+        if (marker.isFile && marker.length() <= 4096L && marker.readText() == key) return findRoot(destination)
         val staging = File(parent, "staging")
         staging.deleteRecursively(); staging.mkdirs()
         try {
-            var total = 0L
-            var entries = 0
-            TarArchiveInputStream(BZip2CompressorInputStream(archive.inputStream().buffered())).use { tar ->
-                while (true) {
-                    val entry = tar.nextTarEntry ?: break
-                    require(++entries <= 20_000 && !entry.isSymbolicLink && !entry.isLink) { "Invalid voice archive" }
-                    total += entry.size
-                    require(total <= 1_500_000_000L) { "Voice archive is too large" }
-                    val target = File(staging, entry.name).canonicalFile
-                    require(target.path.startsWith(staging.canonicalPath + File.separator)) { "Invalid voice archive path" }
-                    if (entry.isDirectory) target.mkdirs()
-                    else if (entry.isFile) {
-                        target.parentFile?.mkdirs()
-                        target.outputStream().buffered().use { tar.copyTo(it) }
-                    }
-                }
-            }
+            extractTarBz2Safely(archive, staging)
             findRoot(staging) // Validate before replacing the prior pack.
             File(staging, ".complete").writeText(key)
             destination.deleteRecursively()
@@ -145,4 +129,64 @@ internal class EmbeddedNeuralVoice(private val context: Context) {
     private fun findRoot(dir: File): File = dir.walkTopDown().maxDepth(3)
         .firstOrNull { it.isDirectory && File(it, "tokens.txt").isFile && File(it, "espeak-ng-data").isDirectory }
         ?: throw IllegalArgumentException("Voice archive is missing required resources")
+
+    companion object {
+        internal const val MAX_ARCHIVE_ENTRIES = 20_000
+        internal const val MAX_ARCHIVE_BYTES = 1_500_000_000L
+
+        /**
+         * Extracts a `.tar.bz2` archive into [staging] with canonical path containment (Tar Slip
+         * protection), symlink/hardlink/special-entry rejection, root `"."` entry tolerance,
+         * and overflow-safe counting of actual streamed bytes (never trusting TAR header size alone).
+         */
+        internal fun extractTarBz2Safely(
+            archive: File,
+            staging: File,
+            maxEntries: Int = MAX_ARCHIVE_ENTRIES,
+            maxBytes: Long = MAX_ARCHIVE_BYTES
+        ): Long {
+            val stagingCanonical = staging.canonicalFile
+            val stagingPrefix = stagingCanonical.path + File.separator
+            var totalWritten = 0L
+            var entries = 0
+            val buffer = ByteArray(64 * 1024)
+            TarArchiveInputStream(BZip2CompressorInputStream(archive.inputStream().buffered())).use { tar ->
+                while (true) {
+                    val entry = tar.nextEntry ?: break
+                    require(++entries <= maxEntries) { "Voice archive has too many entries" }
+                    require(!entry.isSymbolicLink && !entry.isLink && (entry.isDirectory || entry.isFile)) {
+                        "Invalid voice archive entry type"
+                    }
+                    val declared = entry.size
+                    require(declared in 0L..maxBytes) { "Voice archive is too large" }
+                    require(declared <= maxBytes - totalWritten) { "Voice archive is too large" }
+
+                    val target = File(stagingCanonical, entry.name).canonicalFile
+                    if (target == stagingCanonical) {
+                        // Allow benign top-level "." / "./" directory entries created by `tar -cjf out.tar.bz2 .`.
+                        require(entry.isDirectory) { "Invalid voice archive path" }
+                        continue
+                    }
+                    require(target.path.startsWith(stagingPrefix)) { "Invalid voice archive path" }
+                    if (entry.isDirectory) {
+                        target.mkdirs()
+                    } else {
+                        target.parentFile?.mkdirs()
+                        target.outputStream().buffered().use { out ->
+                            while (true) {
+                                val read = tar.read(buffer)
+                                if (read < 0) break
+                                if (read.toLong() > maxBytes - totalWritten) {
+                                    throw IllegalArgumentException("Voice archive is too large")
+                                }
+                                out.write(buffer, 0, read)
+                                totalWritten += read
+                            }
+                        }
+                    }
+                }
+            }
+            return totalWritten
+        }
+    }
 }

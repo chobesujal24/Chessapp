@@ -1,5 +1,7 @@
 package com.example.chess
 
+import com.example.net.SharedHttpClients
+import com.example.net.readUtf8Limited
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -12,7 +14,7 @@ import java.util.concurrent.TimeUnit
 
 /** Lichess returns cached evaluations, not live engine searches. A miss is normal. */
 class LichessCloudEvalClient(
-    private val client: OkHttpClient = OkHttpClient.Builder()
+    private val client: OkHttpClient = SharedHttpClients.base.newBuilder()
         .connectTimeout(3, TimeUnit.SECONDS)
         .readTimeout(4, TimeUnit.SECONDS)
         .callTimeout(5, TimeUnit.SECONDS)
@@ -20,12 +22,14 @@ class LichessCloudEvalClient(
 ) {
     companion object {
         const val ENDPOINT = "https://lichess.org/api/cloud-eval"
+        private const val MAX_RESPONSE_BYTES = 512L * 1024 // 512 KB
+        private val WS_REGEX = Regex("\\s+")
 
         // Lichess may encode even standard castling as king-to-rook (e1h1/e1a1).
         private fun normalizeMoves(start: ChessPosition, raw: String): String {
             var pos = start
             val normalized = mutableListOf<String>()
-            for (token in raw.trim().split(Regex("\\s+")).take(8)) {
+            for (token in raw.trim().split(WS_REGEX).take(8)) {
                 val legal = ChessBoardEngine.generateLegalMoves(pos)
                 val move = legal.firstOrNull { it.uci.equals(token, ignoreCase = true) }
                     ?: legal.firstOrNull { move ->
@@ -43,8 +47,8 @@ class LichessCloudEvalClient(
         internal fun parse(raw: String, pos: ChessPosition): UciStreamSnapshot? {
             return try {
                 val obj = JSONObject(raw)
-                val responseFen = obj.getString("fen").trim().split(Regex("\\s+")).take(4)
-                val expectedFen = pos.toFen().trim().split(Regex("\\s+")).take(4)
+                val responseFen = obj.getString("fen").trim().split(WS_REGEX).take(4)
+                val expectedFen = pos.toFen().trim().split(WS_REGEX).take(4)
                 if (responseFen.size < 4 || responseFen != expectedFen) return null
                 val depth = obj.getInt("depth").coerceIn(1, 255)
                 val nodes = obj.optLong("knodes", 0L).coerceIn(0L, Long.MAX_VALUE / 1000L) * 1000L
@@ -103,7 +107,7 @@ class LichessCloudEvalClient(
         val request = Request.Builder().url(url).header("User-Agent", "AcasMobile/1.0 (Android)").build()
         try {
             client.newCall(request).execute().use { response ->
-                val result = if (!response.isSuccessful) null else response.body?.string()?.let { parse(it, pos) }
+                val result = if (!response.isSuccessful) null else response.body?.readUtf8Limited(MAX_RESPONSE_BYTES)?.let { parse(it, pos) }
                 synchronized(cacheLock) {
                     if (response.code == 429) backoffUntilNanos = System.nanoTime() + TimeUnit.MINUTES.toNanos(1)
                     recent[key] = CacheEntry(System.nanoTime(), result)

@@ -1,5 +1,6 @@
 package com.example.chess
 
+import com.example.net.readUtf8Limited
 import org.json.JSONArray
 import java.io.File
 
@@ -199,9 +200,11 @@ object OpeningExplorer {
         return map
     }
 
+    private const val MAX_OTA_OPENINGS_BYTES = 8L * 1024 * 1024 // 8 MB
+
     fun reloadFromOtaFile(file: File): Boolean = runCatching {
-        if (!file.exists() || file.length() < 8L) return false
-        val arr = JSONArray(file.readText())
+        if (!file.exists() || !file.isFile || file.length() !in 8L..MAX_OTA_OPENINGS_BYTES) return false
+        val arr = JSONArray(file.readUtf8Limited(MAX_OTA_OPENINGS_BYTES))
         val extra = mutableListOf<EcoEntry>()
         for (i in 0 until arr.length()) {
             val obj = arr.optJSONObject(i) ?: continue

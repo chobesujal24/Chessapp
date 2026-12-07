@@ -3,6 +3,8 @@ package com.example.chess
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import com.example.net.SharedHttpClients
+import com.example.net.readUtf8Limited
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONObject
@@ -18,13 +20,17 @@ import java.util.concurrent.TimeUnit
  * with zero login or API key requirements, backed by a curated, engine-verified offline pack.
  */
 class TacticalPuzzleClient(
-    private val httpClient: OkHttpClient = OkHttpClient.Builder()
+    private val httpClient: OkHttpClient = SharedHttpClients.base.newBuilder()
         .connectTimeout(7, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
         .build()
 ) {
     companion object {
         private const val USER_AGENT = "AcasMobile/1.0 (Android; Tactical Puzzle Trainer)"
+        private const val MAX_RESPONSE_BYTES = 2L * 1024 * 1024 // 2 MB
+        private val UCI_SOLUTION_REGEX = Regex("[a-h][1-8][a-h][1-8][qrbn]?")
+        private val PGN_HEADER_STRIP_REGEX = Regex("""\[[A-Za-z0-9_]+\s+"[^"]*"\]""")
+        private val CAMEL_SPLIT_REGEX = Regex("([a-z])([A-Z])")
         private const val LICHESS_DAILY_URL = "https://lichess.org/api/puzzle/daily"
         private const val CHESSCOM_DAILY_URL = "https://api.chess.com/pub/puzzle"
         private const val CHESSCOM_RANDOM_URL = "https://api.chess.com/pub/puzzle/random"
@@ -240,7 +246,7 @@ class TacticalPuzzleClient(
         val solutionUci = buildList {
             for (i in 0 until solArr.length()) {
                 val mv = solArr.optString(i, "").trim().lowercase(Locale.US)
-                if (!mv.matches(Regex("[a-h][1-8][a-h][1-8][qrbn]?"))) return null
+                if (!mv.matches(UCI_SOLUTION_REGEX)) return null
                 add(mv)
             }
         }
@@ -305,7 +311,7 @@ class TacticalPuzzleClient(
         val publishTime = root.optLong("publish_time", System.currentTimeMillis() / 1000L)
 
         // Strip any PGN headers before tokenizing solution moves
-        val moveTextOnly = Regex("""\[[A-Za-z0-9_]+\s+"[^"]*"\]""").replace(pgn, " ")
+        val moveTextOnly = PGN_HEADER_STRIP_REGEX.replace(pgn, " ")
         val tokens = PgnParser.tokenizeMoveText(moveTextOnly)
         val solutionUci = mutableListOf<String>()
         var cursor = startPos
@@ -389,7 +395,7 @@ class TacticalPuzzleClient(
     }
 
     private fun formatThemeLabel(camelCase: String): String {
-        val spaced = camelCase.replace(Regex("([a-z])([A-Z])"), "$1 $2")
+        val spaced = camelCase.replace(CAMEL_SPLIT_REGEX, "$1 $2")
             .replace("mateIn", "Mate in ")
             .replace("oneMove", "One Move")
         return spaced.replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.US) else it.toString() }
@@ -405,7 +411,7 @@ class TacticalPuzzleClient(
 
         httpClient.newCall(request).execute().use { resp ->
             when (resp.code) {
-                200 -> return resp.body?.string() ?: throw IOException("Empty response from puzzle server.")
+                200 -> return resp.body?.readUtf8Limited(MAX_RESPONSE_BYTES) ?: throw IOException("Empty response from puzzle server.")
                 429 -> throw IOException("Puzzle server rate limit reached. Try again shortly.")
                 else -> throw IOException("Puzzle server returned HTTP ${resp.code}.")
             }

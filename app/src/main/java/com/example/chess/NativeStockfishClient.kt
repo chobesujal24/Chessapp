@@ -32,14 +32,30 @@ internal class NativeStockfishClient(private val context: Context?) {
             Thread(task, "stockfish-uci").apply { isDaemon = true }
         }
         private var session: Session? = null // accessed only on executor
+        // If teardown ever fails to join the engine or reader thread within the timeout,
+        // do not re-call init() on that process-wide shim while the old reader is still alive
+        // (sfshim.h stdout_read() is explicitly single-caller and non-atomic).
+        private var fullWedged = false
+        private var liteWedged = false
         private const val FULL_NETWORK = "nn-1a298aa575a0.nnue"
+        private const val FULL_NETWORK_SIZE = 98511183L
         private const val FULL_HASH = "1a298aa575a085434d29027978dc36867fe9c5bcea9376654b7a8eba1e52dfc2"
+
+        private fun shutdownSession() {
+            val s = session ?: return
+            session = null
+            if (!s.shutdown()) {
+                if (s.lite) liteWedged = true else fullWedged = true
+            }
+        }
 
         private fun networkFile(context: Context, cancelled: AtomicBoolean): File {
             val dir = File(context.filesDir, "stockfish").apply { mkdirs() }
             val out = File(dir, FULL_NETWORK)
-            fun valid(file: File): Boolean {
-                if (!file.isFile || file.length() != 98511183L) return false
+            val marker = File(dir, "$FULL_NETWORK.verified")
+            fun markerKey(file: File): String = "${file.length()}|${file.lastModified()}|$FULL_HASH"
+            fun validHash(file: File): Boolean {
+                if (!file.isFile || file.length() != FULL_NETWORK_SIZE) return false
                 val digest = MessageDigest.getInstance("SHA-256")
                 file.inputStream().use { input ->
                     val buffer = ByteArray(64 * 1024)
@@ -47,25 +63,46 @@ internal class NativeStockfishClient(private val context: Context?) {
                 }
                 return digest.digest().joinToString("") { String.format(java.util.Locale.ROOT, "%02x", it) } == FULL_HASH
             }
-            if (valid(out)) return out
+            // Fast path: app-private filesDir network already passed SHA-256 and length+mtime match.
+            // Saves hashing 98.5 MB on every cold start or Full/Lite engine switch.
+            if (out.isFile && out.length() == FULL_NETWORK_SIZE &&
+                marker.isFile && marker.length() <= 256L &&
+                runCatching { marker.readText() }.getOrNull() == markerKey(out)
+            ) {
+                return out
+            }
+            if (validHash(out)) {
+                runCatching { marker.writeText(markerKey(out)) }
+                return out
+            }
             check(!cancelled.get())
+            marker.delete()
             val part = File(dir, "$FULL_NETWORK.part")
             try {
+                val digest = MessageDigest.getInstance("SHA-256")
                 context.assets.open("stockfish/$FULL_NETWORK").use { input ->
                     part.outputStream().use { output ->
                         val buffer = ByteArray(64 * 1024)
-                        while (true) { check(!cancelled.get()); val n = input.read(buffer); if (n < 0) break; output.write(buffer, 0, n) }
+                        while (true) {
+                            check(!cancelled.get())
+                            val n = input.read(buffer)
+                            if (n < 0) break
+                            output.write(buffer, 0, n)
+                            digest.update(buffer, 0, n)
+                        }
                     }
                 }
-                check(valid(part)) { "Stockfish full network checksum mismatch" }
+                val actualHash = digest.digest().joinToString("") { String.format(java.util.Locale.ROOT, "%02x", it) }
+                check(part.length() == FULL_NETWORK_SIZE && actualHash == FULL_HASH) { "Stockfish full network checksum mismatch" }
                 if (out.exists()) check(out.delete())
                 check(part.renameTo(out)) { "Could not install Stockfish network" }
+                runCatching { marker.writeText(markerKey(out)) }
                 return out
             } finally { part.delete() }
         }
     }
 
-    fun close() { executor.execute { session?.shutdown(); session = null } }
+    fun close() { executor.execute { shutdownSession() } }
 
     fun searchStream(pos: ChessPosition, profile: EngineProfile, history: List<ChessPosition>): Flow<UciStreamSnapshot> = channelFlow {
         val cancelled = AtomicBoolean(false)
@@ -78,17 +115,20 @@ internal class NativeStockfishClient(private val context: Context?) {
                 val legal = ChessBoardEngine.generateLegalMoves(pos)
                 if (legal.isEmpty() || cancelled.get()) return@execute
                 val lite = StockfishProfiles.isLite(profile)
+                if (if (lite) liteWedged else fullWedged) return@execute
                 val sanitizedCustom = profile.customUciOptions.entries.mapNotNull { (k, v) ->
                     UciSearchSettings.sanitizeCustomOption(k, v)
                 }.toMap()
                 // UCI has no general way to restore a removed option to its default.
                 // Recreate the engine so options cannot leak into another profile or review.
                 if (session?.lite != lite || session?.requiresCustomReset(sanitizedCustom.keys) == true) {
-                    session?.shutdown(); session = null
+                    shutdownSession()
                 }
+                if (if (lite) liteWedged else fullWedged) return@execute
                 var current = session
                 if (current == null || !current.isAlive()) {
-                    current?.shutdown()
+                    shutdownSession()
+                    if (if (lite) liteWedged else fullWedged) return@execute
                     val network = if (lite) null else networkFile(app, cancelled)
                     if (cancelled.get()) return@execute
                     current = Session(lite)
@@ -155,9 +195,9 @@ internal class NativeStockfishClient(private val context: Context?) {
                 }
                 error("Stockfish search timed out")
             } catch (_: Exception) {
-                session?.shutdown(); session = null
+                shutdownSession()
             } catch (_: LinkageError) {
-                session?.shutdown(); session = null
+                shutdownSession()
             } finally {
                 active.set(null)
                 channel.close()
@@ -253,10 +293,12 @@ internal class NativeStockfishClient(private val context: Context?) {
             }
             error("Stockfish did not respond to $expected")
         }
-        fun shutdown() {
+        /** Returns true only when both the engine thread and stdout reader thread have exited cleanly. */
+        fun shutdown(): Boolean {
             runCatching { send("stop"); send("quit") }
             engineThread?.join(5000)
             readerThread?.join(5000)
+            return engineThread?.isAlive != true && readerThread?.isAlive != true
         }
     }
 }

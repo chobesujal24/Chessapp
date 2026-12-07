@@ -26,6 +26,18 @@ object LiveOriginPolicy {
     )
 
     /**
+     * Explicit origin allowlist rules for [androidx.webkit.WebViewCompat.addWebMessageListener].
+     * Per Android WebView security guidance, apex and wildcard-subdomain HTTPS entries are
+     * declared separately with no cleartext HTTP rules.
+     */
+    val ALLOWED_WEB_MESSAGE_ORIGIN_RULES: Set<String> = buildSet {
+        for (domain in BRIDGE_TRUSTED_DOMAINS) {
+            add("https://$domain")
+            add("https://*.$domain")
+        }
+    }
+
+    /**
      * Chess site + first-party CDN domains recognized by the Memory & Ad Shield.
      * Prevents blocking essential board scripts/WASM/sprites while filtering promo upload paths.
      */

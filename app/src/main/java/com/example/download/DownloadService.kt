@@ -181,8 +181,19 @@ class DownloadService : Service() {
         const val OTA = "com.example.download.OTA"
         private const val CANCEL_ALL = "com.example.download.CANCEL_ALL"
         fun start(context: Context, action: String, id: String = "", url: String = "") {
-            ContextCompat.startForegroundService(context, Intent(context, DownloadService::class.java)
-                .setAction(action).putExtra("id", id).putExtra("url", url))
+            val intent = Intent(context, DownloadService::class.java)
+                .setAction(action).putExtra("id", id).putExtra("url", url)
+            try {
+                ContextCompat.startForegroundService(context, intent)
+            } catch (e: RuntimeException) {
+                if (Build.VERSION.SDK_INT >= 31 && e is android.app.ForegroundServiceStartNotAllowedException) {
+                    throw IllegalStateException(
+                        "Android blocked starting a background download (try bringing the app to the foreground or waiting if the 6-hour dataSync limit was reached).",
+                        e
+                    )
+                }
+                throw e
+            }
         }
     }
 }

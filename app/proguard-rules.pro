@@ -1,21 +1,22 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# Keep rules prepared for future R8 release minification.
+# Release builds currently keep isMinifyEnabled = false until a full release APK
+# device test verifies Sherpa-ONNX, Firebase AI, llama.cpp JNI, and Room under R8.
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# WebView legacy @JavascriptInterface fallback bridge
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# JNI native entry points (unmangled C symbol names)
+-keepclasseswithmembernames class com.example.chess.StockfishNative {
+    native <methods>;
+}
+-keepclasseswithmembernames class com.example.coach.LocalGgufNative {
+    native <methods>;
+}
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Sherpa-ONNX AAR JNI classes
+-keep class com.k2fsa.sherpa.onnx.** { *; }
+
+# Keep source/line numbers for readable crash reports
+-keepattributes SourceFile,LineNumberTable
