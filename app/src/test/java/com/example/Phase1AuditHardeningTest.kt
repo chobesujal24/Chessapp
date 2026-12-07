@@ -253,7 +253,8 @@ class Phase1AuditHardeningTest {
     fun openingExplorer_doesNotLabelMiddlegameAsStartingPosition() {
         val start = ChessBoardEngine.initialPosition(ChessVariant.STANDARD)
         val startRec = OpeningExplorer.recognize(emptyList(), start)
-        assertEquals("A00", startRec.eco)
+        assertNotNull(startRec)
+        assertEquals("A00", startRec!!.eco)
         assertEquals("Starting Position", startRec.name)
 
         val mid = ChessBoardEngine.fromFen(
@@ -261,7 +262,8 @@ class Phase1AuditHardeningTest {
             ChessVariant.STANDARD
         )
         val midRec = OpeningExplorer.recognize(emptyList(), mid)
-        assertEquals("—", midRec.eco)
+        assertNotNull(midRec)
+        assertEquals("—", midRec!!.eco)
         assertEquals("Custom / Middlegame", midRec.name)
 
         // Transposition from 1. c4 e6 2. d4 d5 matches Queen's Gambit Declined even with empty move list
@@ -270,7 +272,8 @@ class Phase1AuditHardeningTest {
             ChessVariant.STANDARD
         )
         val qgdRec = OpeningExplorer.recognize(emptyList(), qgd)
-        assertTrue("Expected non-blank ECO on QGD transposition, got ${qgdRec.eco}", qgdRec.eco != "—")
+        assertNotNull(qgdRec)
+        assertTrue("Expected non-blank ECO on QGD transposition, got ${qgdRec!!.eco}", qgdRec.eco != "—")
     }
 
     // -------------------------------------------------------------------------

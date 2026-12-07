@@ -1360,8 +1360,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         val immediateOpening = if (parsedImmediate != null) {
             val rec = OpeningExplorer.recognize(livePlayedUcis, parsedImmediate)
             when {
-                isNewStartPos -> "${rec.eco} · ${rec.name}"
-                rec.eco != "—" -> "${rec.eco} · ${rec.name}".also { lastLiveRecognizedOpening = it }
+                isNewStartPos && rec != null -> "${rec.eco} · ${rec.name}"
+                rec != null && rec.eco != "—" -> "${rec.eco} · ${rec.name}".also { lastLiveRecognizedOpening = it }
                 lastLiveRecognizedOpening.isNotEmpty() -> lastLiveRecognizedOpening
                 else -> ""
             }
