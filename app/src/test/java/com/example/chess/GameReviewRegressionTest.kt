@@ -86,4 +86,18 @@ class GameReviewRegressionTest {
         assertTrue(error is IllegalStateException)
         assertTrue(error!!.message!!.contains("did not return a legal move"))
     }
+    @Test fun newlyDiscoveredForcedMateIsNotIgnoredForPreviouslyTopMove() = runBlocking {
+        val game = PgnParser.parseSanMoveList(listOf("e4"))!!
+        val result = GameReviewAnalyzer.analyzeGameWithEvaluator(game, 7, {}, { pos, _ ->
+            val after = pos.toFen() == game.positions[1].toFen()
+            val pv = PvLine(rank = 1, scoreCp = 0, movesUci = listOf("e2e4"), movesSan = listOf("e4"),
+                bestMoveSpoken = "e4", pvSpoken = listOf("e4"), sourceEngine = "Test engine")
+            EngineEvaluation(fen = pos.toFen(), variant = pos.variant, depth = 10, nodesEvaluated = 10,
+                scoreCpWhite = if (after) -28970 else 0, mateIn = if (after) -3 else null,
+                pvLines = if (after) emptyList() else listOf(pv), activeEngineNames = listOf("Test engine"))
+        })
+        assertEquals(MoveQuality.BLUNDER, result.reviewedMoves.single().quality)
+        assertTrue(result.reviewedMoves.single().expectedPointsLost > 0.4)
+    }
+
 }

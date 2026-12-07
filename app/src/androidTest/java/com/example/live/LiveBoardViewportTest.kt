@@ -38,7 +38,11 @@ class LiveBoardViewportTest {
                     settings.loadWithOverviewMode = false
                     webViewClient = object : WebViewClient() {
                         override fun onPageFinished(view: WebView, url: String) {
-                            view.evaluateJavascript(AcasWebBridgeScripts.RENDERER_STABILITY_SHIM) { finished.countDown() }
+                            view.evaluateJavascript(AcasWebBridgeScripts.RENDERER_STABILITY_SHIM) {
+                                // A viewport-meta change schedules Chromium's media-query/layout pass
+                                // asynchronously; wait for it before measuring the board.
+                                view.postDelayed({ finished.countDown() }, 1000)
+                            }
                         }
                     }
                     loadDataWithBaseURL("https://$host/", """
