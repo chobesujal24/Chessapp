@@ -6,6 +6,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.lastOrNull
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
@@ -698,7 +699,7 @@ class MultiEngineCoordinator(
                 activeEngineNames = listOf("Local rules")
             )
         }
-        val snapshot = nativeStockfishClient.searchStream(pos, profile, history).lastOrNull { it.isFinal }
+        val snapshot = nativeStockfishClient.searchStream(pos, profile, history).filter { it.isFinal }.lastOrNull()
             ?: error("Stockfish 19 Full is unavailable; review was stopped.")
         val top = snapshot.pvLines.firstOrNull()
             ?: error("Stockfish did not return a review line.")
