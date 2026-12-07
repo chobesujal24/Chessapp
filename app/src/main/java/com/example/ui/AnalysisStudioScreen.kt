@@ -782,7 +782,7 @@ fun AnalysisStudioScreen(
                         }
 
                         // Premove Intelligence Strip (only when active)
-                        val freshEval = if (isEvalFresh) overlay.evaluation else null
+                        val freshEval = if (isEvalFresh) studioOverlay.evaluation else null
                         val premoveSan = freshEval?.premoveSan
                         if (settings.showPremoveArrow && !premoveSan.isNullOrBlank()) {
                             val bestSan = freshEval.pvLines.firstOrNull()?.movesSan?.firstOrNull()
