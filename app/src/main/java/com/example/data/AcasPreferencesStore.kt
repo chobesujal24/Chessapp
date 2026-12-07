@@ -276,14 +276,22 @@ data class AcasSettings(
     val showPremoveArrow: Boolean = true,
     val showOpponentMoveGuess: Boolean = true,
     val renderMoveAsSquare: Boolean = false,
+    val onlySuggestPiece: Boolean = false,
+    val movesOnDemand: Boolean = false,
     val onlyCalculateOwnTurn: Boolean = false,
     val moveDisplayDelayMs: Int = 0,
+    val concealTrigger: com.example.chess.ConcealTrigger = com.example.chess.ConcealTrigger.DOUBLE_TAP,
     val ttsAnnouncePremove: Boolean = false,
     val reverseSideMode: Boolean = false,
     val showBoardCoordinates: Boolean = true,
     val showLegalMoveDots: Boolean = true,
     val showLastMoveHighlight: Boolean = true,
     val showMoveQualityBadges: Boolean = true,
+    val showHangingPieces: Boolean = false,
+    val showOpeningBookArrows: Boolean = true,
+    val bookArrowOpacity: Float = 0.88f,
+    val openingBookPath: String = "",
+    val coachHideMoves: Boolean = false,
     val showThreatArrow: Boolean = false,
     val selectedSoundPackId: String = "wood_classic",
     val hapticFeedbackEnabled: Boolean = true,
@@ -446,14 +454,22 @@ class AcasPreferencesStore(private val context: Context) {
         val SHOW_PREMOVE = booleanPreferencesKey("show_premove_arrow")
         val SHOW_OPP_GUESS = booleanPreferencesKey("show_opponent_move_guess")
         val RENDER_AS_SQUARE = booleanPreferencesKey("render_move_as_square")
+        val ONLY_SUGGEST_PIECE = booleanPreferencesKey("only_suggest_piece")
+        val MOVES_ON_DEMAND = booleanPreferencesKey("moves_on_demand")
         val ONLY_OWN_TURN = booleanPreferencesKey("only_calculate_own_turn")
         val MOVE_DISPLAY_DELAY = intPreferencesKey("move_display_delay_ms")
+        val CONCEAL_TRIGGER = stringPreferencesKey("conceal_trigger")
         val TTS_PREMOVE = booleanPreferencesKey("tts_announce_premove")
         val REVERSE_SIDE = booleanPreferencesKey("reverse_side_mode")
         val BOARD_COORDS = booleanPreferencesKey("show_board_coordinates")
         val LEGAL_DOTS = booleanPreferencesKey("show_legal_move_dots")
         val LAST_MOVE_HL = booleanPreferencesKey("show_last_move_highlight")
         val QUALITY_BADGES = booleanPreferencesKey("show_move_quality_badges")
+        val SHOW_HANGING_PIECES = booleanPreferencesKey("show_hanging_pieces")
+        val SHOW_BOOK_ARROWS = booleanPreferencesKey("show_opening_book_arrows")
+        val BOOK_ARROW_OPACITY = floatPreferencesKey("book_arrow_opacity")
+        val OPENING_BOOK_PATH = stringPreferencesKey("opening_book_path")
+        val COACH_HIDE_MOVES = booleanPreferencesKey("coach_hide_moves")
         val THREAT_ARROW = booleanPreferencesKey("show_threat_arrow")
         val SOUND_PACK = stringPreferencesKey("sound_pack_id")
         val HAPTICS = booleanPreferencesKey("haptic_feedback_enabled")
@@ -516,14 +532,22 @@ class AcasPreferencesStore(private val context: Context) {
             showPremoveArrow = p[Keys.SHOW_PREMOVE] ?: true,
             showOpponentMoveGuess = p[Keys.SHOW_OPP_GUESS] ?: true,
             renderMoveAsSquare = p[Keys.RENDER_AS_SQUARE] ?: false,
+            onlySuggestPiece = p[Keys.ONLY_SUGGEST_PIECE] ?: false,
+            movesOnDemand = p[Keys.MOVES_ON_DEMAND] ?: false,
             onlyCalculateOwnTurn = p[Keys.ONLY_OWN_TURN] ?: false,
-            moveDisplayDelayMs = (p[Keys.MOVE_DISPLAY_DELAY] ?: 0).coerceIn(0, 1500),
+            moveDisplayDelayMs = (p[Keys.MOVE_DISPLAY_DELAY] ?: 0).coerceIn(0, 3000),
+            concealTrigger = com.example.chess.ConcealTrigger.fromId(p[Keys.CONCEAL_TRIGGER]),
             ttsAnnouncePremove = p[Keys.TTS_PREMOVE] ?: false,
             reverseSideMode = p[Keys.REVERSE_SIDE] ?: false,
             showBoardCoordinates = p[Keys.BOARD_COORDS] ?: true,
             showLegalMoveDots = p[Keys.LEGAL_DOTS] ?: true,
             showLastMoveHighlight = p[Keys.LAST_MOVE_HL] ?: true,
             showMoveQualityBadges = p[Keys.QUALITY_BADGES] ?: true,
+            showHangingPieces = p[Keys.SHOW_HANGING_PIECES] ?: false,
+            showOpeningBookArrows = p[Keys.SHOW_BOOK_ARROWS] ?: true,
+            bookArrowOpacity = (p[Keys.BOOK_ARROW_OPACITY] ?: 0.88f).coerceIn(0.25f, 1.0f),
+            openingBookPath = p[Keys.OPENING_BOOK_PATH] ?: "",
+            coachHideMoves = p[Keys.COACH_HIDE_MOVES] ?: false,
             showThreatArrow = p[Keys.THREAT_ARROW] ?: false,
             selectedSoundPackId = p[Keys.SOUND_PACK] ?: "wood_classic",
             hapticFeedbackEnabled = p[Keys.HAPTICS] ?: true,
@@ -577,8 +601,16 @@ class AcasPreferencesStore(private val context: Context) {
     suspend fun setShowPremoveArrow(enabled: Boolean) { context.acasDataStore.edit { it[Keys.SHOW_PREMOVE] = enabled } }
     suspend fun setShowOpponentMoveGuess(enabled: Boolean) { context.acasDataStore.edit { it[Keys.SHOW_OPP_GUESS] = enabled } }
     suspend fun setRenderMoveAsSquare(enabled: Boolean) { context.acasDataStore.edit { it[Keys.RENDER_AS_SQUARE] = enabled } }
+    suspend fun setOnlySuggestPiece(enabled: Boolean) { context.acasDataStore.edit { it[Keys.ONLY_SUGGEST_PIECE] = enabled } }
+    suspend fun setMovesOnDemand(enabled: Boolean) { context.acasDataStore.edit { it[Keys.MOVES_ON_DEMAND] = enabled } }
     suspend fun setOnlyCalculateOwnTurn(enabled: Boolean) { context.acasDataStore.edit { it[Keys.ONLY_OWN_TURN] = enabled } }
-    suspend fun setMoveDisplayDelayMs(delayMs: Int) { context.acasDataStore.edit { it[Keys.MOVE_DISPLAY_DELAY] = delayMs.coerceIn(0, 1500) } }
+    suspend fun setMoveDisplayDelayMs(delayMs: Int) { context.acasDataStore.edit { it[Keys.MOVE_DISPLAY_DELAY] = delayMs.coerceIn(0, 3000) } }
+    suspend fun setConcealTrigger(trigger: com.example.chess.ConcealTrigger) { context.acasDataStore.edit { it[Keys.CONCEAL_TRIGGER] = trigger.id } }
+    suspend fun setShowHangingPieces(enabled: Boolean) { context.acasDataStore.edit { it[Keys.SHOW_HANGING_PIECES] = enabled } }
+    suspend fun setShowOpeningBookArrows(enabled: Boolean) { context.acasDataStore.edit { it[Keys.SHOW_BOOK_ARROWS] = enabled } }
+    suspend fun setBookArrowOpacity(v: Float) { context.acasDataStore.edit { it[Keys.BOOK_ARROW_OPACITY] = v.coerceIn(0.25f, 1.0f) } }
+    suspend fun setOpeningBookPath(path: String) { context.acasDataStore.edit { it[Keys.OPENING_BOOK_PATH] = path.trim() } }
+    suspend fun setCoachHideMoves(enabled: Boolean) { context.acasDataStore.edit { it[Keys.COACH_HIDE_MOVES] = enabled } }
     suspend fun setTtsAnnouncePremove(enabled: Boolean) { context.acasDataStore.edit { it[Keys.TTS_PREMOVE] = enabled } }
     suspend fun setReverseSideMode(enabled: Boolean) { context.acasDataStore.edit { it[Keys.REVERSE_SIDE] = enabled } }
     suspend fun setShowBoardCoordinates(enabled: Boolean) { context.acasDataStore.edit { it[Keys.BOARD_COORDS] = enabled } }
@@ -692,8 +724,15 @@ class AcasPreferencesStore(private val context: Context) {
         obj.put("showArrowEvalLabels", s.showArrowEvalLabels)
         obj.put("showPremoveArrow", s.showPremoveArrow)
         obj.put("renderMoveAsSquare", s.renderMoveAsSquare)
+        obj.put("onlySuggestPiece", s.onlySuggestPiece)
+        obj.put("movesOnDemand", s.movesOnDemand)
         obj.put("onlyCalculateOwnTurn", s.onlyCalculateOwnTurn)
         obj.put("moveDisplayDelayMs", s.moveDisplayDelayMs)
+        obj.put("concealTrigger", s.concealTrigger.id)
+        obj.put("showHangingPieces", s.showHangingPieces)
+        obj.put("showOpeningBookArrows", s.showOpeningBookArrows)
+        obj.put("bookArrowOpacity", s.bookArrowOpacity.toDouble())
+        obj.put("coachHideMoves", s.coachHideMoves)
         obj.put("ttsAnnouncePremove", s.ttsAnnouncePremove)
         obj.put("reverseSideMode", s.reverseSideMode)
         obj.put("showBoardCoordinates", s.showBoardCoordinates)
@@ -750,8 +789,15 @@ class AcasPreferencesStore(private val context: Context) {
                 if (obj.has("showArrowEvalLabels")) prefs[Keys.ARROW_EVAL_LABELS] = obj.optBoolean("showArrowEvalLabels", true)
                 if (obj.has("showPremoveArrow")) prefs[Keys.SHOW_PREMOVE] = obj.optBoolean("showPremoveArrow", true)
                 if (obj.has("renderMoveAsSquare")) prefs[Keys.RENDER_AS_SQUARE] = obj.optBoolean("renderMoveAsSquare", false)
+                if (obj.has("onlySuggestPiece")) prefs[Keys.ONLY_SUGGEST_PIECE] = obj.optBoolean("onlySuggestPiece", false)
+                if (obj.has("movesOnDemand")) prefs[Keys.MOVES_ON_DEMAND] = obj.optBoolean("movesOnDemand", false)
                 if (obj.has("onlyCalculateOwnTurn")) prefs[Keys.ONLY_OWN_TURN] = obj.optBoolean("onlyCalculateOwnTurn", false)
-                if (obj.has("moveDisplayDelayMs")) prefs[Keys.MOVE_DISPLAY_DELAY] = obj.optInt("moveDisplayDelayMs", 0).coerceIn(0, 1500)
+                if (obj.has("moveDisplayDelayMs")) prefs[Keys.MOVE_DISPLAY_DELAY] = obj.optInt("moveDisplayDelayMs", 0).coerceIn(0, 3000)
+                if (obj.has("concealTrigger")) prefs[Keys.CONCEAL_TRIGGER] = com.example.chess.ConcealTrigger.fromId(obj.optString("concealTrigger")).id
+                if (obj.has("showHangingPieces")) prefs[Keys.SHOW_HANGING_PIECES] = obj.optBoolean("showHangingPieces", false)
+                if (obj.has("showOpeningBookArrows")) prefs[Keys.SHOW_BOOK_ARROWS] = obj.optBoolean("showOpeningBookArrows", true)
+                if (obj.has("bookArrowOpacity")) prefs[Keys.BOOK_ARROW_OPACITY] = obj.optDouble("bookArrowOpacity", 0.88).toFloat().coerceIn(0.25f, 1.0f)
+                if (obj.has("coachHideMoves")) prefs[Keys.COACH_HIDE_MOVES] = obj.optBoolean("coachHideMoves", false)
                 if (obj.has("ttsAnnouncePremove")) prefs[Keys.TTS_PREMOVE] = obj.optBoolean("ttsAnnouncePremove", false)
                 if (obj.has("reverseSideMode")) prefs[Keys.REVERSE_SIDE] = obj.optBoolean("reverseSideMode", false)
                 if (obj.has("showBoardCoordinates")) prefs[Keys.BOARD_COORDS] = obj.optBoolean("showBoardCoordinates", true)
@@ -820,6 +866,7 @@ class AcasPreferencesStore(private val context: Context) {
             o.put("threads", p.threads)
             o.put("hashMb", p.hashMb)
             o.put("moveTimeMs", p.moveTimeMs)
+            o.put("searchNodes", p.searchNodes)
             o.put("wsUrl", p.wsUrl)
             val custom = JSONObject()
             p.customUciOptions.forEach { (k, v) -> custom.put(k, v) }
@@ -919,6 +966,7 @@ class AcasPreferencesStore(private val context: Context) {
                         threads = o.optInt("threads", 2),
                         hashMb = o.optInt("hashMb", 64),
                         moveTimeMs = o.optInt("moveTimeMs", 550),
+                        searchNodes = o.optLong("searchNodes", 0L).coerceAtLeast(0L),
                         wsUrl = o.optString("wsUrl", ""),
                         customUciOptions = customMap
                     )

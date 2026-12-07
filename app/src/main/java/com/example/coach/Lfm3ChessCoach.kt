@@ -51,7 +51,11 @@ data class CoachMessage(
     val runtimeSource: String,
     val payloadJson: String? = null,
     val isUserQuery: Boolean = false,
-    val suggestedTools: List<CoachToolAction> = emptyList()
+    val suggestedTools: List<CoachToolAction> = emptyList(),
+    val highlightedSquares: List<String> = emptyList(),
+    val concepts: List<String> = emptyList(),
+    val factCheckWarning: String? = null,
+    val movesHidden: Boolean = false
 )
 
 data class CoachStreamChunk(

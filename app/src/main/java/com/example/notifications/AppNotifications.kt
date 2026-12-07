@@ -72,7 +72,8 @@ object AppNotifications {
         val pendingIntent = PendingIntent.getActivity(context, id, openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val notification = NotificationCompat.Builder(context, channelId)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setSmallIcon(com.example.R.drawable.ic_notification_logo)
+            .setColor(0xFF0F172A.toInt())
             .setContentTitle(title).setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setContentIntent(pendingIntent).setAutoCancel(true)

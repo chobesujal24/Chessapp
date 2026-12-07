@@ -1,5 +1,7 @@
 package com.example.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -18,12 +20,17 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.GridOn
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -33,24 +40,35 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.chess.ChessVariant
+import com.example.chess.ConcealTrigger
 import com.example.chess.EvalBarSource
+import com.example.chess.HintFilters
 import com.example.chess.NeuralMaiaRole
+import com.example.chess.PolyglotOpeningBook
 import com.example.data.AcasSettings
 import com.example.maia.NeuralMaiaSelection
+import com.example.viewmodel.OpeningBookUiInfo
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -71,7 +89,19 @@ fun BoardOverlaysSheet(
     onRetryMaia: () -> Unit = {},
     onToggleThreat: () -> Unit,
     onToggleHeatmap: () -> Unit,
+    onToggleHangingPieces: () -> Unit = {},
     onToggleSquares: () -> Unit,
+    onToggleOnlySuggestPiece: () -> Unit = {},
+    onToggleMovesOnDemand: () -> Unit = {},
+    onToggleOnlyOwnTurn: () -> Unit = {},
+    onToggleReverseSide: () -> Unit = {},
+    onSelectMoveDelayMs: (Int) -> Unit = {},
+    onSelectConcealTrigger: (ConcealTrigger) -> Unit = {},
+    openingBookInfo: OpeningBookUiInfo? = null,
+    onToggleBookArrows: () -> Unit = {},
+    onChangeBookArrowOpacity: (Float) -> Unit = {},
+    onImportOpeningBook: (String, ByteArray) -> Result<String> = { _, _ -> Result.failure(UnsupportedOperationException()) },
+    onClearOpeningBook: () -> Unit = {},
     onToggleGhostMode: () -> Unit,
     onToggleDynamicColor: (Boolean) -> Unit,
     onOpenImportPgnFen: () -> Unit,
@@ -254,6 +284,213 @@ fun BoardOverlaysSheet(
                             )
                         }
                     }
+                }
+            }
+
+            HorizontalDivider(color = cs.outlineVariant)
+
+            // Tier 2 (#6 & #7): Hint Filters, Concealment & Hanging Piece Markers
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Hint Filters & Tactical Markers",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = cs.onSurfaceVariant
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    FilterChip(
+                        selected = settings.showHangingPieces,
+                        onClick = onToggleHangingPieces,
+                        label = { Text("Hanging Pieces (!)") },
+                        leadingIcon = { Icon(Icons.Filled.WarningAmber, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        modifier = Modifier.testTag("overlay_hanging_pieces")
+                    )
+                    FilterChip(
+                        selected = settings.onlySuggestPiece,
+                        onClick = onToggleOnlySuggestPiece,
+                        label = { Text("Piece Only") },
+                        modifier = Modifier.testTag("overlay_only_suggest_piece")
+                    )
+                    FilterChip(
+                        selected = settings.movesOnDemand,
+                        onClick = onToggleMovesOnDemand,
+                        label = { Text("Moves On Demand") },
+                        leadingIcon = { Icon(Icons.Filled.TouchApp, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        modifier = Modifier.testTag("overlay_moves_on_demand")
+                    )
+                    FilterChip(
+                        selected = settings.onlyCalculateOwnTurn,
+                        onClick = onToggleOnlyOwnTurn,
+                        label = { Text("Own Turn Only") },
+                        modifier = Modifier.testTag("overlay_only_own_turn")
+                    )
+                    FilterChip(
+                        selected = settings.reverseSideMode,
+                        onClick = onToggleReverseSide,
+                        label = { Text("Reverse Side") },
+                        leadingIcon = { Icon(Icons.Filled.SwapHoriz, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                        modifier = Modifier.testTag("overlay_reverse_side")
+                    )
+                }
+
+                Text(
+                    text = "Move Hint Delay",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = cs.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    HintFilters.MOVE_DELAY_PRESETS_MS.forEach { (ms, label) ->
+                        FilterChip(
+                            selected = settings.moveDisplayDelayMs == ms,
+                            onClick = { onSelectMoveDelayMs(ms) },
+                            label = { Text(label) },
+                            modifier = Modifier.testTag("overlay_delay_$ms")
+                        )
+                    }
+                }
+
+                Text(
+                    text = "Conceal Assistance Gesture",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = cs.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ConcealTrigger.entries.forEach { trig ->
+                        FilterChip(
+                            selected = settings.concealTrigger == trig,
+                            onClick = { onSelectConcealTrigger(trig) },
+                            label = { Text(trig.label) },
+                            modifier = Modifier.testTag("overlay_conceal_${trig.id}")
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(color = cs.outlineVariant)
+
+            // Tier 2 (#8): External Polyglot (.bin) / Annotated (.epd) Opening Book
+            val ctx = LocalContext.current
+            var bookError by remember { mutableStateOf<String?>(null) }
+            val bookLauncher = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.OpenDocument()
+            ) { uri ->
+                if (uri == null) return@rememberLauncherForActivityResult
+                runCatching {
+                    var displayName = "opening_book.bin"
+                    ctx.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                        if (c.moveToFirst()) {
+                            val idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                            if (idx >= 0) displayName = c.getString(idx) ?: displayName
+                        }
+                    }
+                    val stream = ctx.contentResolver.openInputStream(uri) ?: error("Unable to open book file.")
+                    val bytes = stream.use { input ->
+                        val out = java.io.ByteArrayOutputStream()
+                        val buf = ByteArray(16 * 1024)
+                        var total = 0
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n <= 0) break
+                            total += n
+                            if (total > PolyglotOpeningBook.MAX_BOOK_BYTES) {
+                                error("Opening book exceeds 32 MB limit.")
+                            }
+                            out.write(buf, 0, n)
+                        }
+                        out.toByteArray()
+                    }
+                    onImportOpeningBook(displayName, bytes).getOrThrow()
+                }.fold(
+                    onSuccess = { bookError = null },
+                    onFailure = { bookError = it.message ?: "Invalid .bin / .epd file." }
+                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(Icons.Filled.MenuBook, contentDescription = null, tint = cs.primary, modifier = Modifier.size(18.dp))
+                        Text(
+                            text = "Opening Book (.bin / .epd)",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = cs.onSurfaceVariant
+                        )
+                    }
+                    FilterChip(
+                        selected = settings.showOpeningBookArrows,
+                        onClick = onToggleBookArrows,
+                        label = { Text("White Arrows") },
+                        modifier = Modifier.testTag("overlay_book_arrows")
+                    )
+                }
+                if (openingBookInfo != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = openingBookInfo.name,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${openingBookInfo.formatLabel} · ${openingBookInfo.entryCount} entries",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = cs.onSurfaceVariant
+                            )
+                        }
+                        IconButton(onClick = onClearOpeningBook, modifier = Modifier.testTag("overlay_clear_book")) {
+                            Icon(Icons.Filled.Close, contentDescription = "Unload Opening Book")
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Opacity ${(settings.bookArrowOpacity * 100).toInt()}%",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = cs.onSurfaceVariant
+                        )
+                        Slider(
+                            value = settings.bookArrowOpacity,
+                            onValueChange = onChangeBookArrowOpacity,
+                            valueRange = 0.25f..1.0f,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                OutlinedButton(
+                    onClick = { bookLauncher.launch(arrayOf("*/*")) },
+                    modifier = Modifier.fillMaxWidth().testTag("overlay_import_book")
+                ) {
+                    Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (openingBookInfo == null) "Load Polyglot .bin or .epd Book" else "Replace Opening Book")
+                }
+                if (!bookError.isNullOrBlank()) {
+                    Text(bookError!!, style = MaterialTheme.typography.bodySmall, color = cs.error)
                 }
             }
 

@@ -292,6 +292,7 @@ data class EngineProfile(
     val threads: Int = 2,
     val hashMb: Int = 64,
     val moveTimeMs: Int = 450,
+    val searchNodes: Long = 0L,
     val wsUrl: String = "",
     val customUciOptions: Map<String, String> = emptyMap()
 )

@@ -1,11 +1,60 @@
 package com.example.chess
 
-/** Depth 0 means no explicit depth limit; a time budget still applies. */
+/**
+ * UCI search command builder and custom `setoption` sanitizer.
+ * - Depth `0` means no explicit depth limit.
+ * - Nodes `0` means no explicit node limit (`go nodes N` activates when `> 0`).
+ * - A movetime cap always remains safe and bounded.
+ */
 internal object UciSearchSettings {
+    const val MIN_NODES = 1_000L
+    const val MAX_NODES = 50_000_000L
+
+    private val FORBIDDEN_OPTION_NAMES = setOf(
+        "evalfile",
+        "evalfilesmall",
+        "debug log file",
+        "syzygypath"
+    )
+
     fun depthLimit(depth: Int): Int? = if (depth <= 0) null else depth.coerceIn(1, 128)
 
-    fun goCommand(depth: Int, moveTimeMs: Int): String = buildString {
-        append("go movetime ").append(moveTimeMs.coerceIn(150, 15_000))
-        depthLimit(depth)?.let { append(" depth ").append(it) }
+    fun nodeLimit(nodes: Long): Long? = if (nodes <= 0L) null else nodes.coerceIn(MIN_NODES, MAX_NODES)
+
+    fun goCommand(depth: Int, moveTimeMs: Int, nodes: Long = 0L): String = buildString {
+        val n = nodeLimit(nodes)
+        if (n != null) {
+            append("go nodes ").append(n)
+            depthLimit(depth)?.let { append(" depth ").append(it) }
+            if (moveTimeMs > 0) {
+                append(" movetime ").append(moveTimeMs.coerceIn(150, 15_000))
+            }
+        } else {
+            append("go movetime ").append(moveTimeMs.coerceIn(150, 15_000))
+            depthLimit(depth)?.let { append(" depth ").append(it) }
+        }
+    }
+
+    /**
+     * Validates and strips control characters from a user-supplied UCI option before issuing
+     * `setoption name <k> value <v>`. Returns null if invalid or disallowed.
+     */
+    fun sanitizeCustomOption(rawName: String, rawValue: String): Pair<String, String>? {
+        val name = rawName.trim()
+        val value = rawValue.trim()
+        if (name.isEmpty() || value.isEmpty()) return null
+        if (name.length > 64 || value.length > 128) return null
+        if (name.any { it == '\r' || it == '\n' || it == '\u0000' }) return null
+        if (value.any { it == '\r' || it == '\n' || it == '\u0000' }) return null
+        if (name.contains(" value ", ignoreCase = true)) return null
+        if (name.lowercase() in FORBIDDEN_OPTION_NAMES) return null
+        return name to value
+    }
+
+    fun formatNodesPreset(nodes: Long): String = when {
+        nodes <= 0L -> "Auto"
+        nodes >= 1_000_000L -> "${nodes / 1_000_000L}M"
+        nodes >= 1_000L -> "${nodes / 1_000L}k"
+        else -> "$nodes"
     }
 }
