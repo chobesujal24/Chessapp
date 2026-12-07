@@ -15,7 +15,7 @@ for name in ("com.example.chess.StockfishDeviceTest", "com.example.maia.MaiaDevi
         raise SystemExit(f"{name} did not pass")
     print(f"Verified {name} executed and passed on the Android emulator.")
 
-for method in ("chessComWithoutViewportUsesMobileWidthAndClickableSquareBoard", "otherSitesKeepTheirOwnViewportAndBoardSizing"):
+for method in ("chessComWithoutViewportUsesMobileWidthAndClickableSquareBoard", "desktopGridDoesNotPushTheBoardOffScreen", "otherSitesKeepTheirOwnViewportAndBoardSizing"):
     selected = [case for case in cases if case.get("classname") == "com.example.live.LiveBoardViewportTest" and case.get("name") == method]
     if len(selected) != 1 or any(selected[0].find(tag) is not None for tag in ("failure", "error", "skipped")):
         raise SystemExit(f"LiveBoardViewportTest.{method} did not execute and pass under {root}")

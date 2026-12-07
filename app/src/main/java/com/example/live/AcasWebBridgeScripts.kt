@@ -151,6 +151,25 @@ object AcasWebBridgeScripts {
                       overflow-x: hidden !important;
                       overflow-y: auto !important;
                     }
+                    /* WebView can apply Chess.com's desktop grid despite a narrow
+                       visible viewport. Keep the native page, but use its mobile
+                       document flow and retain space for the top toolbar. */
+                    html.acas-portrait-board-fit body.board-layout {
+                      display: block !important;
+                      box-sizing: border-box !important;
+                      width: var(--acas-viewport-width) !important;
+                      margin: 0 !important;
+                      padding-left: 0 !important;
+                      padding-right: 0 !important;
+                      --horizontalNavHeight: 4rem !important;
+                      --verticalNavWidth: 0px !important;
+                      --gutterBoardToNav: 0px !important;
+                    }
+                    html.acas-portrait-board-fit body.board-layout .board-layout-nav {
+                      position: absolute !important;
+                      left: 0 !important;
+                      right: 0 !important;
+                    }
                     html.acas-portrait-board-fit .board-layout-main,
                     html.acas-portrait-board-fit #board-layout-main {
                       width: var(--acas-viewport-width) !important;
@@ -176,11 +195,18 @@ object AcasWebBridgeScripts {
                       min-width: 0 !important;
                       margin: 0 auto !important;
                       padding: 0 !important;
+                      /* Preserve the named board grid line while removing desktop
+                         eval/piece gutters and oversized container offsets. */
+                      grid-template-columns: [evaluation] 0px [pieces] 0px [board] var(--acas-board-size) [board-controls] 0px !important;
                       --boardWidth: var(--acas-board-size) !important;
                       --boardHeight: var(--acas-board-size) !important;
+                      --boardContainerWidth: var(--acas-board-size) !important;
+                      --boardLayoutChessboardBoardMargin: 0px !important;
                       --modifiedBoardWidth: var(--acas-board-size) !important;
                       --boardSize: var(--acas-board-size) !important;
                     }
+                    html.acas-portrait-board-fit .board-layout-chessboard > .board,
+                    html.acas-portrait-board-fit #board-layout-chessboard > .board,
                     html.acas-portrait-board-fit .board-layout-chessboard wc-chess-board,
                     html.acas-portrait-board-fit .board-layout-chessboard chess-board,
                     html.acas-portrait-board-fit #board-layout-chessboard wc-chess-board,
