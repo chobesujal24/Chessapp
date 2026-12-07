@@ -420,7 +420,7 @@ fun GameReviewWorkspace(
                 }
                 SegmentedTickProgressBar(
                     progress = reviewState.progressFraction,
-                    label = "Stockfish MultiPV 2 · ${reviewState.speedPreset.detailLabel}",
+                    label = "Stockfish MultiPV 2 · ${reviewState.speedPreset.detail}",
                     activeColor = cs.primary
                 )
             }
@@ -466,7 +466,7 @@ fun GameReviewWorkspace(
                                         onReanalyzeWithPreset(preset)
                                     }
                                 },
-                                label = { Text("${preset.label} (${preset.detailLabel})") },
+                                label = { Text("${preset.label} (${preset.detail})") },
                                 modifier = Modifier.testTag("review_preset_bar_${preset.name.lowercase()}")
                             )
                         }
@@ -1412,7 +1412,7 @@ private fun GameReviewEmptyState(
                         FilterChip(
                             selected = selectedPreset == preset,
                             onClick = { onSelectSpeedPreset(preset) },
-                            label = { Text("${preset.label} · ${preset.detailLabel}") },
+                            label = { Text("${preset.label} · ${preset.detail}") },
                             modifier = Modifier.testTag("empty_review_preset_${preset.name.lowercase()}")
                         )
                     }

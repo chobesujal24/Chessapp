@@ -316,10 +316,10 @@ class Tier1FeaturesTest {
     fun gameReviewSpeedPresetsAndEtaFormatting() = runBlocking {
         assertEquals(GameReviewSpeedPreset.BALANCED, GameReviewSpeedPreset.fromStored("unknown"))
         assertEquals(GameReviewSpeedPreset.FAST, GameReviewSpeedPreset.fromStored("FAST"))
-        assertEquals(400L, GameReviewSpeedPreset.FAST.moveTimeMs)
-        assertEquals(1500L, GameReviewSpeedPreset.BALANCED.moveTimeMs)
-        assertEquals(5000L, GameReviewSpeedPreset.THOROUGH.moveTimeMs)
-        assertEquals(15000L, GameReviewSpeedPreset.DEEP.moveTimeMs)
+        assertEquals(400, GameReviewSpeedPreset.FAST.moveTimeMs)
+        assertEquals(1500, GameReviewSpeedPreset.BALANCED.moveTimeMs)
+        assertEquals(5000, GameReviewSpeedPreset.THOROUGH.moveTimeMs)
+        assertEquals(15000, GameReviewSpeedPreset.DEEP.moveTimeMs)
 
         assertEquals("", GameReviewAnalyzer.formatEta(null))
         assertEquals("Finishing…", GameReviewAnalyzer.formatEta(0))

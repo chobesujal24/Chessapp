@@ -476,7 +476,7 @@ fun AnalysisStudioScreen(
                                 onReanalyzeWithPreset = { viewModel.reanalyzeCurrentGameReview(it) },
                                 onPlayFromPosition = { pos ->
                                     viewModel.playFromPosition(
-                                        position = pos,
+                                        pos = pos,
                                         playerWhite = pos.sideToMove == PieceColor.WHITE,
                                         preferNeuralMaia = neuralMaiaSelection.isSelected
                                     )
@@ -1294,7 +1294,7 @@ fun AnalysisStudioScreen(
             },
             onPlayFromPosition = { pos ->
                 viewModel.playFromPosition(
-                    position = pos,
+                    pos = pos,
                     playerWhite = pos.sideToMove == PieceColor.WHITE,
                     preferNeuralMaia = neuralMaiaSelection.isSelected
                 )
@@ -1326,7 +1326,7 @@ fun AnalysisStudioScreen(
             onOpenBoardEditor = { showBoardEditor = true },
             onPlayFromHere = {
                 viewModel.playFromPosition(
-                    position = studio.position,
+                    pos = studio.position,
                     playerWhite = studio.position.sideToMove == PieceColor.WHITE,
                     preferNeuralMaia = neuralMaiaSelection.isSelected
                 )
@@ -1599,8 +1599,8 @@ private fun PlayMatchControlCard(
                 studio.whiteClockMs != null &&
                 studio.blackClockMs != null
             ) {
-                val whiteActive = !studio.gameStatus.isGameOver && studio.position.sideToMove == PieceColor.WHITE
-                val blackActive = !studio.gameStatus.isGameOver && studio.position.sideToMove == PieceColor.BLACK
+                val whiteActive = !studio.gameStatus.isOver && studio.position.sideToMove == PieceColor.WHITE
+                val blackActive = !studio.gameStatus.isOver && studio.position.sideToMove == PieceColor.BLACK
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
