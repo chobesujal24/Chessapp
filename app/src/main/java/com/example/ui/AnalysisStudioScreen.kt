@@ -20,6 +20,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -97,6 +98,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
@@ -534,7 +536,23 @@ fun AnalysisStudioScreen(
                             settings.evalBarSource == EvalBarSource.MAIA_WIN_PROB
                         val maiaWinProb = if (useMaiaBar && isEvalFresh) studio.evaluation?.maiaWinProbWhite else null
                         val stockfishBarFresh = studio.barEvaluation?.let { it.fen == currentFen && it.variant == studio.position.variant } == true
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.pointerInput(settings.concealTrigger) {
+                                detectTapGestures(
+                                    onDoubleTap = {
+                                        if (settings.concealTrigger == com.example.chess.ConcealTrigger.DOUBLE_TAP) {
+                                            viewModel.toggleConcealAssistance()
+                                        }
+                                    },
+                                    onLongPress = {
+                                        if (settings.concealTrigger == com.example.chess.ConcealTrigger.LONG_PRESS) {
+                                            viewModel.toggleConcealAssistance()
+                                        }
+                                    }
+                                )
+                            }
+                        ) {
                             MaterialEvalBar(
                                 scoreCpWhite = studio.barEvaluation?.scoreCpWhite ?: 0,
                                 mateIn = studio.barEvaluation?.mateIn,
@@ -542,6 +560,49 @@ fun AnalysisStudioScreen(
                                 maxPawnsScale = settings.engineBoardTweaks.evalBarMaxPawns,
                                 winProbWhite = maiaWinProb
                             )
+                            if (assistanceConcealed) {
+                                Surface(
+                                    onClick = { viewModel.setAssistanceConcealed(false) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = cs.secondaryContainer,
+                                    border = BorderStroke(1.dp, cs.outlineVariant),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("studio_reveal_concealed_pill")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(
+                                                Icons.Filled.VisibilityOff,
+                                                contentDescription = null,
+                                                tint = cs.onSecondaryContainer,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = "Hints concealed — tap to reveal",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = cs.onSecondaryContainer
+                                            )
+                                        }
+                                        Icon(
+                                            Icons.Filled.Visibility,
+                                            contentDescription = "Reveal hints",
+                                            tint = cs.onSecondaryContainer,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -836,13 +897,14 @@ fun AnalysisStudioScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
+                                val cardEval = if (!settings.onlySuggestPiece) freshEval else null
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    val isMaiaPrimary = isEvalFresh && studio.evaluation?.isMaiaPrimary == true
-                                    val isFusionBlended = isEvalFresh && studio.evaluation?.isFusionBlended == true
+                                    val isMaiaPrimary = cardEval?.isMaiaPrimary == true
+                                    val isFusionBlended = cardEval?.isFusionBlended == true
                                     Text(
                                         text = when {
                                             isMaiaPrimary -> "Maia Policy Moves"
@@ -863,7 +925,9 @@ fun AnalysisStudioScreen(
                                             .widthIn(max = 200.dp)
                                             .horizontalScroll(rememberScrollState())
                                     ) {
-                                        val maiaWin = if (isEvalFresh) studio.evaluation?.maiaWinProbWhite else null
+                                        val maiaWin = if (!assistanceConcealed && !studioOverlay.delayPending && isEvalFresh) {
+                                            studio.evaluation?.maiaWinProbWhite
+                                        } else null
                                         if (maiaWin != null && settings.evalBarSource != EvalBarSource.MAIA_WIN_PROB) {
                                             Surface(
                                                 shape = RoundedCornerShape(8.dp),
@@ -879,12 +943,12 @@ fun AnalysisStudioScreen(
                                                 )
                                             }
                                         }
-                                        val maiaSan = if (isEvalFresh && !isMaiaPrimary && settings.showMaiaArrow) {
-                                            studio.evaluation?.maiaPredictionSan
+                                        val maiaSan = if (cardEval != null && !isMaiaPrimary && settings.showMaiaArrow) {
+                                            cardEval.maiaPredictionSan
                                         } else null
                                         if (!maiaSan.isNullOrBlank()) {
-                                            val confText = formatMaiaBadge(studio.evaluation?.maiaConfidence ?: 0f)
-                                            val prefix = if (studio.evaluation?.maiaPredictsCurrent == true) "Maia" else "Maia opp"
+                                            val confText = formatMaiaBadge(cardEval?.maiaConfidence ?: 0f)
+                                            val prefix = if (cardEval?.maiaPredictsCurrent == true) "Maia" else "Maia opp"
                                             Surface(
                                                 shape = RoundedCornerShape(8.dp),
                                                 color = cs.secondaryContainer
@@ -899,8 +963,8 @@ fun AnalysisStudioScreen(
                                                 )
                                             }
                                         } else {
-                                            val oppSan = if (isEvalFresh && settings.showOpponentMoveGuess) {
-                                                studio.evaluation?.opponentReplySan
+                                            val oppSan = if (cardEval != null && settings.showOpponentMoveGuess) {
+                                                cardEval.opponentReplySan
                                             } else null
                                             if (!oppSan.isNullOrBlank()) {
                                                 Surface(
@@ -921,14 +985,14 @@ fun AnalysisStudioScreen(
                                     }
                                 }
 
-                                val lines = if (isEvalFresh) studio.evaluation?.pvLines.orEmpty() else emptyList()
+                                val lines = cardEval?.pvLines.orEmpty()
                                 if (lines.isNotEmpty()) {
                                     Text(
-                                        text = "Analysis: ${studio.evaluation?.activeEngineNames?.joinToString().orEmpty()} · " +
+                                        text = "Analysis: ${cardEval?.activeEngineNames?.joinToString().orEmpty()} · " +
                                             when {
-                                                studio.evaluation?.isMaiaPrimary == true -> "neural policy"
-                                                studio.evaluation?.isFusionBlended == true -> "fusion (±${String.format(java.util.Locale.US, "%.2f", settings.fusionMaxCpLoss / 100.0)}) · depth ${studio.evaluation?.depth}"
-                                                else -> "depth ${studio.evaluation?.depth}"
+                                                cardEval?.isMaiaPrimary == true -> "neural policy"
+                                                cardEval?.isFusionBlended == true -> "fusion (±${String.format(java.util.Locale.US, "%.2f", settings.fusionMaxCpLoss / 100.0)}) · depth ${cardEval.depth}"
+                                                else -> "depth ${cardEval?.depth}"
                                             } +
                                             if (!studio.position.externalStateComplete) " · incomplete variant state" else "",
                                         style = MaterialTheme.typography.labelSmall,
@@ -939,6 +1003,11 @@ fun AnalysisStudioScreen(
                                     val gameResult = studio.gameResultText
                                     val maiaErr = studio.maiaStatusLine
                                     val emptyText = when {
+                                        assistanceConcealed -> "Hints concealed — tap Reveal above to show lines"
+                                        studioOverlay.delayPending -> "Delaying hint reveal…"
+                                        settings.onlySuggestPiece -> "Piece-only hints active (full lines hidden)"
+                                        settings.movesOnDemand && studio.selectedSquare == null -> "Tap a piece on the board to view its lines"
+                                        settings.onlyCalculateOwnTurn && isEvalFresh && freshEval == null -> "Hints paused on opponent's turn"
                                         !gameResult.isNullOrBlank() -> gameResult
                                         studio.isEvaluating -> "Calculating lines…"
                                         !maiaErr.isNullOrBlank() -> maiaErr
@@ -1404,6 +1473,8 @@ fun AnalysisStudioScreen(
             onToggleReverseSide = { viewModel.setReverseSideMode(!settings.reverseSideMode) },
             onSelectMoveDelayMs = { viewModel.setMoveDisplayDelayMs(it) },
             onSelectConcealTrigger = { viewModel.setConcealTrigger(it) },
+            assistanceConcealed = assistanceConcealed,
+            onToggleConcealAssistance = { viewModel.toggleConcealAssistance() },
             openingBookInfo = openingBookInfo,
             onToggleBookArrows = { viewModel.setShowOpeningBookArrows(!settings.showOpeningBookArrows) },
             onChangeBookArrowOpacity = { viewModel.setBookArrowOpacity(it) },
@@ -1857,7 +1928,8 @@ private fun PlayMatchControlCard(
 private data class StudioOverlay(
     val evaluation: com.example.chess.EngineEvaluation?,
     val bookMoves: List<com.example.chess.BookMoveEntry>,
-    val hangingMarkers: List<com.example.chess.HangingPieceMarker>
+    val hangingMarkers: List<com.example.chess.HangingPieceMarker>,
+    val delayPending: Boolean = false
 )
 
 /** Shared overlay state prevents fullscreen and normal Studio from diverging. */
@@ -1910,7 +1982,7 @@ private fun rememberStudioOverlay(
         if (concealed || !settings.showHangingPieces) emptyList()
         else com.example.chess.BoardTacticalAnalyzer.findHangingPieces(studio.position, playerColor)
     }
-    return StudioOverlay(filtered, bookMoves, hangingMarkers)
+    return StudioOverlay(filtered, bookMoves, hangingMarkers, pending)
 }
 
 @Composable
@@ -1944,7 +2016,22 @@ private fun FullscreenStudioBoard(
                 shape = RoundedCornerShape(14.dp),
                 color = cs.surfaceContainerLow,
                 border = BorderStroke(1.dp, cs.outlineVariant),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .pointerInput(settings.concealTrigger) {
+                        detectTapGestures(
+                            onDoubleTap = {
+                                if (settings.concealTrigger == com.example.chess.ConcealTrigger.DOUBLE_TAP) {
+                                    viewModel.toggleConcealAssistance()
+                                }
+                            },
+                            onLongPress = {
+                                if (settings.concealTrigger == com.example.chess.ConcealTrigger.LONG_PRESS) {
+                                    viewModel.toggleConcealAssistance()
+                                }
+                            }
+                        )
+                    }
             ) {
                 Row(
                     modifier = Modifier
@@ -1968,6 +2055,7 @@ private fun FullscreenStudioBoard(
                         }
                         val fsSubtitleMove = when {
                             assistanceConcealed -> "Assistance concealed"
+                            overlay.delayPending -> "Delaying hints…"
                             settings.ghostMode -> "${locale.ghostMode} active"
                             settings.onlySuggestPiece -> "Piece-only hints"
                             isFsMaiaPrimary && topPv != null ->
@@ -1993,6 +2081,14 @@ private fun FullscreenStudioBoard(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                    }
+                    if (assistanceConcealed) {
+                        IconButton(
+                            onClick = { viewModel.setAssistanceConcealed(false) },
+                            modifier = Modifier.testTag("studio_fullscreen_reveal_concealed")
+                        ) {
+                            Icon(Icons.Filled.Visibility, contentDescription = "Reveal Concealed Hints", tint = cs.primary)
+                        }
                     }
                     IconButton(onClick = { viewModel.playRecommendedTopMove() }) {
                         Icon(Icons.Filled.PlayArrow, contentDescription = "Play Best Move", tint = cs.primary)

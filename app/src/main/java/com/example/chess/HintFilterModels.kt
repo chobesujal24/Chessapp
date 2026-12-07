@@ -88,4 +88,22 @@ object HintFilters {
     /** Returns the same position with its side-to-move flipped (and en passant cleared for legality). */
     fun flipSideToMove(pos: ChessPosition): ChessPosition =
         pos.copy(sideToMove = pos.sideToMove.opposite(), enPassantSquare = null)
+
+    /**
+     * Flips [pos]'s side-to-move only when the resulting position is legal to evaluate
+     * (never leaves the new non-moving side's king in check, preventing Stockfish JNI aborts).
+     * Returns `null` if flipping would create an illegal position.
+     */
+    fun flipSideToMoveSafely(pos: ChessPosition): ChessPosition? {
+        if (pos.variant != ChessVariant.ANTICHESS &&
+            ChessBoardEngine.isKingInCheck(pos, pos.sideToMove)
+        ) {
+            return null
+        }
+        val flipped = flipSideToMove(pos)
+        if (pos.variant == ChessVariant.STANDARD || pos.variant == ChessVariant.CHESS960) {
+            if (!FenValidation.isSafeForStockfish(flipped)) return null
+        }
+        return flipped
+    }
 }

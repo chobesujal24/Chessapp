@@ -41,12 +41,14 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -70,7 +72,10 @@ import com.example.chess.PolyglotOpeningBook
 import com.example.data.AcasSettings
 import com.example.maia.NeuralMaiaSelection
 import com.example.viewmodel.OpeningBookUiInfo
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -101,6 +106,8 @@ fun BoardOverlaysSheet(
     onToggleReverseSide: () -> Unit = {},
     onSelectMoveDelayMs: (Int) -> Unit = {},
     onSelectConcealTrigger: (ConcealTrigger) -> Unit = {},
+    assistanceConcealed: Boolean = false,
+    onToggleConcealAssistance: () -> Unit = {},
     openingBookInfo: OpeningBookUiInfo? = null,
     onToggleBookArrows: () -> Unit = {},
     onChangeBookArrowOpacity: (Float) -> Unit = {},
@@ -361,11 +368,30 @@ fun BoardOverlaysSheet(
                     }
                 }
 
-                Text(
-                    text = "Conceal Assistance Gesture",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = cs.onSurfaceVariant
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Conceal Assistance Gesture",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = cs.onSurfaceVariant
+                    )
+                    FilterChip(
+                        selected = assistanceConcealed,
+                        onClick = onToggleConcealAssistance,
+                        label = { Text(if (assistanceConcealed) "Reveal Hints" else "Conceal Now") },
+                        leadingIcon = {
+                            Icon(
+                                if (assistanceConcealed) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        },
+                        modifier = Modifier.testTag("overlay_conceal_now")
+                    )
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -389,48 +415,91 @@ fun BoardOverlaysSheet(
             val ctx = LocalContext.current
             var bookError by remember { mutableStateOf<String?>(null) }
             var bookImporting by remember { mutableStateOf(false) }
+            var bookImportJob by remember { mutableStateOf<Job?>(null) }
             val bookScope = rememberCoroutineScope()
             val bookLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.OpenDocument()
             ) { uri ->
                 if (uri == null) return@rememberLauncherForActivityResult
-                bookScope.launch {
-                  bookImporting = true
-                  val result = withContext(Dispatchers.IO) { runCatching {
-                    var displayName = "opening_book.bin"
-                    ctx.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-                        if (c.moveToFirst()) {
-                            val idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
-                            if (idx >= 0) displayName = c.getString(idx) ?: displayName
-                        }
-                    }
-                    val stream = ctx.contentResolver.openInputStream(uri) ?: error("Unable to open book file.")
-                    val bytes = stream.use { input ->
-                        val out = java.io.ByteArrayOutputStream()
-                        val buf = ByteArray(16 * 1024)
-                        var total = 0
-                        while (true) {
-                            val n = input.read(buf)
-                            if (n <= 0) break
-                            total += n
-                            if (total > PolyglotOpeningBook.MAX_BOOK_BYTES) {
-                                error("Opening book exceeds 32 MB limit.")
+                bookImportJob?.cancel()
+                bookImportJob = bookScope.launch {
+                    bookImporting = true
+                    bookError = null
+                    try {
+                        val result = withContext(Dispatchers.IO) {
+                            runCatching {
+                                ensureActive()
+                                var displayName = "opening_book.bin"
+                                ctx.contentResolver.query(
+                                    uri,
+                                    arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                                    null,
+                                    null,
+                                    null
+                                )?.use { c ->
+                                    if (c.moveToFirst()) {
+                                        val idx = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME)
+                                        if (idx >= 0) displayName = c.getString(idx) ?: displayName
+                                    }
+                                }
+                                val stream = ctx.contentResolver.openInputStream(uri) ?: error("Unable to open book file.")
+                                val bytes = stream.use { input ->
+                                    val out = java.io.ByteArrayOutputStream()
+                                    val buf = ByteArray(16 * 1024)
+                                    var total = 0
+                                    while (true) {
+                                        ensureActive()
+                                        val n = input.read(buf)
+                                        if (n <= 0) break
+                                        total += n
+                                        if (total > PolyglotOpeningBook.MAX_BOOK_BYTES) {
+                                            error("Opening book exceeds 32 MB limit.")
+                                        }
+                                        out.write(buf, 0, n)
+                                    }
+                                    out.toByteArray()
+                                }
+                                ensureActive()
+                                onImportOpeningBook(displayName, bytes).getOrThrow()
                             }
-                            out.write(buf, 0, n)
                         }
-                        out.toByteArray()
+                        val err = result.exceptionOrNull()
+                        if (err is CancellationException) throw err
+                        result.fold(
+                            onSuccess = { bookError = null },
+                            onFailure = { bookError = it.message ?: "Invalid .bin / .epd file." }
+                        )
+                    } catch (_: CancellationException) {
+                        bookError = "Opening book import cancelled."
+                    } finally {
+                        bookImporting = false
+                        bookImportJob = null
                     }
-                    onImportOpeningBook(displayName, bytes).getOrThrow()
-                  } }
-                  bookImporting = false
-                  result.fold(
-                    onSuccess = { bookError = null },
-                    onFailure = { bookError = it.message ?: "Invalid .bin / .epd file." }
-                  )
                 }
             }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (bookImporting) Text("Loading opening book…", style = MaterialTheme.typography.bodySmall)
+                if (bookImporting) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                "Loading & indexing opening book…",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onSurfaceVariant
+                            )
+                            TextButton(
+                                onClick = { bookImportJob?.cancel() },
+                                modifier = Modifier.testTag("overlay_cancel_book_import")
+                            ) {
+                                Text("Cancel")
+                            }
+                        }
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,

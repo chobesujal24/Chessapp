@@ -16,9 +16,20 @@ import com.example.chess.Square
 object CoachIntelligence {
 
     private val BRACKET_SQ_REGEX = Regex("""\[([a-h][1-8])\]""")
-    private val SAN_MOVE_REGEX = Regex("""(?<![A-Za-z0-9])(O-O-O|O-O|[KQRBN][a-h]?[1-8]?x?[a-h][1-8](?:=[QRBN])?[+#]?|[a-h]x[a-h][1-8](?:=[QRBN])?[+#]?|[a-h][1-8](?:=[QRBN])?[+#]?)(?![A-Za-z0-9])""")
+    private val SAN_MOVE_REGEX = Regex("""(?<![A-Za-z0-9-])(O-O-O|O-O|0-0-0|0-0|[KQRBN][a-h]?[1-8]?x?[a-h][1-8](?:=[QRBN])?[+#]?|[a-h]x[a-h][1-8](?:=[QRBN])?[+#]?|[a-h][18]=[QRBN][+#]?|[a-h][1-8](?:=[QRBN])?[+#]?)(?![A-Za-z0-9-])""")
+    private val EXPLICIT_SAN_REDACT_REGEX = Regex("""(?<![A-Za-z0-9-])(O-O-O|O-O|0-0-0|0-0|[KQRBN][a-h]?[1-8]?x?[a-h][1-8](?:=[QRBN])?[+#!?]*|[a-h]x[a-h][1-8](?:=[QRBN])?[+#!?]*|[a-h][18]=[QRBN][+#!?]*)(?![A-Za-z0-9-])""")
+    private val CONTEXTUAL_PAWN_MOVE_REGEX = Regex("""(\b(?i:play|try|push|advance|move|recommend(?:s|ed)?|consider|best\s+move\s+is|prefer|choose)\s+|(?<![A-Za-z0-9])\d+\.(?:\.\.)?\s*)([a-h][1-8][+#!?]*)(?![A-Za-z0-9=-])""")
+    private val PLAIN_ENGLISH_MOVE_REGEX = Regex("""\b(?i:king|queen|rook|bishop|knight|pawn)\s+(?i:to|takes|captures|x)\s+[a-h][1-8](?![A-Za-z0-9-])""")
     private val UCI_MOVE_REGEX = Regex("""(?<![A-Za-z0-9])([a-h][1-8][a-h][1-8][qrbn]?)(?![A-Za-z0-9])""")
     private val DEST_SQ_REGEX = Regex("""([a-h][1-8])""")
+    private val REC_EXPLICIT_SAN_REGEX = Regex("""\b(?i:play|try|best\s+move\s+is|recommend(?:s|ed)?|consider)\s+(O-O-O|O-O|0-0-0|0-0|[KQRBN][a-h]?[1-8]?x?[a-h][1-8](?:=[QRBN])?[+#]?|[a-h]x[a-h][1-8](?:=[QRBN])?[+#]?|[a-h][18]=[QRBN][+#]?)(?![A-Za-z0-9=-])""")
+    private val REC_PAWN_PUSH_REGEX = Regex("""\b(?i:play|try|best\s+move\s+is|recommend(?:s|ed)?)\s+([a-h][1-8][+#]?)(?![A-Za-z0-9=-])""")
+    private val REC_UCI_REGEX = Regex("""\b(?i:play|try|best\s+move\s+is|recommend(?:s|ed)?|consider)\s+([a-h][1-8][a-h][1-8][qrbn]?)(?![A-Za-z0-9-])""")
+    private val WHITE_WINNING_REGEX = Regex("""\bwhite is (?:completely |clearly )?winning\b""", RegexOption.IGNORE_CASE)
+    private val BLACK_WINNING_REGEX = Regex("""\bblack is (?:completely |clearly )?winning\b""", RegexOption.IGNORE_CASE)
+    private val WHITE_MATE_REGEX = Regex("""\b(?:white\s+(?:has|gets|forces|delivers)\s+(?:a\s+)?forced\s+(?:check)?mate|forced\s+(?:check)?mate(?:\s+in\s+\d+)?\s+for\s+white)\b""", RegexOption.IGNORE_CASE)
+    private val BLACK_MATE_REGEX = Regex("""\b(?:black\s+(?:has|gets|forces|delivers)\s+(?:a\s+)?forced\s+(?:check)?mate|forced\s+(?:check)?mate(?:\s+in\s+\d+)?\s+for\s+black)\b""", RegexOption.IGNORE_CASE)
+    private val FORCED_MATE_IN_N_REGEX = Regex("""\bforced\s+(?:check)?mate\s+in\s+\d+\b""", RegexOption.IGNORE_CASE)
 
     private val CONCEPT_RULES: List<Pair<String, Regex>> = listOf(
         "Pin" to Regex("""\b(pin|pinned|pinning)\b""", RegexOption.IGNORE_CASE),
@@ -53,7 +64,7 @@ object CoachIntelligence {
         }
         SAN_MOVE_REGEX.findAll(text).forEach { m ->
             val tok = m.groupValues[1]
-            if (tok == "O-O" || tok == "O-O-O") return@forEach
+            if (tok == "O-O" || tok == "O-O-O" || tok == "0-0" || tok == "0-0-0") return@forEach
             // Skip plain coordinate like "a1" ONLY when lowercase standalone looks fine (chess context is safe)
             val sqs = DEST_SQ_REGEX.findAll(tok).map { it.groupValues[1] }.toList()
             val dest = sqs.lastOrNull() ?: return@forEach
@@ -82,20 +93,34 @@ object CoachIntelligence {
 
     /**
      * Post-processes a coach reply when Ask-Only / Move-Hiding mode is enabled so neither
-     * remote LLMs nor offline fallback templates accidentally spoil the exact best move.
+     * remote LLMs nor offline fallback templates accidentally spoil exact best or candidate moves,
+     * while keeping descriptive square discussions (e.g. "outpost on e5", "pin on d6") intact.
      */
     fun redactExactMoves(text: String, bestMoveSan: String?, bestMoveUci: String?): String {
         var out = text
         val cleanSan = bestMoveSan?.trim()?.trimEnd('+', '#', '!', '?').orEmpty()
         if (cleanSan.length >= 2) {
-            val escaped = Regex.escape(cleanSan)
-            out = out.replace(Regex("(?<![A-Za-z0-9])$escaped[+#!?]*(?![A-Za-z0-9])"), "[best move hidden]")
+            val forms = buildList {
+                add(cleanSan)
+                if (cleanSan == "O-O") add("0-0")
+                if (cleanSan == "O-O-O") add("0-0-0")
+            }
+            for (form in forms) {
+                val escaped = Regex.escape(form)
+                out = out.replace(Regex("(?<![A-Za-z0-9-])$escaped[+#!?]*(?![A-Za-z0-9=-])"), "[best move hidden]")
+            }
         }
         val cleanUci = bestMoveUci?.trim().orEmpty()
         if (cleanUci.length >= 4) {
-            out = out.replace(Regex("(?<![A-Za-z0-9])${Regex.escape(cleanUci)}(?![A-Za-z0-9])", RegexOption.IGNORE_CASE), "[best move hidden]")
+            out = out.replace(
+                Regex("(?<![A-Za-z0-9])${Regex.escape(cleanUci)}(?![A-Za-z0-9])", RegexOption.IGNORE_CASE),
+                "[best move hidden]"
+            )
         }
         out = UCI_MOVE_REGEX.replace(out, "[move hidden]")
+        out = EXPLICIT_SAN_REDACT_REGEX.replace(out, "[move hidden]")
+        out = CONTEXTUAL_PAWN_MOVE_REGEX.replace(out) { m -> "${m.groupValues[1]}[move hidden]" }
+        out = PLAIN_ENGLISH_MOVE_REGEX.replace(out, "[move hidden]")
         return out
     }
 
@@ -111,14 +136,20 @@ object CoachIntelligence {
         if (text.isBlank() || pos == null) return null
         val notes = mutableListOf<String>()
 
-        // 1. Check explicitly recommended SAN moves ("play Nf3", "try Bb5", "best move is Qd4")
-        val recRegex = Regex("""\b(?:play|try|best move is|recommend(?:s|ed)?|consider)\s+(O-O-O|O-O|[KQRBN][a-h]?[1-8]?x?[a-h][1-8](?:=[QRBN])?[+#]?|[a-h]x[a-h][1-8](?:=[QRBN])?[+#]?)\b""")
-        val legalSans = ChessBoardEngine.generateLegalMoves(pos)
+        // 1. Check explicitly recommended SAN & UCI moves (including promotions, castling, check/mate suffixes)
+        val legalMoves = ChessBoardEngine.generateLegalMoves(pos)
+        val legalSans = legalMoves
             .map { normalizeSan(ChessBoardEngine.moveToSan(pos, it)) }
             .toSet()
-        val illegalRecommended = recRegex.findAll(text)
+        val legalUcis = legalMoves.map { it.uci.lowercase() }.toSet()
+
+        val illegalSan = (REC_EXPLICIT_SAN_REGEX.findAll(text) + REC_PAWN_PUSH_REGEX.findAll(text))
             .map { it.groupValues[1] }
             .filter { normalizeSan(it) !in legalSans }
+        val illegalUci = REC_UCI_REGEX.findAll(text)
+            .map { it.groupValues[1] }
+            .filter { it.lowercase() !in legalUcis }
+        val illegalRecommended = (illegalSan + illegalUci)
             .distinct()
             .take(2)
             .toList()
@@ -126,19 +157,33 @@ object CoachIntelligence {
             notes.add("Illegal in current position: ${illegalRecommended.joinToString(", ")}")
         }
 
-        // 2. Check decisive advantage claim contradictions against Stockfish eval
+        // 2. Check decisive advantage & forced-mate direction contradictions against Stockfish eval
         if (eval != null && !eval.isMaiaPrimary && eval.depth > 0) {
             val cpW = eval.scoreCpWhite
-            val claimsWhiteWinning = Regex("""\bwhite is (?:completely |clearly )?winning\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)
-            val claimsBlackWinning = Regex("""\bblack is (?:completely |clearly )?winning\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)
-            if (claimsWhiteWinning && cpW <= -250 && (eval.mateIn == null || eval.mateIn < 0)) {
-                notes.add("Engine disagrees: Black is ahead (${eval.pvLines.firstOrNull()?.formattedScore ?: ""})")
-            } else if (claimsBlackWinning && cpW >= 250 && (eval.mateIn == null || eval.mateIn > 0)) {
-                notes.add("Engine disagrees: White is ahead (${eval.pvLines.firstOrNull()?.formattedScore ?: ""})")
+            val mate = eval.mateIn
+            val whiteHasMate = mate != null && (mate > 0 || (mate == 0 && cpW > 0))
+            val blackHasMate = mate != null && (mate < 0 || (mate == 0 && cpW < 0))
+            val scoreSuffix = eval.pvLines.firstOrNull()?.formattedScore
+                ?.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+
+            val claimsWhiteWinning = WHITE_WINNING_REGEX.containsMatchIn(text)
+            val claimsBlackWinning = BLACK_WINNING_REGEX.containsMatchIn(text)
+            if (claimsWhiteWinning && (blackHasMate || (cpW <= -250 && !whiteHasMate))) {
+                notes.add("Engine disagrees: Black is ahead$scoreSuffix")
+            } else if (claimsBlackWinning && (whiteHasMate || (cpW >= 250 && !blackHasMate))) {
+                notes.add("Engine disagrees: White is ahead$scoreSuffix")
             }
-            val claimsForcedMate = Regex("""\bforced (?:check)?mate in \d+\b""", RegexOption.IGNORE_CASE).containsMatchIn(text)
-            if (claimsForcedMate && eval.mateIn == null) {
-                notes.add("Engine sees no forced mate at depth ${eval.depth}")
+
+            val claimsWhiteMate = WHITE_MATE_REGEX.containsMatchIn(text)
+            val claimsBlackMate = BLACK_MATE_REGEX.containsMatchIn(text)
+            val claimsForcedMateInN = FORCED_MATE_IN_N_REGEX.containsMatchIn(text)
+            when {
+                claimsWhiteMate && blackHasMate ->
+                    notes.add("Engine disagrees: Black has the forced mate$scoreSuffix")
+                claimsBlackMate && whiteHasMate ->
+                    notes.add("Engine disagrees: White has the forced mate$scoreSuffix")
+                (claimsWhiteMate || claimsBlackMate || claimsForcedMateInN) && mate == null ->
+                    notes.add("Engine sees no forced mate at depth ${eval.depth}")
             }
         }
 

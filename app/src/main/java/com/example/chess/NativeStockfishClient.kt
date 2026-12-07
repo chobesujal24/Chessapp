@@ -45,7 +45,7 @@ internal class NativeStockfishClient(private val context: Context?) {
                     val buffer = ByteArray(64 * 1024)
                     while (true) { if (cancelled.get()) return false; val n = input.read(buffer); if (n < 0) break; digest.update(buffer, 0, n) }
                 }
-                return digest.digest().joinToString("") { "%02x".format(it) } == FULL_HASH
+                return digest.digest().joinToString("") { String.format(java.util.Locale.ROOT, "%02x", it) } == FULL_HASH
             }
             if (valid(out)) return out
             check(!cancelled.get())

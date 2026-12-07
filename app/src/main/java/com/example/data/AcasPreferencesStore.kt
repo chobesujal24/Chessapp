@@ -13,6 +13,7 @@ import com.example.chess.EngineKind
 import com.example.chess.EngineProfile
 import com.example.chess.EvalBarSource
 import com.example.chess.NeuralMaiaRole
+import com.example.chess.UciWsWireFormat
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
@@ -850,7 +851,7 @@ class AcasPreferencesStore(private val context: Context) {
         put("kotlinMoveTimeMs", budget.kotlinMoveTimeMs)
     }.toString()
 
-    private fun serializeEngineProfiles(profiles: List<EngineProfile>): String {
+    internal fun serializeEngineProfiles(profiles: List<EngineProfile>): String {
         val arr = JSONArray()
         for (p in profiles) {
             val o = JSONObject()
@@ -868,6 +869,7 @@ class AcasPreferencesStore(private val context: Context) {
             o.put("moveTimeMs", p.moveTimeMs)
             o.put("searchNodes", p.searchNodes)
             o.put("wsUrl", p.wsUrl)
+            o.put("wsWireFormat", p.wsWireFormat.id)
             val custom = JSONObject()
             p.customUciOptions.forEach { (k, v) -> custom.put(k, v) }
             o.put("customUciOptions", custom)
@@ -928,7 +930,7 @@ class AcasPreferencesStore(private val context: Context) {
         }
     }
 
-    private fun parseEngineProfiles(json: String?, budget: EngineBudget = EngineBudget.detect(context)): List<EngineProfile> {
+    internal fun parseEngineProfiles(json: String?, budget: EngineBudget = EngineBudget.detect(context)): List<EngineProfile> {
         if (json.isNullOrBlank()) return AcasSettings.defaultEngineProfiles(budget)
         return try {
             val arr = JSONArray(json)
@@ -968,7 +970,8 @@ class AcasPreferencesStore(private val context: Context) {
                         moveTimeMs = o.optInt("moveTimeMs", 550),
                         searchNodes = o.optLong("searchNodes", 0L).coerceAtLeast(0L),
                         wsUrl = o.optString("wsUrl", ""),
-                        customUciOptions = customMap
+                        customUciOptions = customMap,
+                        wsWireFormat = UciWsWireFormat.fromId(o.optString("wsWireFormat", ""))
                     )
                 )
             }

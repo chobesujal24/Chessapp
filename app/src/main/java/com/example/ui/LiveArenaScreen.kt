@@ -122,6 +122,7 @@ import com.example.chess.formatMaiaBadge
 import com.example.chess.formatMaiaWinProb
 import com.example.live.AcasWebBridgeScripts
 import com.example.live.LiveChessSite
+import com.example.live.LiveOriginPolicy
 import com.example.service.FloatingHudService
 import com.example.ui.components.GlassCard
 import com.example.ui.components.NeumorphicButton
@@ -137,56 +138,6 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
 
-/**
- * Blocks ONLY pure third-party ad networks & tracking pixels.
- * Never blocks chess.com / lichess.org / pychess.org scripts, WASM, sockets, piece themes, or animations.
- */
-private val BLOCKED_AD_TRACKER_HOSTS = listOf(
-    "doubleclick.net",
-    "googlesyndication.com",
-    "googletagservices.com",
-    "googleadservices.com",
-    "adnxs.com",
-    "amazon-adsystem.com",
-    "taboola.com",
-    "outbrain.com",
-    "pubmatic.com",
-    "rubiconproject.com",
-    "criteo.com",
-    "openx.net",
-    "casalemedia.com",
-    "scorecardresearch.com",
-    "moatads.com",
-    "adsafeprotected.com",
-    "doubleverify.com",
-    "33across.com",
-    "lijit.com",
-    "sharethrough.com",
-    "yieldmo.com",
-    "triplelift.com",
-    "smartadserver.com",
-    "adform.net",
-    "adsrvr.org",
-    "prebid"
-)
-
-private val CHESS_HOST_ALLOWLIST = listOf(
-    "lichess.org",
-    "lichess1.org",
-    "chess.com",
-    "chesscomfiles.com",
-    "pychess.org"
-)
-
-private val BLOCKED_LITE_PROMO_PATTERNS = listOf(
-    "/uploads/v1/news",
-    "/uploads/v1/blog",
-    "/uploads/v1/article",
-    "/uploads/v1/video",
-    "/uploads/v1/event",
-    "/uploads/v1/promo"
-)
-
 // Valid 1x1 transparent GIF (43 bytes) so Blink image decoder never enters error/retry loops
 private val TRANSPARENT_1X1_GIF = byteArrayOf(
     0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00, 0x01, 0x00,
@@ -196,16 +147,8 @@ private val TRANSPARENT_1X1_GIF = byteArrayOf(
     0x01, 0x00, 0x3B
 )
 
-private fun isBlockedHeavyAsset(url: String, liteShieldEnabled: Boolean): Boolean {
-    val lower = url.lowercase()
-    val host = runCatching { Uri.parse(url).host?.lowercase().orEmpty() }.getOrDefault("")
-    if (BLOCKED_AD_TRACKER_HOSTS.any { host.contains(it) || lower.contains(it) }) return true
-    if (!liteShieldEnabled) return false
-    if (CHESS_HOST_ALLOWLIST.any { host.endsWith(it) }) {
-        return BLOCKED_LITE_PROMO_PATTERNS.any { lower.contains(it) }
-    }
-    return false
-}
+private fun isBlockedHeavyAsset(url: String, liteShieldEnabled: Boolean): Boolean =
+    LiveOriginPolicy.isBlockedHeavyAsset(url, liteShieldEnabled)
 
 private fun blockedEmptyResponse(url: String): WebResourceResponse {
     val lower = url.lowercase().substringBefore('?')
@@ -230,6 +173,7 @@ private fun blockedEmptyResponse(url: String): WebResourceResponse {
 
 private class AcasCommLinkJsBridge(
     private val mainHandler: Handler,
+    private val isTrustedOrigin: () -> Boolean,
     private val onState: (fen: String, orientation: String, host: String) -> Unit,
     private val onStatus: (detected: Boolean, host: String, orientation: String) -> Unit,
     private val onFinished: (payloadJson: String) -> Unit,
@@ -237,22 +181,26 @@ private class AcasCommLinkJsBridge(
 ) {
     @JavascriptInterface
     fun onBoardState(fen: String, orientation: String, host: String) {
-        mainHandler.post { onState(fen, orientation, host) }
+        if (fen.length > 256 || orientation.length > 8 || host.length > 256) return
+        mainHandler.post { if (isTrustedOrigin()) onState(fen, orientation, host) }
     }
 
     @JavascriptInterface
     fun onBoardStatus(detected: Boolean, host: String, orientation: String) {
-        mainHandler.post { onStatus(detected, host, orientation) }
+        if (host.length > 256 || orientation.length > 8) return
+        mainHandler.post { if (isTrustedOrigin()) onStatus(detected, host, orientation) }
     }
 
     @JavascriptInterface
     fun onGameFinished(payloadJson: String) {
-        mainHandler.post { onFinished(payloadJson) }
+        if (payloadJson.length > 200_000) return
+        mainHandler.post { if (isTrustedOrigin()) onFinished(payloadJson) }
     }
 
     @JavascriptInterface
     fun onPlayerColor(color: String) {
-        mainHandler.post { onPlayerColorDetected(color) }
+        if (color.length > 8) return
+        mainHandler.post { if (isTrustedOrigin()) onPlayerColorDetected(color) }
     }
 }
 
@@ -276,7 +224,19 @@ fun LiveArenaScreen(
     val displayedPlayerWhite = (live.playerColorWhite ?: live.orientationWhite) != settings.reverseSideMode
     val liveOwnTurnVisible = !settings.onlyCalculateOwnTurn ||
         live.detectedFen.split(' ').getOrNull(1) == if (displayedPlayerWhite) "w" else "b"
-    val liveHintsVisible = !assistanceConcealed && liveOwnTurnVisible && !settings.onlySuggestPiece
+    // Stockfish/Maia start evaluating immediately; moveDisplayDelayMs holds visual reveal.
+    var liveDelayPending by remember { mutableStateOf(false) }
+    LaunchedEffect(live.detectedFen, settings.moveDisplayDelayMs, live.boardDetected) {
+        val delayMs = settings.moveDisplayDelayMs
+        if (!live.boardDetected || live.detectedFen.isBlank() || delayMs <= 0) {
+            liveDelayPending = false
+        } else {
+            liveDelayPending = true
+            delay(delayMs.toLong())
+            liveDelayPending = false
+        }
+    }
+    val liveHintsVisible = !assistanceConcealed && liveOwnTurnVisible && !settings.onlySuggestPiece && !liveDelayPending
     val cs = MaterialTheme.colorScheme
     val theme = LocalAcasTheme.current
     val persona = viewModel.currentPersona()
@@ -390,6 +350,7 @@ fun LiveArenaScreen(
         live.hangingMarkers,
         live.liveMoveFeedback,
         assistanceConcealed,
+        liveDelayPending,
         settings.ghostMode,
         settings.showSquareHeatmap,
         settings.showMaiaArrow,
@@ -434,10 +395,10 @@ fun LiveArenaScreen(
                 movesOnDemand = false,
                 selectedSquare = null,
                 concealed = assistanceConcealed,
-                delayPending = false
+                delayPending = liveDelayPending
             )
         } else {
-            if (assistanceConcealed) null else live.evaluation
+            if (assistanceConcealed || liveDelayPending) null else live.evaluation
         }
         val js = AcasWebBridgeScripts.buildRenderJsCall(
             evaluation = filteredEval,
@@ -458,13 +419,16 @@ fun LiveArenaScreen(
             curvedKnightArrows = settings.curvedKnightArrows,
             showArrowRankBadges = settings.showArrowRankBadges,
             onlySuggestPiece = settings.onlySuggestPiece,
-            bookMoves = if (settings.showOpeningBookArrows && !assistanceConcealed &&
+            bookMoves = if (settings.showOpeningBookArrows && !assistanceConcealed && !liveDelayPending &&
                 (!settings.onlyCalculateOwnTurn || livePos?.sideToMove == displayPlayerColor)) live.bookMoves else emptyList(),
             bookArrowOpacity = settings.bookArrowOpacity,
             hangingMarkers = if (settings.showHangingPieces && !assistanceConcealed) live.hangingMarkers else emptyList(),
             liveMoveFeedback = if (settings.showMoveQualityBadges && !assistanceConcealed) live.liveMoveFeedback else null
         )
-        runCatching { webViewRef?.evaluateJavascript(js, null) }
+        val wv = webViewRef
+        if (wv != null && wv !in destroyedWebViews && LiveOriginPolicy.isTrustedBridgeUrl(wv.url)) {
+            runCatching { wv.evaluateJavascript(js, null) }
+        }
     }
 
     // Single source of truth for URL loading when connected
@@ -989,6 +953,10 @@ fun LiveArenaScreen(
                                     addJavascriptInterface(
                                         AcasCommLinkJsBridge(
                                             mainHandler = mainHandler,
+                                            isTrustedOrigin = {
+                                                this@apply !in destroyedWebViews &&
+                                                    LiveOriginPolicy.isTrustedBridgeUrl(this@apply.url)
+                                            },
                                             onState = { fen, orient, host ->
                                                 viewModel.onWebViewBoardState(fen, orient, host)
                                             },
@@ -1015,7 +983,10 @@ fun LiveArenaScreen(
                                         override fun shouldOverrideUrlLoading(
                                             view: WebView?,
                                             request: WebResourceRequest?
-                                        ): Boolean = false
+                                        ): Boolean {
+                                            val target = request?.url?.toString()
+                                            return !LiveOriginPolicy.isAllowedNavigationUrl(target)
+                                        }
 
                                         override fun shouldInterceptRequest(
                                             view: WebView?,
@@ -1030,24 +1001,46 @@ fun LiveArenaScreen(
 
                                         override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                                             super.onPageStarted(view, url, favicon)
-                                            runCatching {
-                                                view?.evaluateJavascript(AcasWebBridgeScripts.RENDERER_STABILITY_SHIM, null)
+                                            val candidate = url ?: view?.url
+                                            if (LiveOriginPolicy.isTrustedBridgeUrl(candidate)) {
+                                                runCatching {
+                                                    view?.evaluateJavascript(AcasWebBridgeScripts.RENDERER_STABILITY_SHIM, null)
+                                                }
                                             }
                                         }
 
                                         override fun onPageCommitVisible(view: WebView?, url: String?) {
                                             super.onPageCommitVisible(view, url)
-                                            runCatching {
-                                                view?.evaluateJavascript(AcasWebBridgeScripts.RENDERER_STABILITY_SHIM, null)
+                                            val candidate = url ?: view?.url
+                                            if (LiveOriginPolicy.isTrustedBridgeUrl(candidate)) {
+                                                runCatching {
+                                                    view?.evaluateJavascript(AcasWebBridgeScripts.RENDERER_STABILITY_SHIM, null)
+                                                }
                                             }
                                         }
 
                                         override fun onPageFinished(view: WebView?, url: String?) {
                                             super.onPageFinished(view, url)
                                             pageLoaded = true
-                                            runCatching {
-                                                view?.evaluateJavascript(AcasWebBridgeScripts.RENDERER_STABILITY_SHIM, null)
-                                                view?.evaluateJavascript(AcasWebBridgeScripts.effectiveInjectionScript(), null)
+                                            val candidate = url ?: view?.url
+                                            if (LiveOriginPolicy.isTrustedBridgeUrl(candidate)) {
+                                                viewModel.onWebViewUrlChanged(candidate)
+                                                runCatching {
+                                                    view?.evaluateJavascript(AcasWebBridgeScripts.RENDERER_STABILITY_SHIM, null)
+                                                    view?.evaluateJavascript(AcasWebBridgeScripts.effectiveInjectionScript(), null)
+                                                }
+                                            }
+                                        }
+
+                                        override fun doUpdateVisitedHistory(
+                                            view: WebView?,
+                                            url: String?,
+                                            isReload: Boolean
+                                        ) {
+                                            super.doUpdateVisitedHistory(view, url, isReload)
+                                            val candidate = url ?: view?.url
+                                            if (LiveOriginPolicy.isTrustedBridgeUrl(candidate)) {
+                                                viewModel.onWebViewUrlChanged(candidate)
                                             }
                                         }
 
@@ -1179,6 +1172,7 @@ fun LiveArenaScreen(
                                     !live.boardDetected -> "Waiting for board..."
                                     settings.onlySuggestPiece -> "Piece-only hints"
                                     !liveOwnTurnVisible -> "Hints paused"
+                                    liveDelayPending -> "Delaying hints..."
                                     live.isEvaluating || !isFreshLiveEval -> "Analyzing..."
                                     settings.ghostMode -> "${locale.ghostMode} • $pillGhostScore"
                                     isPillMaiaPrimary -> "Maia • ${topPv?.movesSan?.firstOrNull() ?: "—"} (${topPv?.formattedScore ?: "—"})"
@@ -1363,6 +1357,7 @@ fun LiveArenaScreen(
                                 assistanceConcealed -> "Assistance concealed"
                                 settings.onlySuggestPiece -> "Piece-only hints"
                                 !liveOwnTurnVisible -> "Hints paused"
+                                liveDelayPending -> "Delaying hints..."
                                 settings.ghostMode -> "${locale.ghostMode} • $hudGhostScore"
                                 isMaiaPrimary -> "Maia: ${top?.movesSan?.firstOrNull() ?: "—"} (${top?.formattedScore ?: "—"})"
                                 isFusion -> "Fusion: ${top?.movesSan?.firstOrNull() ?: "—"} (${top?.formattedScore ?: "—"})"
@@ -1393,7 +1388,7 @@ fun LiveArenaScreen(
                             !live.maiaStatusLine.isNullOrBlank()
                         Text(
                             text = when {
-                                assistanceConcealed || settings.onlySuggestPiece || !liveOwnTurnVisible ->
+                                assistanceConcealed || settings.onlySuggestPiece || !liveOwnTurnVisible || liveDelayPending ->
                                     "${persona.name} (${persona.titleBadge})"
                                 settings.ghostMode ->
                                     "Audio alerts only  •  ${persona.name} (${persona.titleBadge})"

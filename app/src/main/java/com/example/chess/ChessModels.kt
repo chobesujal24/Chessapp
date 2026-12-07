@@ -278,6 +278,17 @@ data class MoveRecord(
     val qualityConfirmed: Boolean = true
 )
 
+enum class UciWsWireFormat(val id: String, val label: String) {
+    RAW_UCI("raw", "Raw UCI text"),
+    JSON_ENVELOPE("json_envelope", "JSON envelope");
+
+    companion object {
+        fun fromId(raw: String?): UciWsWireFormat =
+            entries.firstOrNull { it.id.equals(raw, ignoreCase = true) || it.name.equals(raw, ignoreCase = true) }
+                ?: RAW_UCI
+    }
+}
+
 @Immutable
 data class EngineProfile(
     val id: String,
@@ -294,7 +305,8 @@ data class EngineProfile(
     val moveTimeMs: Int = 450,
     val searchNodes: Long = 0L,
     val wsUrl: String = "",
-    val customUciOptions: Map<String, String> = emptyMap()
+    val customUciOptions: Map<String, String> = emptyMap(),
+    val wsWireFormat: UciWsWireFormat = UciWsWireFormat.RAW_UCI
 )
 
 enum class EngineKind(val displayName: String) {

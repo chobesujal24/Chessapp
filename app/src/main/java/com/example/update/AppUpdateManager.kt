@@ -576,6 +576,6 @@ class AppUpdateManager(
                 digest.update(buf, 0, n)
             }
         }
-        return digest.digest().joinToString("") { "%02x".format(it) }
+        return digest.digest().joinToString("") { String.format(java.util.Locale.ROOT, "%02x", it) }
     }
 }

@@ -66,6 +66,7 @@ import com.example.chess.EngineKind
 import com.example.chess.EngineProfile
 import com.example.chess.EvalBarSource
 import com.example.chess.NeuralMaiaRole
+import com.example.chess.UciWsWireFormat
 import com.example.coach.ModelCategory
 import com.example.maia.MaiaAvailability
 import com.example.maia.NeuralMaia
@@ -918,7 +919,7 @@ private fun EngineProfileCard(
                 }
                 if (profile.kind == EngineKind.EXTERNAL_WS) {
                     Text(
-                        "Connects to raw UCI-over-WebSocket or A.C.A.S. JSON-wrapped UCI engine servers. Use wss:// for remote connections.",
+                        "Connects to raw UCI-over-WebSocket or JSON-wrapped UCI ({\"type\":\"uci\",\"data\":\"...\"}) servers. Incoming JSON envelopes are always unwrapped. Not a full upstream A.C.A.S. desktop RPC client. Use wss:// for remote connections.",
                         style = MaterialTheme.typography.bodySmall, color = theme.textSecondary
                     )
                     GlassTextField(
@@ -927,6 +928,26 @@ private fun EngineProfileCard(
                         placeholder = "wss://your-uci-server.example/engine",
                         modifier = Modifier.fillMaxWidth()
                     )
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            "Outbound Wire Format",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = theme.textPrimary
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            UciWsWireFormat.entries.forEach { fmt ->
+                                FilterChip(
+                                    selected = profile.wsWireFormat == fmt,
+                                    onClick = { onUpdate(profile.copy(wsWireFormat = fmt)) },
+                                    label = { Text(fmt.label) },
+                                    modifier = Modifier.testTag("engine_ws_format_${profile.id}_${fmt.id}")
+                                )
+                            }
+                        }
+                    }
                 }
 
                 if (profile.kind != EngineKind.MAIA_HUMAN) {

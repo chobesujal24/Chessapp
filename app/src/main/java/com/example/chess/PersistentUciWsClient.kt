@@ -41,13 +41,25 @@ data class ParsedUciInfo(
     val pvLine: PvLine
 )
 
+/** Structured descriptor parsed from a UCI `option name ... type ...` handshake line. */
+data class UciOptionDescriptor(
+    val name: String,
+    val type: String,
+    val defaultValue: String? = null,
+    val min: Long? = null,
+    val max: Long? = null,
+    val vars: List<String> = emptyList()
+)
+
 /**
- * Persistent raw-UCI WebSocket client (not the upstream A.C.A.S JSON protocol).
+ * Persistent UCI-over-WebSocket client supporting raw UCI lines and selectable
+ * generic JSON-wrapped UCI envelopes (`{"type":"uci","data":"..."}`).
+ * Note: does NOT claim full parity with upstream A.C.A.S. desktop RPC handshakes.
  *
- * Maintains a single live WebSocket session per URL with proper `uci`/`uciok`,
- * diffed `setoption`, `isready`/`readyok` synchronization, `stop` cancellation
- * between positions, progressive MultiPV streaming, full PV SAN conversion, and
- * accurate White-perspective mate & centipawn sign normalization.
+ * Maintains a single live WebSocket session per URL/wire-format with proper `uci`/`uciok`,
+ * structured `option name ... type ...` discovery, diffed `setoption`, `isready`/`readyok`
+ * synchronization, `stop` cancellation between positions, progressive MultiPV streaming,
+ * full PV SAN conversion, and accurate White-perspective mate & centipawn sign normalization.
  */
 class PersistentUciWsClient(
     private val okHttpClient: OkHttpClient = OkHttpClient.Builder()
@@ -73,9 +85,20 @@ class PersistentUciWsClient(
         internal fun requiresOptionReset(previousKeys: Set<String>, currentKeys: Set<String>): Boolean =
             previousKeys.any { old -> currentKeys.none { it.equals(old, ignoreCase = true) } }
 
+        /** Formats an outbound UCI command line according to [wireFormat]. */
+        internal fun formatOutboundCommand(command: String, wireFormat: UciWsWireFormat): String =
+            when (wireFormat) {
+                UciWsWireFormat.RAW_UCI -> command
+                UciWsWireFormat.JSON_ENVELOPE -> org.json.JSONObject()
+                    .put("type", "uci")
+                    .put("data", command)
+                    .toString()
+            }
+
         /**
-         * Accepts both raw UCI text lines and upstream A.C.A.S. external-engine JSON envelopes
-         * (`{"type":"uci","data":"info ..."}`, `{"uci":"..."}`, `{"line":"..."}`, `{"message":"..."}`).
+         * Accepts both raw UCI text lines and JSON-wrapped UCI envelopes
+         * (`{"type":"uci","data":"info ..."}`, `{"uci":"..."}`, `{"line":"..."}`,
+         * `{"message":"..."}`, or `{"lines":["..."]}`).
          */
         internal fun unwrapIncomingUciLines(rawFrame: String): List<String> {
             val trimmed = rawFrame.trim()
@@ -83,19 +106,93 @@ class PersistentUciWsClient(
             if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
                 val extracted = runCatching {
                     val obj = org.json.JSONObject(trimmed)
-                    when {
-                        obj.has("data") && obj.opt("data") is String -> obj.optString("data")
-                        obj.has("uci") -> obj.optString("uci")
-                        obj.has("line") -> obj.optString("line")
-                        obj.has("message") -> obj.optString("message")
-                        else -> ""
+                    val arrayLines = obj.optJSONArray("lines")
+                    if (arrayLines != null) {
+                        buildList {
+                            for (i in 0 until arrayLines.length()) {
+                                val item = arrayLines.opt(i)
+                                if (item is String && item.isNotBlank()) {
+                                    addAll(item.lines().map { it.trim() }.filter { it.isNotEmpty() })
+                                }
+                            }
+                        }
+                    } else {
+                        val str = listOf("data", "uci", "line", "message")
+                            .firstNotNullOfOrNull { key -> obj.opt(key) as? String }
+                            .orEmpty()
+                        if (str.isNotBlank()) {
+                            str.lines().map { it.trim() }.filter { it.isNotEmpty() }
+                        } else emptyList()
                     }
-                }.getOrDefault("")
-                if (extracted.isNotBlank()) {
-                    return extracted.lines().map { it.trim() }.filter { it.isNotEmpty() }
-                }
+                }.getOrDefault(emptyList())
+                if (extracted.isNotEmpty()) return extracted
             }
             return trimmed.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        }
+
+        private val OPTION_KEYWORDS = setOf("default", "min", "max", "var")
+        private val VALID_OPTION_TYPES = setOf("check", "spin", "combo", "button", "string")
+
+        /**
+         * Parses a standard UCI `option name <n> type <t> [default <d>] [min <m>] [max <M>] [var <v>]...`
+         * handshake line into a structured [UciOptionDescriptor], preserving multi-word names/values.
+         */
+        fun parseUciOptionLine(line: String): UciOptionDescriptor? {
+            val trimmed = line.trim()
+            if (!trimmed.startsWith("option name ")) return null
+            val afterName = trimmed.removePrefix("option name ")
+            val typeMarker = Regex("""\s+type\s+""").find(afterName) ?: return null
+            val optName = afterName.substring(0, typeMarker.range.first).trim()
+            if (optName.isEmpty()) return null
+            val rest = afterName.substring(typeMarker.range.last + 1).trim()
+            if (rest.isEmpty()) return null
+            val tokens = rest.split(Regex("""\s+"""))
+            val optType = tokens[0].lowercase()
+            if (optType !in VALID_OPTION_TYPES) return null
+
+            var defaultValue: String? = null
+            var minVal: Long? = null
+            var maxVal: Long? = null
+            val vars = mutableListOf<String>()
+
+            if (optType == "string") {
+                val defMatch = Regex("""^string\s+default(?:\s+(.*))?$""", RegexOption.IGNORE_CASE).find(rest)
+                if (defMatch != null) {
+                    val raw = defMatch.groupValues[1].trim()
+                    defaultValue = if (raw == "<empty>") "" else raw
+                }
+            } else {
+                var i = 1
+                while (i < tokens.size) {
+                    val kw = tokens[i].lowercase()
+                    if (kw !in OPTION_KEYWORDS) {
+                        i++
+                        continue
+                    }
+                    i++
+                    val valueTokens = mutableListOf<String>()
+                    while (i < tokens.size && tokens[i].lowercase() !in OPTION_KEYWORDS) {
+                        valueTokens.add(tokens[i])
+                        i++
+                    }
+                    val joined = valueTokens.joinToString(" ").trim()
+                    when (kw) {
+                        "default" -> defaultValue = if (joined == "<empty>") "" else joined
+                        "min" -> minVal = joined.toLongOrNull()
+                        "max" -> maxVal = joined.toLongOrNull()
+                        "var" -> if (joined.isNotEmpty()) vars.add(joined)
+                    }
+                }
+            }
+
+            return UciOptionDescriptor(
+                name = optName,
+                type = optType,
+                defaultValue = defaultValue,
+                min = minVal,
+                max = maxVal,
+                vars = vars
+            )
         }
 
         private val DEPTH_REGEX = Regex("\\bdepth\\s+(\\d+)")
@@ -207,16 +304,25 @@ class PersistentUciWsClient(
 
     private var activeSocket: WebSocket? = null
     private var activeUrl: String = ""
+    private var activeWireFormat: UciWsWireFormat = UciWsWireFormat.RAW_UCI
     private var lastAppliedOptionsKey: String = ""
     private var lastAppliedVariant: ChessVariant? = null
     private var lastAppliedContempt: Int = 0
     private var lastCustomOptionKeys: Set<String> = emptySet()
     private val advertisedOptions = mutableMapOf<String, String>()
+    private val discoveredOptions = linkedMapOf<String, UciOptionDescriptor>()
 
     private var openDeferred: CompletableDeferred<Boolean>? = null
     private var uciOkDeferred: CompletableDeferred<Boolean>? = null
     private var readyOkDeferred: CompletableDeferred<Boolean>? = null
     private var currentSearch: ActiveSearch? = null
+
+    /** Snapshot of UCI options discovered during the active connection's `uci` handshake. */
+    fun getDiscoveredOptions(): List<UciOptionDescriptor> =
+        synchronized(stateLock) { discoveredOptions.values.toList() }
+
+    private fun sendUci(ws: WebSocket, command: String, wireFormat: UciWsWireFormat): Boolean =
+        ws.send(formatOutboundCommand(command, wireFormat))
 
     private fun buildOptionsFingerprint(
         profile: EngineProfile,
@@ -244,15 +350,19 @@ class PersistentUciWsClient(
     ): WebSocket? {
         val url = profile.wsUrl.trim()
         if (!url.startsWith("ws://") && !url.startsWith("wss://")) return null
+        val wireFormat = profile.wsWireFormat
 
         // UCI has no universal reset-to-default command for an individual option.
-        // Reconnect when an option is removed so its old value cannot leak forward.
-        val removedOption = synchronized(stateLock) {
-            requiresOptionReset(lastCustomOptionKeys, profile.customUciOptions.keys)
+        // Reconnect when an option is removed or the wire format changes so old state cannot leak.
+        val needsReconnect = synchronized(stateLock) {
+            requiresOptionReset(lastCustomOptionKeys, profile.customUciOptions.keys) ||
+                (activeSocket != null && activeWireFormat != wireFormat)
         }
-        if (removedOption) resetSessionInternal()
+        if (needsReconnect) resetSessionInternal()
         val existing = synchronized(stateLock) {
-            if (activeSocket != null && activeUrl == url && connectionState != UciWsConnectionState.DISCONNECTED) {
+            if (activeSocket != null && activeUrl == url && activeWireFormat == wireFormat &&
+                connectionState != UciWsConnectionState.DISCONNECTED
+            ) {
                 activeSocket
             } else {
                 null
@@ -275,6 +385,7 @@ class PersistentUciWsClient(
                 openDeferred = openSignal
                 uciOkDeferred = uciSignal
                 activeUrl = url
+                activeWireFormat = wireFormat
                 lastAppliedOptionsKey = ""
             }
             val ws = okHttpClient.newWebSocket(request, createListener())
@@ -285,7 +396,7 @@ class PersistentUciWsClient(
                 resetSessionInternal()
                 return null
             }
-            ws.send("uci")
+            sendUci(ws, "uci", wireFormat)
             val gotUciOk = withTimeoutOrNull(2200L) { uciSignal.await() } ?: false
             if (!gotUciOk) {
                 resetSessionInternal()
@@ -300,41 +411,55 @@ class PersistentUciWsClient(
             when (variant) {
                 ChessVariant.STANDARD -> true
                 ChessVariant.CHESS960 -> advertisedOptions.containsKey("uci_chess960")
-                else -> advertisedOptions["uci_variant"]?.split(Regex("\\s+"))
-                    ?.any { it.equals(variant.uciName, ignoreCase = true) } == true
+                else -> {
+                    val desc = discoveredOptions["uci_variant"]
+                    if (desc != null) {
+                        desc.vars.any { it.equals(variant.uciName, ignoreCase = true) } ||
+                            desc.defaultValue?.equals(variant.uciName, ignoreCase = true) == true
+                    } else {
+                        false
+                    }
+                }
             }
         }
         if (!supported) return null
 
         // Apply UCI options only when changed
         val optKey = buildOptionsFingerprint(profile, variant, contemptCp)
-        if (optKey != lastAppliedOptionsKey) {
-            socket.send("setoption name MultiPV value ${profile.multiPv.coerceIn(1, 5)}")
-            socket.send("setoption name Threads value ${profile.threads.coerceIn(1, 16)}")
-            socket.send("setoption name Hash value ${profile.hashMb.coerceIn(8, 1024)}")
-            socket.send("setoption name Skill Level value ${profile.skillLevel.coerceIn(0, 20)}")
-            socket.send("setoption name UCI_LimitStrength value ${if (profile.limitStrength) "true" else "false"}")
+        val (shouldApply, prevVariant, prevContempt) = synchronized(stateLock) {
+            Triple(optKey != lastAppliedOptionsKey, lastAppliedVariant, lastAppliedContempt)
+        }
+        if (shouldApply) {
+            sendUci(socket, "setoption name MultiPV value ${profile.multiPv.coerceIn(1, 5)}", wireFormat)
+            sendUci(socket, "setoption name Threads value ${profile.threads.coerceIn(1, 16)}", wireFormat)
+            sendUci(socket, "setoption name Hash value ${profile.hashMb.coerceIn(8, 1024)}", wireFormat)
+            sendUci(socket, "setoption name Skill Level value ${profile.skillLevel.coerceIn(0, 20)}", wireFormat)
+            sendUci(socket, "setoption name UCI_LimitStrength value ${if (profile.limitStrength) "true" else "false"}", wireFormat)
             if (profile.limitStrength) {
-                socket.send("setoption name UCI_Elo value ${profile.uciElo.coerceIn(800, 3200)}")
+                sendUci(socket, "setoption name UCI_Elo value ${profile.uciElo.coerceIn(800, 3200)}", wireFormat)
             }
-            variantOptionCommands(variant, lastAppliedVariant).forEach { socket.send(it) }
-            contemptOptionCommand(contemptCp, lastAppliedContempt)?.let { socket.send(it) }
+            variantOptionCommands(variant, prevVariant).forEach { sendUci(socket, it, wireFormat) }
+            contemptOptionCommand(contemptCp, prevContempt)?.let { sendUci(socket, it, wireFormat) }
             profile.customUciOptions.forEach { (k, v) ->
                 UciSearchSettings.sanitizeCustomOption(k, v)?.let { (sk, sv) ->
-                    socket.send("setoption name $sk value $sv")
+                    sendUci(socket, "setoption name $sk value $sv", wireFormat)
                 }
             }
-            lastAppliedOptionsKey = optKey
-            lastCustomOptionKeys = profile.customUciOptions.keys.toSet()
-            lastAppliedVariant = variant
-            lastAppliedContempt = contemptCp
+            synchronized(stateLock) {
+                if (activeSocket === socket) {
+                    lastAppliedOptionsKey = optKey
+                    lastCustomOptionKeys = profile.customUciOptions.keys.toSet()
+                    lastAppliedVariant = variant
+                    lastAppliedContempt = contemptCp
+                }
+            }
         }
 
         val readySignal = CompletableDeferred<Boolean>()
         synchronized(stateLock) {
             readyOkDeferred = readySignal
         }
-        socket.send("isready")
+        sendUci(socket, "isready", wireFormat)
         val isReady = withTimeoutOrNull(1800L) { readySignal.await() } ?: false
         if (!isReady) {
             resetSessionInternal()
@@ -364,6 +489,7 @@ class PersistentUciWsClient(
         val legalMoves = ChessBoardEngine.generateLegalMoves(pos)
         if (legalMoves.isEmpty()) return@channelFlow
 
+        val wireFormat = profile.wsWireFormat
         var searchSocket: WebSocket? = null
         val activeSearch = ActiveSearch(
             genId = myGen,
@@ -391,8 +517,8 @@ class PersistentUciWsClient(
                 val clampedBudget = moveBudgetMs.coerceIn(150, 15_000)
                 val history = UciPositionHistory.from(pos, positionHistory)
                 val moves = if (history.moves.isEmpty()) "" else " moves ${history.moves.joinToString(" ")}"
-                ws.send("position fen ${history.rootFen}$moves")
-                ws.send(UciSearchSettings.goCommand(profile.depth, clampedBudget, profile.searchNodes))
+                sendUci(ws, "position fen ${history.rootFen}$moves", wireFormat)
+                sendUci(ws, UciSearchSettings.goCommand(profile.depth, clampedBudget, profile.searchNodes), wireFormat)
                 true
             }
         }
@@ -410,7 +536,7 @@ class PersistentUciWsClient(
                 // Stop the remote server and discard unconfirmed results.
                 synchronized(stateLock) {
                     if (currentSearch?.genId == myGen) {
-                        searchSocket?.send("stop")
+                        searchSocket?.let { sendUci(it, "stop", wireFormat) }
                         // A timeout has no confirmed bestmove: discard partial scores.
                         resetSessionInternal()
                     }
@@ -423,7 +549,7 @@ class PersistentUciWsClient(
             completionWaiter.cancel()
             synchronized(stateLock) {
                 if (currentSearch?.genId == myGen) {
-                    activeSocket?.send("stop")
+                    activeSocket?.let { sendUci(it, "stop", wireFormat) }
                     resetSessionInternal()
                 }
             }
@@ -447,11 +573,13 @@ class PersistentUciWsClient(
             val ws = activeSocket
             activeSocket = null
             activeUrl = ""
+            activeWireFormat = UciWsWireFormat.RAW_UCI
             lastAppliedOptionsKey = ""
             lastAppliedVariant = null
             lastAppliedContempt = 0
             lastCustomOptionKeys = emptySet()
             advertisedOptions.clear()
+            discoveredOptions.clear()
             connectionState = UciWsConnectionState.DISCONNECTED
             runCatching { ws?.close(1000, "session_reset") }
             runCatching { ws?.cancel() }
@@ -472,8 +600,16 @@ class PersistentUciWsClient(
                 when {
                     line.startsWith("option name ") -> synchronized(stateLock) {
                         if (webSocket === activeSocket) {
-                            val name = line.substringAfter("option name ").substringBefore(" type ").trim().lowercase()
-                            advertisedOptions[name] = line
+                            val parsedOpt = parseUciOptionLine(line)
+                            val key = (parsedOpt?.name
+                                ?: line.substringAfter("option name ").substringBefore(" type ").trim())
+                                .lowercase()
+                            if (key.isNotEmpty()) {
+                                advertisedOptions[key] = line
+                                if (parsedOpt != null) {
+                                    discoveredOptions[key] = parsedOpt
+                                }
+                            }
                         }
                     }
                     line == "uciok" -> synchronized(stateLock) {

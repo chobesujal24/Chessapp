@@ -1,21 +1,24 @@
 # A.C.A.S. feature audit
 
 This is a scoped comparison, not a claim of complete feature parity. Upstream changes over time.
-Reference: https://github.com/Psyyke/A.C.A.S and https://acaschess.com/app/ (reviewed 2026-12-05).
+Reference: https://github.com/Psyyke/A.C.A.S and https://acaschess.com/app/ (reviewed 2026-12-07).
 
 ## Available or partially available in this app
 
-- Engine profiles, MultiPV, depth and time controls; actual capabilities depend on the selected backend. Native Stockfish is used for standard and Chess960, and the local variant search is not Fairy-Stockfish.
-- Board arrows and opponent-move guesses, own-turn filtering, reverse-side mode, display delay, and ghost mode. Behavior and supported sites differ from the upstream browser userscript.
-- Coach voice, analysis board, game review with variation exploration, and PGN/FEN import/export. Engine lines can now be copied with their FEN for study.
-- A repertoire tool exists, but this is not the same as a Polyglot book reader.
+- Engine profiles, MultiPV, depth, time controls, node caps (`go nodes N`), and sanitized custom UCI `setoption` pairs; actual capabilities depend on the selected backend. Native Stockfish 19 (Full/Lite) is used for standard and Chess960, while local variant search is a Kotlin fallback, not Fairy-Stockfish.
+- Board arrows, opponent-move guesses, move-reveal filters (piece-only hints, Moves-on-Demand, own-turn filter), reverse-side perspective mode, visual display delay (`0–3000 ms`, held at reveal while engine search starts immediately), conceal assistance toggle/gestures (Live Arena pill + overflow menu, Studio eval bar + Reveal pill + fullscreen button + Overlays sheet), ghost mode, hanging-piece badges, live move-quality feedback, and ECO opening recognition with transposition and played-move tracking.
+- Local Polyglot (`.bin`, canonical 781-key Zobrist hashing including pseudo-legal en-passant rules, unsorted heap-sort) and annotated `.epd` opening-book reader (up to 32 MB, loaded/indexed/pruned asynchronously off the main thread with white dashed arrows and cancellation).
+- External WebSocket UCI profile (`PersistentUciWsClient`) with selectable outbound framing (`Raw UCI text` or generic JSON envelope `{"type":"uci","data":"..."}`), automatic incoming JSON envelope unwrapping, and structured `option name ... type ...` handshake discovery.
+- Coach voice, analysis board, game review with variation exploration, Lichess/Chess.com game import, PGN/FEN import/export, copyable engine lines with FEN, ask-only move-hiding redaction, square-highlight citations, offline move/eval fact-checking, and per-match coach history isolation across new boards/imports/URL transitions.
+- Embedded Live Arena WebView lists 8 HTTPS platforms (`chess.com`, `lichess.org`, `pychess.org`, `playstrategy.org`, `chesstempo.com`, `chess.org`, `papergames.io`, `chess.net`) guarded by a strict HTTPS origin allowlist (`LiveOriginPolicy`) for both script injection and `AcasCommLink` callbacks, plus an optional ad/promo shield.
 
 ## Important gaps / follow-up work
 
-- Upstream supports many WASM engines and desktop-server capabilities; the app has a limited Lc0 converter and original Maia policy inference rather than the complete upstream Lc0 engine UI, and supports an imported or downloaded Maia 3 network and its raw UCI WebSocket profile does not speak the upstream A.C.A.S JSON protocol.
-- Upstream advertises Polyglot/EPD opening-book and `.pbin` personality imports, node-limited search, dynamic UCI option discovery, detailed move-reveal filters, and desktop screen capture/overlay. These are not established as equivalent app features. Do not label them supported until implemented and tested.
-- Real-time sites and variants need device/site-specific testing; an overlay is not proof that board extraction, turn detection, or move quality is correct.
-- The upstream Pena assistant has voice input and further conversational tools. This app has text questions and local GGUF output, not those complete upstream capabilities.
+- **Live site DOM verification:** `chess.com`, `lichess.org`, and `pychess.org` have established parsers, whereas the 5 newer targets (`playstrategy.org`, `chesstempo.com`, `chess.org`, `papergames.io`, `chess.net`) use best-effort Chessground / ChessTempo / `[data-square]` DOM heuristics and have **not** been verified against live logged-in production pages or on physical Android devices. Site updates can break board extraction, turn detection, castling tracking, or move-list parsing.
+- **External WebSocket protocol:** `PersistentUciWsClient` speaks raw UCI or a simple generic JSON envelope (`{"type":"uci","data":"..."}`). It is **not** a complete client for upstream A.C.A.S.'s desktop server RPC protocol, and discovered UCI options are not yet auto-rendered as dynamic form controls in the UI.
+- **Engines, books & tablebases:** Upstream supports many WASM engines, `.pbin` personality imports, and desktop screen capture/overlay. This app has a limited Lc0 converter and Maia 3 inference rather than a full Lc0 engine UI; `.pbin` personality files, Syzygy tablebases, dual side-by-side Maia × Stockfish displays, spaced-repetition blunder review, and SM-2 repertoire training remain unimplemented (planned for later tiers).
+- **Coach assistant:** The upstream Pena assistant includes voice input and additional conversational tools. This app supports text questions with rule-based, local GGUF, Gemini, or custom API backends. Move-hiding redaction and fact-checking are regex/engine heuristics and cannot catch every paraphrased natural-language suggestion.
+- **Iconography & Android rendering:** Queen launcher, monochrome, notification, and splash assets were audited at the PNG/XML level (including night splash `gravity="fill"`), but real-device launcher/status-bar/splash visual rendering has not been verified on physical hardware.
 
 Engine assistance may violate online platform or event rules. Use analysis and coaching only where permitted, such as offline or private study.
 
