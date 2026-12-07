@@ -119,10 +119,13 @@ AI Lab's enabled sources supply arrow analysis in this order: raw UCI WebSocket,
 Lichess cloud cache, local Stockfish, then local Kotlin search. The evaluation
 bar separately uses full-strength Stockfish 19 Full, one line and no depth cap,
 with a 2-second search budget. Game Review and its variation/retry analysis use
-Stockfish 19 Full independently of AI Lab, with Fast (0.4 s), Balanced (1.5 s),
+Stockfish 19 Full independently of AI Lab, with Quick (0.15 s), Fast (0.4 s), Balanced (1.5 s),
 Thorough (5 s), and Deep (15 s) per-position budgets and two requested lines.
 Actual completed depths depend on the device and position; the budget is not a
-guarantee of a particular or maximum depth. Great labels based on the gap need
+guarantee of a particular or maximum depth. Quick is faster but shallower and may
+miss tactics or misclassify moves; use a longer preset for critical positions.
+Review runs locally, so its speed and classifications will not match Chess.com’s
+server-based review. Great labels based on the gap need
 both lines to complete at a comparable depth. Review reports an error rather than
 silently treating a Kotlin fallback as Stockfish. The bar is unavailable for
 variants other than standard chess and Chess960 or if Full fails. AI Lab's

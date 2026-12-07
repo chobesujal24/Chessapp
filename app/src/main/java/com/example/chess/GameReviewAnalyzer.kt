@@ -43,6 +43,7 @@ enum class GameReviewSpeedPreset(
     val moveTimeMs: Int,
     val multiPv: Int = 2
 ) {
+    QUICK("Quick", "0.15s / position · lower depth", moveTimeMs = 150, multiPv = 2),
     FAST("Fast", "0.4s / ply", moveTimeMs = 400, multiPv = 2),
     BALANCED("Balanced", "1.5s / ply", moveTimeMs = 1500, multiPv = 2),
     THOROUGH("Thorough", "5s / ply", moveTimeMs = 5000, multiPv = 2),
@@ -346,9 +347,8 @@ object GameReviewAnalyzer {
         preset: GameReviewSpeedPreset = GameReviewSpeedPreset.BALANCED
     ): EngineEvaluation {
         require(pos.variant in setOf(ChessVariant.STANDARD, ChessVariant.CHESS960)) { "Stockfish review supports standard chess and Chess960 only." }
-        val result = coordinator.evaluatePosition(
-            pos = pos, profiles = reviewEngineProfileFor(preset), perspective = pos.sideToMove,
-            moveOverheadMs = 10, positionHistory = history
+        val result = coordinator.evaluateForGameReview(
+            pos = pos, profile = reviewEngineProfileFor(preset).single(), history = history
         )
         require(result.activeEngineNames.any { it == StockfishProfiles.FULL_NAME || it == "Local rules" }) { "Stockfish 19 Full is unavailable; review was stopped." }
         return result

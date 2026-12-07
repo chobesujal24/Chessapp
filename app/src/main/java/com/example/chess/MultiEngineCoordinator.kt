@@ -679,6 +679,37 @@ class MultiEngineCoordinator(
         )
     }
 
+    /** Review needs final Stockfish scores and PVs, not live heatmaps or premove searches.
+     * Avoid the UI intelligence pipeline and fail promptly instead of running a fallback
+     * search whose scores cannot be compared with the rest of the review. */
+    internal suspend fun evaluateForGameReview(
+        pos: ChessPosition,
+        profile: EngineProfile,
+        history: List<ChessPosition>
+    ): EngineEvaluation {
+        require(pos.variant == ChessVariant.STANDARD || pos.variant == ChessVariant.CHESS960)
+        val legal = ChessBoardEngine.generateLegalMoves(pos)
+        if (legal.isEmpty()) {
+            val checkmate = ChessBoardEngine.isKingInCheck(pos, pos.sideToMove)
+            val score = if (!checkmate) 0 else if (pos.sideToMove == PieceColor.WHITE) -MATE_SCORE else MATE_SCORE
+            return EngineEvaluation(
+                fen = pos.toFen(), variant = pos.variant, depth = 1, nodesEvaluated = 1,
+                scoreCpWhite = score, mateIn = if (checkmate) 0 else null,
+                activeEngineNames = listOf("Local rules")
+            )
+        }
+        val snapshot = nativeStockfishClient.searchStream(pos, profile, history).lastOrNull { it.isFinal }
+            ?: error("Stockfish 19 Full is unavailable; review was stopped.")
+        val top = snapshot.pvLines.firstOrNull()
+            ?: error("Stockfish did not return a review line.")
+        return EngineEvaluation(
+            fen = pos.toFen(), variant = pos.variant, depth = snapshot.depth,
+            nodesEvaluated = snapshot.nodes, scoreCpWhite = top.scoreCp,
+            mateIn = top.mateIn, pvLines = snapshot.pvLines,
+            activeEngineNames = listOf(StockfishProfiles.name(profile))
+        )
+    }
+
     private fun resolveMaxDepth(profile: EngineProfile, requestedDepth: Int): Int = when {
         profile.limitStrength && profile.uciElo < 1300 -> 1
         profile.limitStrength && profile.uciElo < 1700 -> requestedDepth.coerceAtMost(2)
