@@ -59,4 +59,70 @@ internal object FenValidation {
         }
         return pos
     }
+
+    /**
+     * Exact structural legality check matching Stockfish 19's Position::set() so an
+     * invalid or mid-animation position never reaches the in-process native engine.
+     */
+    fun isSafeForStockfish(pos: ChessPosition): Boolean {
+        if (pos.variant != ChessVariant.STANDARD && pos.variant != ChessVariant.CHESS960) return false
+        var total = 0
+        var wKing = 0; var bKing = 0
+        var wPawn = 0; var bPawn = 0
+        var wKnight = 0; var bKnight = 0
+        var wBishop = 0; var bBishop = 0
+        var wRook = 0; var bRook = 0
+        var wQueen = 0; var bQueen = 0
+        for (i in 0 until 64) {
+            val p = pos.board[i] ?: continue
+            total++
+            val rank = i / 8
+            if (p.type == PieceType.PAWN && (rank == 0 || rank == 7)) return false
+            if (p.color == PieceColor.WHITE) {
+                when (p.type) {
+                    PieceType.KING -> wKing++
+                    PieceType.PAWN -> wPawn++
+                    PieceType.KNIGHT -> wKnight++
+                    PieceType.BISHOP -> wBishop++
+                    PieceType.ROOK -> wRook++
+                    PieceType.QUEEN -> wQueen++
+                }
+            } else {
+                when (p.type) {
+                    PieceType.KING -> bKing++
+                    PieceType.PAWN -> bPawn++
+                    PieceType.KNIGHT -> bKnight++
+                    PieceType.BISHOP -> bBishop++
+                    PieceType.ROOK -> bRook++
+                    PieceType.QUEEN -> bQueen++
+                }
+            }
+        }
+        if (total > 32 || wKing != 1 || bKing != 1 || wPawn > 8 || bPawn > 8) return false
+        val wExtra = (wKnight - 2).coerceAtLeast(0) + (wBishop - 2).coerceAtLeast(0) +
+            (wRook - 2).coerceAtLeast(0) + (wQueen - 1).coerceAtLeast(0)
+        val bExtra = (bKnight - 2).coerceAtLeast(0) + (bBishop - 2).coerceAtLeast(0) +
+            (bRook - 2).coerceAtLeast(0) + (bQueen - 1).coerceAtLeast(0)
+        if (wExtra > 8 - wPawn || bExtra > 8 - bPawn) return false
+        if (ChessBoardEngine.isKingInCheck(pos, pos.sideToMove.opposite())) return false
+        return true
+    }
+
+    /**
+     * Validates a DOM-scraped live board position. If highlights/move-list heuristics
+     * guessed the wrong side to move right after a check (so the opponent's king appears
+     * capturable while our own is safe), flips [ChessPosition.sideToMove] and clears any
+     * stale en-passant square instead of crashing or dropping the check frame.
+     */
+    fun reconcileObservedPosition(pos: ChessPosition): ChessPosition? {
+        val stmInCheck = ChessBoardEngine.isKingInCheck(pos, pos.sideToMove)
+        val oppInCheck = ChessBoardEngine.isKingInCheck(pos, pos.sideToMove.opposite())
+        if (stmInCheck && oppInCheck) return null
+        val candidate = if (oppInCheck) {
+            pos.copy(sideToMove = pos.sideToMove.opposite(), enPassantSquare = null)
+        } else {
+            pos
+        }
+        return candidate.takeIf { isSafeForStockfish(it) }
+    }
 }

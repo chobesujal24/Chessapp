@@ -1063,13 +1063,26 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun disconnectLiveSession() {
+        neuralLiveJob?.cancel()
+        liveEvalJob?.cancel()
+        liveBarJob?.cancel()
+        liveBarTarget = null
+        neuralLivePredictionFen = null
+        neuralLiveRequestedAnchor = null
+        _liveState.update { it.copy(isEvaluating = false) }
+    }
+
     fun onWebViewBoardState(fen: String, orientationChar: String, host: String) {
         // Everything here originates in third-party site JavaScript: validate strictly
-        // with the shared FenValidation parser and normalize to canonical FEN before
-        // it reaches the engine or arrow overlay matcher.
+        // with the shared FenValidation parser, reconcile side-to-move if a check frame
+        // was misread, reject impossible piece counts, and normalize to canonical FEN
+        // before it reaches the in-process native engine or arrow overlay matcher.
         val trimmed = fen.trim()
         if (trimmed.length !in 10..512) return
-        val canonicalFen = FenValidation.parse(trimmed, ChessVariant.STANDARD)?.toFen() ?: return
+        val parsed = FenValidation.parse(trimmed, ChessVariant.STANDARD) ?: return
+        val reconciled = FenValidation.reconcileObservedPosition(parsed) ?: return
+        val canonicalFen = reconciled.toFen()
         val orientWhite = orientationChar != "b"
         val prevFen = _liveState.value.detectedFen
         if (canonicalFen == prevFen && _liveState.value.orientationWhite == orientWhite && _liveState.value.boardDetected) {
@@ -1214,11 +1227,21 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             }
 
             var finalEval: EngineEvaluation? = null
+            // Keep live native Stockfish hash aligned with barHashMb (<=64 MB) while
+            // Chromium WebView(s) are live so alternating bar/main searches do not
+            // free & reallocate 128-256 MB transposition tables mid-game.
+            val liveHashCap = barHashMb()
+            val liveProfiles = (if (neuralMaia.selected()) s.engineProfiles.filterNot { it.kind == EngineKind.MAIA_HUMAN } else s.engineProfiles)
+                .map { profile ->
+                    if (profile.kind == EngineKind.NATIVE_STOCKFISH_UCI && profile.hashMb > liveHashCap) {
+                        profile.copy(hashMb = liveHashCap)
+                    } else profile
+                }
             engineCoordinator.evaluatePositionStream(
                 pos = pos,
                 // Keep heuristic MAIA_HUMAN available when no neural model is selected;
                 // exclude it while neural Maia is active so the two do not compete.
-                profiles = if (neuralMaia.selected()) s.engineProfiles.filterNot { it.kind == EngineKind.MAIA_HUMAN } else s.engineProfiles,
+                profiles = liveProfiles,
                 maiaConfig = activeMaiaConfig(),
                 bookHitUci = bookHit,
                 perspective = perspective,
@@ -2403,7 +2426,9 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 }
             }
 
-            if (!streamedAny && !useCustomApi && llmConfig.coachBackendMode != "gemini_cloud" && installedLlm != null) {
+            val allowAutoLocalLlm = llmConfig.coachBackendMode == "local_lfm3" ||
+                !(_isLiveMatchActive.value && neuralMaia.selected())
+            if (!streamedAny && !useCustomApi && llmConfig.coachBackendMode != "gemini_cloud" && installedLlm != null && allowAutoLocalLlm) {
                 try {
                     val text = localGgufCoach.answer(installedLlm, persona,
                         localCoachContext(payload) + "Explain the best move in a few clear sentences.", llmConfig)

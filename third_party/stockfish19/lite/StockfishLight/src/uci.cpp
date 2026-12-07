@@ -149,6 +149,7 @@ void UCIEngine::loop() {
         {
             if (auto err = engine.flip())
             {
+                lastPositionValid = false;
                 terminate_on_critical_error(err->what());
             }
         }
@@ -229,13 +230,23 @@ Search::LimitsType UCIEngine::parse_limits(std::istream& is) {
             limits.ponderMode = true;
 
         if (is.fail())
+        {
             terminate_on_critical_error("Invalid argument for '" + token + "'");
+            is.clear();
+            break;
+        }
     }
 
     return limits;
 }
 
 void UCIEngine::go(std::istringstream& is) {
+
+    if (!lastPositionValid)
+    {
+        on_bestmove("(none)", "");
+        return;
+    }
 
     Search::LimitsType limits = parse_limits(is);
 
@@ -488,7 +499,10 @@ void UCIEngine::setoption(std::istringstream& is) {
 u64 UCIEngine::perft(const Search::LimitsType& limits) {
     auto result = engine.perft(engine.fen(), limits.perft, engine.get_options()["UCI_Chess960"]);
     if (auto err = std::get_if<PositionSetError>(&result))
+    {
         terminate_on_critical_error(err->what());
+        return 0;
+    }
 
     auto nodes = std::get<u64>(result);
     sync_cout << "\nNodes searched: " << nodes << "\n" << sync_endl;
@@ -520,11 +534,17 @@ void UCIEngine::position(std::istringstream& is) {
         moves.push_back(token);
     }
 
+    engine.wait_for_search_finished();
     auto err = engine.set_position(fen, moves);
     if (err.has_value())
     {
+        lastPositionValid = false;
         terminate_on_critical_error(err->what());
+        // Restore a valid internal board so subsequent engine calls never read half-set state.
+        (void) engine.set_position(StartFEN, {});
+        return;
     }
+    lastPositionValid = true;
 }
 
 namespace {
@@ -695,10 +715,10 @@ void UCIEngine::on_bestmove(std::string_view bestmove, std::string_view ponder) 
 }
 
 void UCIEngine::terminate_on_critical_error(const std::string& message) {
+    // Stockfish is linked in-process inside the Android app; never call std::exit(1)
+    // and kill the host process on a rejected UCI command or transient scraped FEN.
     sync_cout << "info string CRITICAL ERROR: Command `" << currentCmd
-              << "` failed. Reason: " << message << '\n'
-              << sync_endl;
-    std::exit(1);
+              << "` failed. Reason: " << message << sync_endl;
 }
 
 }  // namespace StockfishLight

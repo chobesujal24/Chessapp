@@ -124,6 +124,7 @@ class NeuralMaia(private val context: Context) {
         loadingModel = null
         ready = CompletableDeferred()
         runCatching { stale?.stopLoading() }
+        runCatching { stale?.removeJavascriptInterface("MaiaAndroid") }
         runCatching { stale?.destroy() }
     }
 
@@ -336,8 +337,15 @@ class NeuralMaia(private val context: Context) {
                     }
                 val frames = JSONArray(history).toString()
                 val args = "$id,${JSONObject.quote(model)},$elo,$opponentElo,${JSONObject.quote(fen)},$frames"
-                web?.evaluateJavascript("window.predict($args)", null)
-                    ?: result.complete(MaiaPrediction.Unavailable("Maia WebView is not available."))
+                val view = web
+                if (view == null) {
+                    result.complete(MaiaPrediction.Unavailable("Maia WebView is not available."))
+                } else {
+                    runCatching { view.evaluateJavascript("window.predict($args)", null) }
+                        .onFailure { err ->
+                            result.complete(MaiaPrediction.Unavailable(err.message ?: "Maia WebView unavailable."))
+                        }
+                }
             } catch (e: Exception) {
                 if (e is CancellationException) throw e
                 val message = e.message ?: "Maia could not start."
@@ -377,6 +385,7 @@ class NeuralMaia(private val context: Context) {
             web = null
             // Ask the page to release the ORT session before the renderer goes away.
             runCatching { current?.evaluateJavascript("window.unloadModel && window.unloadModel()", null) }
+            runCatching { current?.removeJavascriptInterface("MaiaAndroid") }
             runCatching { current?.destroy() }
         }
         // The scope stays alive: the next prediction (or warm-up) recreates the page.

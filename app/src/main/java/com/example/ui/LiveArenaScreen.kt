@@ -98,7 +98,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import java.util.Collections
+import java.util.IdentityHashMap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -268,6 +271,7 @@ fun LiveArenaScreen(
 
     val lifecycleOwner = LocalLifecycleOwner.current
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    val destroyedWebViews = remember { Collections.newSetFromMap(IdentityHashMap<WebView, Boolean>()) }
     var isLiveSessionConnected by remember { mutableStateOf(false) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var webViewGeneration by remember { mutableIntStateOf(0) }
@@ -293,10 +297,14 @@ fun LiveArenaScreen(
     // Automatically hide the bottom navigation dock while inside an active live match
     LaunchedEffect(isLiveSessionConnected) {
         viewModel.setLiveMatchActive(isLiveSessionConnected)
+        if (!isLiveSessionConnected) {
+            viewModel.disconnectLiveSession()
+        }
     }
     DisposableEffect(Unit) {
         onDispose {
             viewModel.setLiveMatchActive(false)
+            viewModel.disconnectLiveSession()
         }
     }
 
@@ -333,7 +341,10 @@ fun LiveArenaScreen(
             override fun onTrimMemory(level: Int) {
                 if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
                     mainHandler.post {
-                        runCatching { webViewRef?.clearCache(false) }
+                        val wv = webViewRef ?: return@post
+                        if (wv !in destroyedWebViews) {
+                            runCatching { wv.clearCache(false) }
+                        }
                     }
                 }
             }
@@ -343,7 +354,10 @@ fun LiveArenaScreen(
             @Deprecated("Deprecated in Java")
             override fun onLowMemory() {
                 mainHandler.post {
-                    runCatching { webViewRef?.clearCache(false) }
+                    val wv = webViewRef ?: return@post
+                    if (wv !in destroyedWebViews) {
+                        runCatching { wv.clearCache(false) }
+                    }
                 }
             }
         }
@@ -443,17 +457,19 @@ fun LiveArenaScreen(
                 if (isFullscreen) {
                     Modifier
                 } else {
-                    Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    Modifier.padding(vertical = 4.dp)
                 }
             ),
-        verticalArrangement = Arrangement.spacedBy(if (isFullscreen) 0.dp else 6.dp)
+        verticalArrangement = Arrangement.spacedBy(if (isFullscreen) 0.dp else 4.dp)
     ) {
-        // Spacious, Uncluttered Live Match Header Strip (auto-hidden in Full-Screen Mode)
+        // Compact, Uncluttered Live Match Header Strip (auto-hidden in Full-Screen Mode)
         if (!isFullscreen) {
             GlassCard(
-                cornerRadius = 22.dp,
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                modifier = Modifier.fillMaxWidth()
+                cornerRadius = 18.dp,
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -465,7 +481,7 @@ fun LiveArenaScreen(
                         icon = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Exit Live Match",
                         tint = cs.error,
-                        size = 48.dp,
+                        size = 42.dp,
                         onClick = {
                             viewModel.setFullscreen(false)
                             rendererCrashed = false
@@ -506,7 +522,7 @@ fun LiveArenaScreen(
                         icon = Icons.Filled.Fullscreen,
                         contentDescription = "Full Screen Live Board",
                         tint = cs.onSurface,
-                        size = 48.dp,
+                        size = 42.dp,
                         onClick = { viewModel.setFullscreen(true) },
                         modifier = Modifier.testTag("live_fullscreen_button")
                     )
@@ -516,7 +532,7 @@ fun LiveArenaScreen(
                             icon = Icons.Filled.MoreVert,
                             contentDescription = "Live Match Controls",
                             tint = cs.onSurface,
-                            size = 48.dp,
+                            size = 42.dp,
                             onClick = { showLiveMenu = true },
                             modifier = Modifier.testTag("live_more_controls_button")
                         )
@@ -683,29 +699,55 @@ fun LiveArenaScreen(
             }
         }
 
-        // WebView Viewport + Live Vertical Eval Bar (No rounded RenderNode clip directly over WebView)
+        // WebView Viewport + Responsive Live Eval Bar
+        // On compact phones (<600dp wide), render a slim top HorizontalEvalBar so the live board
+        // receives 100% of the physical screen width (matching a normal mobile browser).
+        // On wider/landscape screens, place VerticalEvalBar beside the board.
+        val isCompactPortraitViewport = LocalConfiguration.current.screenWidthDp < 600
         val viewportContent: @Composable () -> Unit = {
             val useMaiaBar = neuralMaiaSelection.isSelected && settings.evalBarSource == EvalBarSource.MAIA_WIN_PROB
             val liveMaiaWin = if (useMaiaBar && live.evaluation?.fen == live.detectedFen) live.evaluation?.maiaWinProbWhite else null
             val isFreshEvalForBar = if (useMaiaBar) liveMaiaWin != null else (live.barEvaluation != null && live.barEvaluation?.fen == live.detectedFen)
-            Row(modifier = Modifier.fillMaxSize()) {
-                if (showLiveEvalBar && !rendererCrashed) {
-                    VerticalEvalBar(
-                        scoreCpWhite = if (isFreshEvalForBar) (live.barEvaluation?.scoreCpWhite ?: 0) else 0,
-                        mateIn = if (isFreshEvalForBar) live.barEvaluation?.mateIn else null,
-                        orientationWhite = live.orientationWhite,
-                        isLiveActive = live.boardDetected && isFreshEvalForBar,
+            val barScoreCp = if (isFreshEvalForBar) (live.barEvaluation?.scoreCpWhite ?: 0) else 0
+            val barMateIn = if (isFreshEvalForBar) live.barEvaluation?.mateIn else null
+            val barVisible = showLiveEvalBar && !rendererCrashed
+            Column(modifier = Modifier.fillMaxSize()) {
+                if (barVisible && isCompactPortraitViewport && !isFullscreen) {
+                    HorizontalEvalBar(
+                        scoreCpWhite = barScoreCp,
+                        mateIn = barMateIn,
+                        isEvalFresh = live.boardDetected && isFreshEvalForBar,
                         maxPawnsScale = settings.engineBoardTweaks.evalBarMaxPawns,
-                        modifier = Modifier.padding(end = 3.dp, top = 2.dp, bottom = 2.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(22.dp)
+                            .padding(horizontal = 8.dp),
                         winProbWhite = liveMaiaWin
                     )
+                    Spacer(Modifier.height(3.dp))
                 }
-                Box(
+                Row(
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxHeight()
-                        .onSizeChanged { viewportSize = it }
+                        .fillMaxWidth()
                 ) {
+                    if (barVisible && (!isCompactPortraitViewport || isFullscreen)) {
+                        VerticalEvalBar(
+                            scoreCpWhite = barScoreCp,
+                            mateIn = barMateIn,
+                            orientationWhite = live.orientationWhite,
+                            isLiveActive = live.boardDetected && isFreshEvalForBar,
+                            maxPawnsScale = settings.engineBoardTweaks.evalBarMaxPawns,
+                            modifier = Modifier.padding(end = 3.dp, top = 2.dp, bottom = 2.dp),
+                            winProbWhite = liveMaiaWin
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .onSizeChanged { viewportSize = it }
+                    ) {
                 if (rendererCrashed) {
                     Box(
                         contentAlignment = Alignment.Center,
@@ -796,9 +838,10 @@ fun LiveArenaScreen(
                             factory = { ctx ->
                                 WebView(ctx).apply {
                                     setBackgroundColor(webViewBgArgb)
-                                    // Keep renderer IMPORTANT so Android LMK doesn't kill live games
+                                    // Keep renderer IMPORTANT while visible, but waive when covered so LMKD
+                                    // targets the background WebView rather than killing the entire app process.
                                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                                        setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+                                        setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true)
                                     }
                                     runCatching {
                                         val cm = CookieManager.getInstance()
@@ -891,21 +934,21 @@ fun LiveArenaScreen(
                                             view: WebView?,
                                             detail: RenderProcessGoneDetail?
                                         ): Boolean {
-                                            mainHandler.post {
-                                                pageLoaded = false
-                                                lastLoadedUrl = ""
-                                                view?.let { dead ->
-                                                    runCatching {
-                                                        dead.stopLoading()
-                                                        dead.removeJavascriptInterface("AcasCommLink")
-                                                        (dead.parent as? ViewGroup)?.removeView(dead)
-                                                        dead.destroy()
-                                                    }
+                                            // Detach and destroy synchronously on the UI thread (required by
+                                            // Android WebView) and record it so AndroidView.onRelease never
+                                            // invokes pause/clearCache/destroy a second time on a dead renderer.
+                                            if (view != null && destroyedWebViews.add(view)) {
+                                                runCatching {
+                                                    view.removeJavascriptInterface("AcasCommLink")
+                                                    (view.parent as? ViewGroup)?.removeView(view)
+                                                    view.destroy()
                                                 }
-                                                if (webViewRef == view) webViewRef = null
-                                                // Never auto-reload in a loop on renderer OOM; show clean recovery card
-                                                rendererCrashed = true
                                             }
+                                            if (webViewRef == view) webViewRef = null
+                                            pageLoaded = false
+                                            lastLoadedUrl = ""
+                                            // Never auto-reload in a loop on renderer OOM; show clean recovery card
+                                            rendererCrashed = true
                                             return true
                                         }
                                     }
@@ -914,14 +957,16 @@ fun LiveArenaScreen(
                                 }
                             },
                             onRelease = { wv ->
-                                runCatching {
-                                    wv.onPause()
-                                    wv.stopLoading()
-                                    wv.clearCache(true)
-                                    wv.removeJavascriptInterface("AcasCommLink")
-                                    (wv.parent as? ViewGroup)?.removeView(wv)
-                                    wv.removeAllViews()
-                                    wv.destroy()
+                                if (destroyedWebViews.add(wv)) {
+                                    runCatching {
+                                        wv.onPause()
+                                        wv.stopLoading()
+                                        wv.clearCache(false)
+                                        wv.removeJavascriptInterface("AcasCommLink")
+                                        (wv.parent as? ViewGroup)?.removeView(wv)
+                                        wv.removeAllViews()
+                                        wv.destroy()
+                                    }
                                 }
                                 if (webViewRef == wv) {
                                     webViewRef = null
@@ -955,6 +1000,9 @@ fun LiveArenaScreen(
                             pillOffsetY = pillOffsetY.coerceIn(0f, maxY)
                         }
                     }
+                    // Show draggable floating tactical pill in Fullscreen Mode (when the bottom HUD card
+                    // is hidden) so it does not cover Chess.com/Lichess top-left navigation menus otherwise.
+                    if (isFullscreen) {
                     Surface(
                         shape = CircleShape,
                         color = cs.surfaceContainerHigh.copy(alpha = if (settings.ghostMode) 0.55f else 0.94f),
@@ -1020,6 +1068,7 @@ fun LiveArenaScreen(
                             }
                         }
                     }
+                    }
 
                     // Exit Fullscreen Floating Glass Button when in Fullscreen Mode
                     if (isFullscreen) {
@@ -1038,23 +1087,16 @@ fun LiveArenaScreen(
                 }
                 }
             }
+            }
         }
 
-        // Single stable Box prevents WebView destruction/reload when toggling Fullscreen Mode
+        // Single stable edge-to-edge Box prevents WebView destruction/reload when toggling Fullscreen Mode
+        // and gives the chess site the full physical screen width (no side borders/gutters).
         Box(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .then(
-                    if (isFullscreen) {
-                        Modifier
-                    } else {
-                        Modifier
-                            .background(cs.surfaceContainerLowest)
-                            .border(1.dp, cs.outlineVariant.copy(alpha = 0.65f))
-                            .padding(2.dp)
-                    }
-                )
+                .background(cs.surfaceContainerLowest)
         ) {
             viewportContent()
         }
@@ -1069,6 +1111,7 @@ fun LiveArenaScreen(
                     tonalElevation = 2.dp,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .padding(horizontal = 8.dp)
                         .testTag("live_post_game_review_banner")
                 ) {
                     Row(
@@ -1130,9 +1173,11 @@ fun LiveArenaScreen(
 
             // Collapsible Smoked Glass Tactical HUD & LFM3 Coach Drawer
             GlassCard(
-                cornerRadius = 22.dp,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                modifier = Modifier.fillMaxWidth()
+                cornerRadius = 18.dp,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
