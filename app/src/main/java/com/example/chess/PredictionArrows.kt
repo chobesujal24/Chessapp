@@ -12,7 +12,10 @@ internal fun predictionArrows(evaluation: EngineEvaluation, showOpponent: Boolea
         val opponent = evaluation.opponentReplyUci?.takeIf { showOpponent && it.isNotBlank() }
         return PredictionArrows(opponent, null)
     }
-    val human = evaluation.maiaPredictionUci?.takeIf { showHuman && it.isNotBlank() }
+    val topSolidUci = evaluation.pvLines.firstOrNull()?.movesUci?.firstOrNull()
+    val human = evaluation.maiaPredictionUci?.takeIf {
+        showHuman && it.isNotBlank() && !(evaluation.isFusionBlended && it.equals(topSolidUci, ignoreCase = true))
+    }
     val fallbackOpp = if (!evaluation.maiaPredictsCurrent) evaluation.maiaPredictionUci else null
     val opponent = (evaluation.opponentReplyUci ?: fallbackOpp)
         ?.takeIf { showOpponent && it.isNotBlank() && it != human }

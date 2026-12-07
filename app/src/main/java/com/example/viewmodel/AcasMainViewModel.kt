@@ -6,9 +6,11 @@ import android.net.Uri
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.chess.BotTimeControl
 import com.example.chess.CapturedDelta
 import com.example.chess.ChessBoardEngine
 import com.example.chess.FenValidation
+import com.example.chess.FusionBlender
 import com.example.chess.ChessBotProfile
 import com.example.chess.ChessBotRoster
 import com.example.chess.ChessMove
@@ -23,10 +25,13 @@ import com.example.chess.EngineProfile
 import com.example.chess.EvalBarSource
 import com.example.chess.formatMaiaWinProb
 import com.example.chess.GameReviewAnalyzer
+import com.example.chess.GameReviewSpeedPreset
 import com.example.chess.GameReviewSubMode
 import com.example.chess.GameReviewUiState
 import com.example.chess.GameStatus
 import com.example.chess.GameTermination
+import com.example.chess.MaiaMoveCandidate
+import com.example.chess.MaiaMoveSampler
 import com.example.chess.MaiaPersonalityConfig
 import com.example.chess.MoveQuality
 import com.example.chess.NeuralMaiaRole
@@ -82,6 +87,8 @@ import com.example.data.UpdatePreferencesConfig
 import com.example.data.VoiceAdvancedConfig
 import com.example.live.ChessComGameSummary
 import com.example.live.ChessComPubApiClient
+import com.example.live.LichessPerfFilter
+import com.example.live.LichessSyncClient
 import com.example.live.LiveChessSite
 import com.example.maia.MaiaAvailability
 import com.example.maia.MaiaPrediction
@@ -94,6 +101,7 @@ import com.example.ui.theme.PieceVisualStyle
 import com.example.update.AppUpdateManager
 import com.example.update.UpdateUiState
 import org.json.JSONObject
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -158,6 +166,13 @@ data class StudioUiState(
     val coachRetryPrompt: String? = null,
     val gameStatus: GameStatus = GameStatus(),
     val gameResultText: String? = null,
+    val botTimeControl: BotTimeControl = BotTimeControl.UNLIMITED,
+    val whiteClockMs: Long = 0L,
+    val blackClockMs: Long = 0L,
+    val maiaTemperature: Float = 0.85f,
+    val maiaTopP: Float = 0.90f,
+    val maiaOpeningVariety: Boolean = true,
+    val maiaHumanPauses: Boolean = true,
     /** Why the neural helper has no arrow for this position, or null when it is fine. */
     val maiaStatusLine: String? = null
 )
@@ -215,6 +230,16 @@ data class ChessComSyncUiState(
     val lastSyncedEpochMs: Long = 0L
 )
 
+@Immutable
+data class LichessSyncUiState(
+    val username: String = "",
+    val perfFilter: LichessPerfFilter = LichessPerfFilter.ALL,
+    val isLoading: Boolean = false,
+    val errorMessage: String? = null,
+    val games: List<ChessComGameSummary> = emptyList(),
+    val lastSyncedEpochMs: Long = 0L
+)
+
 class AcasMainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val prefsStore = AcasPreferencesStore(application)
@@ -235,6 +260,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     private var neuralLivePredictionFen: String? = null
     private var neuralLiveRequestedAnchor: String? = null
     private val chessComApi = ChessComPubApiClient()
+    private val lichessApi = LichessSyncClient()
     private val puzzleClient = TacticalPuzzleClient()
     private val soundEngine = ChessSoundEngine(application)
     val coachEngine = Lfm3ChessCoach()
@@ -322,6 +348,9 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     private val _chessComSyncState = MutableStateFlow(ChessComSyncUiState())
     val chessComSyncState: StateFlow<ChessComSyncUiState> = _chessComSyncState.asStateFlow()
 
+    private val _lichessSyncState = MutableStateFlow(LichessSyncUiState())
+    val lichessSyncState: StateFlow<LichessSyncUiState> = _lichessSyncState.asStateFlow()
+
     private val _liveFinishedGame = MutableStateFlow<LiveFinishedGameBanner?>(null)
     val liveFinishedGame: StateFlow<LiveFinishedGameBanner?> = _liveFinishedGame.asStateFlow()
 
@@ -334,13 +363,17 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     private var liveBarTarget: String? = null
     private var studioEvalJob: Job? = null
     private var studioBotJob: Job? = null
+    private var studioClockJob: Job? = null
     private var liveEvalJob: Job? = null
     private var coachStreamJob: Job? = null
     private val coachQuestionMutex = Mutex()
     private var eloEyeJob: Job? = null
     private var gameReviewJob: Job? = null
+    private var lastReviewedGame: ParsedPgnGame? = null
+    private var lastReviewedFlip: Boolean = false
     private var reviewVariationEvalJob: Job? = null
     private var chessComFetchJob: Job? = null
+    private var lichessFetchJob: Job? = null
     private var puzzleEvalJob: Job? = null
     private var puzzleTransitionJob: Job? = null
     private var puzzleAttemptSnapshotPos: ChessPosition? = null
@@ -472,12 +505,14 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         liveBarJob?.cancel()
         studioEvalJob?.cancel()
         studioBotJob?.cancel()
+        studioClockJob?.cancel()
         liveEvalJob?.cancel()
         coachStreamJob?.cancel()
         eloEyeJob?.cancel()
         gameReviewJob?.cancel()
         reviewVariationEvalJob?.cancel()
         chessComFetchJob?.cancel()
+        lichessFetchJob?.cancel()
         puzzleEvalJob?.cancel()
         puzzleTransitionJob?.cancel()
         neuralStudioJob?.cancel()
@@ -530,6 +565,9 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     private fun isMaiaPrimaryFor(variant: ChessVariant, s: AcasSettings = settings.value): Boolean =
         variant == ChessVariant.STANDARD && neuralMaia.selected() && s.neuralMaiaRole == NeuralMaiaRole.PRIMARY
 
+    private fun isMaiaFusionFor(variant: ChessVariant, s: AcasSettings = settings.value): Boolean =
+        variant == ChessVariant.STANDARD && neuralMaia.selected() && s.neuralMaiaRole == NeuralMaiaRole.FUSION
+
     private fun usesMaiaEvalBarFor(variant: ChessVariant, s: AcasSettings = settings.value): Boolean =
         variant == ChessVariant.STANDARD && neuralMaia.selected() && s.evalBarSource == EvalBarSource.MAIA_WIN_PROB
 
@@ -581,6 +619,30 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { prefsStore.setNeuralMaiaRole(role) }
     }
 
+    fun setFusionMaxCpLoss(cpLoss: Int) {
+        val clamped = cpLoss.coerceIn(10, 300)
+        viewModelScope.launch {
+            prefsStore.setFusionMaxCpLoss(clamped)
+            if (isMaiaFusionFor(_studioState.value.position.variant)) {
+                evaluateStudioPosition(speakAlert = false)
+            }
+            val live = _liveState.value
+            if (live.boardDetected && isMaiaFusionFor(ChessVariant.STANDARD)) {
+                evaluateLiveFen(live.detectedFen, live.orientationWhite, live.detectedHost, speakAlert = false)
+            }
+        }
+    }
+
+    fun setGameReviewSpeedPreset(preset: GameReviewSpeedPreset) {
+        viewModelScope.launch { prefsStore.setGameReviewSpeedPreset(preset) }
+    }
+
+    fun reanalyzeCurrentGameReview(preset: GameReviewSpeedPreset = settings.value.gameReviewSpeedPreset) {
+        val game = lastReviewedGame ?: return
+        viewModelScope.launch { prefsStore.setGameReviewSpeedPreset(preset) }
+        startGameReview(game, flipForBlack = lastReviewedFlip, preset = preset)
+    }
+
     fun setEvalBarSource(source: EvalBarSource) {
         viewModelScope.launch { prefsStore.setEvalBarSource(source) }
     }
@@ -605,7 +667,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         evaluation: EngineEvaluation?,
         perspective: PieceColor
     ): String? =
-        if (!neuralMaia.predictsCurrentPosition() && pos.sideToMove == perspective) {
+        if (!isMaiaFusionFor(pos.variant) && !neuralMaia.predictsCurrentPosition() && pos.sideToMove == perspective) {
             evaluation?.pvLines?.firstOrNull()?.movesUci?.firstOrNull()
         } else null
 
@@ -622,7 +684,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             return null
         }
         val sourceFen = pos.toFen()
-        val predictsCurrent = forceCurrent || neuralMaia.predictsCurrentPosition()
+        val predictsCurrent = forceCurrent || isMaiaFusionFor(pos.variant) || neuralMaia.predictsCurrentPosition()
         // Without an engine line (or in primary/current mode) predict the side to move directly.
         val best = if (!predictsCurrent && pos.sideToMove == perspective) {
             evaluation?.pvLines?.firstOrNull()?.movesUci?.firstOrNull()?.let { uci ->
@@ -775,10 +837,47 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         )
     }
 
+    private fun EngineEvaluation.withNeuralMerged(
+        sideToMove: PieceColor,
+        predicted: ResolvedNeuralPrediction,
+        applyFusion: Boolean
+    ): EngineEvaluation {
+        val top = predicted.primary
+        val blendedLines = if (applyFusion && predicted.predictsCurrent && pvLines.isNotEmpty()) {
+            val candidates = predicted.topMoves.map { item ->
+                MaiaMoveCandidate(uci = item.move.uci, san = item.san, probability = item.confidence)
+            }
+            FusionBlender.blend(
+                sideToMove = sideToMove,
+                engineLines = pvLines,
+                maiaCandidates = candidates,
+                maxCpLoss = settings.value.fusionMaxCpLoss,
+                modelLabel = _neuralMaiaSelection.value.label
+            )
+        } else pvLines
+        val topLine = blendedLines.firstOrNull()
+        val didBlend = blendedLines.any { it.isFusionLine }
+        val activeNames = if (didBlend) {
+            (activeEngineNames + _neuralMaiaSelection.value.label).distinct()
+        } else activeEngineNames
+        return copy(
+            pvLines = blendedLines,
+            activeEngineNames = activeNames,
+            opponentReplyUci = if (didBlend) topLine?.movesUci?.getOrNull(1) ?: opponentReplyUci else opponentReplyUci,
+            opponentReplySan = if (didBlend) topLine?.movesSan?.getOrNull(1) ?: opponentReplySan else opponentReplySan,
+            maiaPredictionUci = top.move.uci,
+            maiaPredictionSan = top.san,
+            maiaPredictionSpoken = ChessBoardEngine.sanToSpoken(top.san),
+            maiaConfidence = top.confidence,
+            maiaWinProbWhite = predicted.winProbWhite,
+            maiaPredictsCurrent = predicted.predictsCurrent
+        )
+    }
+
     /**
      * Every streaming eval update replaces the whole evaluation object. Re-applying the
-     * cached neural arrow keeps the human prediction visible while the engine keeps
-     * deepening, instead of it flickering away on the next partial update.
+     * cached neural arrow (and Fusion ranking when active) keeps human guidance visible
+     * while the engine keeps deepening, instead of it flickering away on the next partial update.
      */
     private fun EngineEvaluation.withCachedNeuralArrow(
         pos: ChessPosition,
@@ -789,55 +888,41 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         // leading engine move that this arrow was computed for.
         if (cached.sourceFen != fen) return this
         if (cached.model != neuralMaia.selectedModel()) return this
-        val expectedPredictsCurrent = neuralMaia.predictsCurrentPosition() || pos.sideToMove != perspective
+        val fusion = isMaiaFusionFor(pos.variant)
+        val expectedPredictsCurrent = fusion || neuralMaia.predictsCurrentPosition() || pos.sideToMove != perspective
         if (cached.predictsCurrent != expectedPredictsCurrent) return this
         if (cached.perspective != perspective) return this
         val expectedAnchor = if (!expectedPredictsCurrent) {
             pvLines.firstOrNull()?.movesUci?.firstOrNull()
         } else null
         if (cached.anchorBestMoveUci != expectedAnchor) return this
-        val top = cached.prediction.primary
-        return copy(
-            maiaPredictionUci = top.move.uci,
-            maiaPredictionSan = top.san,
-            maiaPredictionSpoken = ChessBoardEngine.sanToSpoken(top.san),
-            maiaConfidence = top.confidence,
-            maiaWinProbWhite = cached.prediction.winProbWhite,
-            maiaPredictsCurrent = cached.prediction.predictsCurrent
-        )
+        return withNeuralMerged(pos.sideToMove, cached.prediction, applyFusion = fusion)
     }
 
-    /** Merges a neural arrow into the studio evaluation of one exact position and anchor move. */
+    /** Merges a neural arrow (and Fusion ranking when active) into the studio evaluation. */
     private fun attachStudioNeuralPrediction(
         targetFen: String,
         anchorBestMoveUci: String?,
         predicted: ResolvedNeuralPrediction
     ) {
-        val top = predicted.primary
         _studioState.update { current ->
             val curEval = current.evaluation
             if (current.position.toFen() != targetFen || curEval?.fen != targetFen) return@update current
             if (anchorBestMoveUci != null && curEval.pvLines.firstOrNull()?.movesUci?.firstOrNull() != anchorBestMoveUci) {
                 return@update current
             }
+            val fusion = isMaiaFusionFor(current.position.variant)
             current.copy(
                 maiaStatusLine = null,
-                evaluation = curEval.copy(
-                    maiaPredictionUci = top.move.uci,
-                    maiaPredictionSan = top.san,
-                    maiaPredictionSpoken = ChessBoardEngine.sanToSpoken(top.san),
-                    maiaConfidence = top.confidence,
-                    maiaWinProbWhite = predicted.winProbWhite,
-                    maiaPredictsCurrent = predicted.predictsCurrent
-                )
+                evaluation = curEval.withNeuralMerged(current.position.sideToMove, predicted, applyFusion = fusion)
             )
         }
     }
 
     /**
-     * Merges a neural arrow into the live evaluation of one exact observed FEN.
-     * When [allowStandalone] is true (opponent's turn with `onlyCalculateOwnTurn`),
-     * creates a depth-0 container so the arrow renders even without a Stockfish search.
+     * Merges a neural arrow (and Fusion ranking when active) into the live evaluation of one
+     * exact observed FEN. When [allowStandalone] is true (opponent's turn with
+     * `onlyCalculateOwnTurn`), creates a depth-0 container so the arrow renders standalone.
      */
     private fun attachLiveNeuralPrediction(
         fen: String,
@@ -846,6 +931,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         allowStandalone: Boolean = false
     ) {
         val top = predicted.primary
+        val sideToMove = if (fen.split(' ').getOrNull(1) == "b") PieceColor.BLACK else PieceColor.WHITE
+        val fusion = isMaiaFusionFor(ChessVariant.STANDARD)
         _liveState.update { current ->
             if (current.detectedFen != fen) return@update current
             val curEval = current.evaluation
@@ -855,14 +942,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 }
                 current.copy(
                     maiaStatusLine = null,
-                    evaluation = curEval.copy(
-                        maiaPredictionUci = top.move.uci,
-                        maiaPredictionSan = top.san,
-                        maiaPredictionSpoken = ChessBoardEngine.sanToSpoken(top.san),
-                        maiaConfidence = top.confidence,
-                        maiaWinProbWhite = predicted.winProbWhite,
-                        maiaPredictsCurrent = predicted.predictsCurrent
-                    )
+                    evaluation = curEval.withNeuralMerged(sideToMove, predicted, applyFusion = fusion)
                 )
             } else if (allowStandalone) {
                 val bar = current.barEvaluation?.takeIf { it.fen == fen }
@@ -1213,14 +1293,14 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 return@launch
             }
 
-            // In companion overlay mode, when predicting the current side to move (either
-            // configured explicitly or on the opponent's turn), launch Maia immediately in
-            // parallel instead of waiting for Stockfish's first PV line.
-            if (neuralMaia.selected() && (neuralMaia.predictsCurrentPosition() || pos.sideToMove != perspective)) {
+            // In companion overlay or Fusion mode, when predicting the current side to move,
+            // launch Maia immediately in parallel instead of waiting for Stockfish's first PV line.
+            val useLiveFusion = isMaiaFusionFor(ChessVariant.STANDARD, s)
+            if (neuralMaia.selected() && (useLiveFusion || neuralMaia.predictsCurrentPosition() || pos.sideToMove != perspective)) {
                 neuralLivePredictionFen = fen
                 neuralLiveRequestedAnchor = null
                 neuralLiveJob = viewModelScope.launch {
-                    val predicted = neuralPrediction(pos, evaluation = null, perspective, historySnapshot)
+                    val predicted = neuralPrediction(pos, evaluation = null, perspective, historySnapshot, forceCurrent = useLiveFusion)
                         ?: return@launch
                     attachLiveNeuralPrediction(fen, anchorBestMoveUci = null, predicted)
                 }
@@ -1230,12 +1310,17 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             // Keep live native Stockfish hash aligned with barHashMb (<=64 MB) while
             // Chromium WebView(s) are live so alternating bar/main searches do not
             // free & reallocate 128-256 MB transposition tables mid-game.
+            // In Fusion mode, request at least 4 PV lines so Maia can rank safe candidates.
             val liveHashCap = barHashMb()
             val liveProfiles = (if (neuralMaia.selected()) s.engineProfiles.filterNot { it.kind == EngineKind.MAIA_HUMAN } else s.engineProfiles)
                 .map { profile ->
-                    if (profile.kind == EngineKind.NATIVE_STOCKFISH_UCI && profile.hashMb > liveHashCap) {
+                    var adjusted = if (profile.kind == EngineKind.NATIVE_STOCKFISH_UCI && profile.hashMb > liveHashCap) {
                         profile.copy(hashMb = liveHashCap)
                     } else profile
+                    if (useLiveFusion && adjusted.enabled && adjusted.multiPv < 4) {
+                        adjusted = adjusted.copy(multiPv = 4)
+                    }
+                    adjusted
                 }
             engineCoordinator.evaluatePositionStream(
                 pos = pos,
@@ -1341,16 +1426,81 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
 
     fun currentStudioBot(): ChessBotProfile = ChessBotRoster.byId(_studioState.value.selectedBotId)
 
+    private fun greetingForBot(botId: String): String {
+        if (botId == MaiaMoveSampler.NEURAL_MAIA_BOT_ID) {
+            val sel = _neuralMaiaSelection.value
+            return if (sel.isSelected) {
+                "${sel.label}: Ready for a human-like game! Good luck."
+            } else {
+                "Select a Maia 3, DoppelMaia, or bundled Maia model in AI Lab to play offline."
+            }
+        }
+        return ChessBotRoster.byId(botId).greeting
+    }
+
+    private fun botDisplayTitle(botId: String): String {
+        if (botId == MaiaMoveSampler.NEURAL_MAIA_BOT_ID) {
+            val sel = _neuralMaiaSelection.value
+            return if (sel.isSelected) sel.label else "Neural Maia"
+        }
+        val bot = ChessBotRoster.byId(botId)
+        return "${bot.name} (${bot.rating})"
+    }
+
+    private fun restartStudioClockIfNeeded() {
+        studioClockJob?.cancel()
+        val snap = _studioState.value
+        if (snap.playMode == StudioPlayMode.ANALYZE || !snap.botTimeControl.isTimed || snap.gameResultText != null) return
+        if (snap.moveHistory.isEmpty()) return
+        studioClockJob = viewModelScope.launch {
+            var lastTickMs = System.currentTimeMillis()
+            while (true) {
+                delay(200L)
+                val now = System.currentTimeMillis()
+                val delta = (now - lastTickMs).coerceIn(0L, 2_000L)
+                lastTickMs = now
+                val cur = _studioState.value
+                if (cur.playMode == StudioPlayMode.ANALYZE || !cur.botTimeControl.isTimed || cur.gameResultText != null) break
+                val whiteTurn = cur.position.sideToMove == PieceColor.WHITE
+                val nextWhite = if (whiteTurn) (cur.whiteClockMs - delta).coerceAtLeast(0L) else cur.whiteClockMs
+                val nextBlack = if (!whiteTurn) (cur.blackClockMs - delta).coerceAtLeast(0L) else cur.blackClockMs
+                val timedOutWhite = whiteTurn && nextWhite == 0L
+                val timedOutBlack = !whiteTurn && nextBlack == 0L
+                if (timedOutWhite || timedOutBlack) {
+                    val winner = if (timedOutWhite) PieceColor.BLACK else PieceColor.WHITE
+                    val res = if (winner == PieceColor.WHITE) "1-0" else "0-1"
+                    val msg = "${winner.displayName()} wins on time!"
+                    studioBotJob?.cancel()
+                    _studioState.update {
+                        it.copy(
+                            whiteClockMs = nextWhite,
+                            blackClockMs = nextBlack,
+                            isBotThinking = false,
+                            queuedPremove = null,
+                            gameStatus = GameStatus(GameTermination.TIMEOUT, winner, msg, res),
+                            gameResultText = msg,
+                            botStatusLine = msg
+                        )
+                    }
+                    break
+                } else {
+                    _studioState.update { it.copy(whiteClockMs = nextWhite, blackClockMs = nextBlack) }
+                }
+            }
+        }
+    }
+
     fun setStudioPlayMode(mode: StudioPlayMode) {
         studioBotJob?.cancel()
+        studioClockJob?.cancel()
         val prev = _studioState.value
-        val bot = ChessBotRoster.byId(prev.selectedBotId)
         val startPos = ChessBoardEngine.initialPosition(prev.variant)
         val greeting = when (mode) {
             StudioPlayMode.ANALYZE -> ""
-            StudioPlayMode.PLAY_BOT -> bot.greeting
-            StudioPlayMode.PLAY_COACH -> "${currentPersona().name}: Let's spar vs ${bot.name} (${bot.rating})! I'll coach every move and flag blunders."
+            StudioPlayMode.PLAY_BOT -> greetingForBot(prev.selectedBotId)
+            StudioPlayMode.PLAY_COACH -> "${currentPersona().name}: Let's spar vs ${botDisplayTitle(prev.selectedBotId)}! I'll coach every move and flag blunders."
         }
+        val initialClock = prev.botTimeControl.initialMs
         _studioState.value = StudioUiState(
             variant = prev.variant,
             position = startPos,
@@ -1360,6 +1510,13 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             playMode = mode,
             selectedBotId = prev.selectedBotId,
             playerColorWhite = prev.playerColorWhite,
+            botTimeControl = prev.botTimeControl,
+            whiteClockMs = initialClock,
+            blackClockMs = initialClock,
+            maiaTemperature = prev.maiaTemperature,
+            maiaTopP = prev.maiaTopP,
+            maiaOpeningVariety = prev.maiaOpeningVariety,
+            maiaHumanPauses = prev.maiaHumanPauses,
             botStatusLine = greeting
         )
         evaluateStudioPosition(speakAlert = false)
@@ -1367,23 +1524,34 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun selectStudioBot(botId: String) {
-        val bot = ChessBotRoster.byId(botId)
         val prev = _studioState.value
+        val isNeural = botId == MaiaMoveSampler.NEURAL_MAIA_BOT_ID
+        val resolvedId = if (isNeural) MaiaMoveSampler.NEURAL_MAIA_BOT_ID else ChessBotRoster.byId(botId).id
+        val nextVariant = if (isNeural && prev.variant != ChessVariant.STANDARD) ChessVariant.STANDARD else prev.variant
         val nextMode = if (prev.playMode == StudioPlayMode.ANALYZE) StudioPlayMode.PLAY_BOT else prev.playMode
         studioBotJob?.cancel()
-        val startPos = ChessBoardEngine.initialPosition(prev.variant)
+        studioClockJob?.cancel()
+        val startPos = ChessBoardEngine.initialPosition(nextVariant)
+        val initialClock = prev.botTimeControl.initialMs
         _studioState.value = StudioUiState(
-            variant = prev.variant,
+            variant = nextVariant,
             position = startPos,
             boardFlipped = !prev.playerColorWhite,
             opening = OpeningExplorer.recognize(emptyList(), startPos),
             capturedDelta = ChessBoardEngine.computeCapturedDelta(startPos),
             playMode = nextMode,
-            selectedBotId = bot.id,
+            selectedBotId = resolvedId,
             playerColorWhite = prev.playerColorWhite,
-            botStatusLine = bot.greeting
+            botTimeControl = prev.botTimeControl,
+            whiteClockMs = initialClock,
+            blackClockMs = initialClock,
+            maiaTemperature = prev.maiaTemperature,
+            maiaTopP = prev.maiaTopP,
+            maiaOpeningVariety = prev.maiaOpeningVariety,
+            maiaHumanPauses = prev.maiaHumanPauses,
+            botStatusLine = greetingForBot(resolvedId)
         )
-        _statusBanner.value = "Match vs ${bot.name} (${bot.rating}) started"
+        _statusBanner.value = "Match vs ${botDisplayTitle(resolvedId)} started"
         evaluateStudioPosition(speakAlert = false)
         triggerBotTurnIfNeeded()
     }
@@ -1391,8 +1559,9 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     fun setStudioPlayerColor(playWhite: Boolean) {
         val prev = _studioState.value
         studioBotJob?.cancel()
+        studioClockJob?.cancel()
         val startPos = ChessBoardEngine.initialPosition(prev.variant)
-        val bot = ChessBotRoster.byId(prev.selectedBotId)
+        val initialClock = prev.botTimeControl.initialMs
         _studioState.value = StudioUiState(
             variant = prev.variant,
             position = startPos,
@@ -1402,8 +1571,91 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             playMode = prev.playMode,
             selectedBotId = prev.selectedBotId,
             playerColorWhite = playWhite,
-            botStatusLine = if (prev.playMode == StudioPlayMode.ANALYZE) "" else bot.greeting
+            botTimeControl = prev.botTimeControl,
+            whiteClockMs = initialClock,
+            blackClockMs = initialClock,
+            maiaTemperature = prev.maiaTemperature,
+            maiaTopP = prev.maiaTopP,
+            maiaOpeningVariety = prev.maiaOpeningVariety,
+            maiaHumanPauses = prev.maiaHumanPauses,
+            botStatusLine = if (prev.playMode == StudioPlayMode.ANALYZE) "" else greetingForBot(prev.selectedBotId)
         )
+        evaluateStudioPosition(speakAlert = false)
+        triggerBotTurnIfNeeded()
+    }
+
+    fun setBotTimeControl(tc: BotTimeControl) {
+        studioClockJob?.cancel()
+        _studioState.update { st ->
+            st.copy(
+                botTimeControl = tc,
+                whiteClockMs = tc.initialMs,
+                blackClockMs = tc.initialMs
+            )
+        }
+        restartStudioClockIfNeeded()
+    }
+
+    fun setMaiaBotVariety(temperature: Float, topP: Float = _studioState.value.maiaTopP) {
+        _studioState.update {
+            it.copy(
+                maiaTemperature = temperature.coerceIn(0f, 2.0f),
+                maiaTopP = topP.coerceIn(0.1f, 1.0f)
+            )
+        }
+    }
+
+    fun setMaiaOpeningVariety(enabled: Boolean) {
+        _studioState.update { it.copy(maiaOpeningVariety = enabled) }
+    }
+
+    fun setMaiaHumanPauses(enabled: Boolean) {
+        _studioState.update { it.copy(maiaHumanPauses = enabled) }
+    }
+
+    /**
+     * Jumps straight into an offline Bot/Maia match starting from [pos] (used by Analysis Studio,
+     * Visual Board Editor, and Game Review "Play From Here").
+     */
+    fun playFromPosition(
+        pos: ChessPosition,
+        playerWhite: Boolean = pos.sideToMove == PieceColor.WHITE,
+        preferNeuralMaia: Boolean = false
+    ) {
+        studioBotJob?.cancel()
+        studioClockJob?.cancel()
+        val prev = _studioState.value
+        val botId = if (preferNeuralMaia && pos.variant == ChessVariant.STANDARD && neuralMaia.selected()) {
+            MaiaMoveSampler.NEURAL_MAIA_BOT_ID
+        } else if (prev.selectedBotId == MaiaMoveSampler.NEURAL_MAIA_BOT_ID && pos.variant != ChessVariant.STANDARD) {
+            "bot_nelson"
+        } else {
+            prev.selectedBotId
+        }
+        val status = ChessBoardEngine.evaluateGameStatus(pos, emptyList())
+        val initialClock = prev.botTimeControl.initialMs
+        _boardWorkspaceMode.value = BoardWorkspaceMode.PLAY
+        _studioState.value = StudioUiState(
+            variant = pos.variant,
+            position = pos,
+            boardFlipped = !playerWhite,
+            opening = OpeningExplorer.recognize(emptyList(), pos),
+            capturedDelta = ChessBoardEngine.computeCapturedDelta(pos),
+            playMode = StudioPlayMode.PLAY_BOT,
+            selectedBotId = botId,
+            playerColorWhite = playerWhite,
+            botTimeControl = prev.botTimeControl,
+            whiteClockMs = initialClock,
+            blackClockMs = initialClock,
+            maiaTemperature = prev.maiaTemperature,
+            maiaTopP = prev.maiaTopP,
+            maiaOpeningVariety = prev.maiaOpeningVariety,
+            maiaHumanPauses = prev.maiaHumanPauses,
+            gameStatus = status,
+            gameResultText = if (status.isOver) status.message else null,
+            botStatusLine = "Playing from custom position vs ${botDisplayTitle(botId)}"
+        )
+        _statusBanner.value = "Playing from position vs ${botDisplayTitle(botId)}"
         evaluateStudioPosition(speakAlert = false)
         triggerBotTurnIfNeeded()
     }
@@ -1495,9 +1747,13 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
 
     fun selectVariant(variant: ChessVariant) {
         studioBotJob?.cancel()
+        studioClockJob?.cancel()
         val prev = _studioState.value
+        val resolvedBot = if (prev.selectedBotId == MaiaMoveSampler.NEURAL_MAIA_BOT_ID && variant != ChessVariant.STANDARD) {
+            "bot_nelson"
+        } else prev.selectedBotId
         val startPos = ChessBoardEngine.initialPosition(variant)
-        val bot = ChessBotRoster.byId(prev.selectedBotId)
+        val initialClock = prev.botTimeControl.initialMs
         _studioState.value = StudioUiState(
             variant = variant,
             position = startPos,
@@ -1505,9 +1761,16 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             opening = OpeningExplorer.recognize(emptyList(), startPos),
             capturedDelta = ChessBoardEngine.computeCapturedDelta(startPos),
             playMode = prev.playMode,
-            selectedBotId = prev.selectedBotId,
+            selectedBotId = resolvedBot,
             playerColorWhite = prev.playerColorWhite,
-            botStatusLine = if (prev.playMode == StudioPlayMode.ANALYZE) "" else bot.greeting
+            botTimeControl = prev.botTimeControl,
+            whiteClockMs = initialClock,
+            blackClockMs = initialClock,
+            maiaTemperature = prev.maiaTemperature,
+            maiaTopP = prev.maiaTopP,
+            maiaOpeningVariety = prev.maiaOpeningVariety,
+            maiaHumanPauses = prev.maiaHumanPauses,
+            botStatusLine = if (prev.playMode == StudioPlayMode.ANALYZE) "" else greetingForBot(resolvedBot)
         )
         evaluateStudioPosition(speakAlert = false)
         triggerBotTurnIfNeeded()
@@ -1540,6 +1803,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             return false
         }
         studioBotJob?.cancel()
+        studioClockJob?.cancel()
         val status = ChessBoardEngine.evaluateGameStatus(parsed, emptyList())
         _studioState.update {
             it.copy(
@@ -1837,11 +2101,19 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         val updatedMoves = st.moveHistory + provisionalRecord
         val openingRec = OpeningExplorer.recognize(updatedMoves.map { it.uci }, nextPos)
         val bot = ChessBotRoster.byId(st.selectedBotId)
+        val isNeuralBot = st.selectedBotId == MaiaMoveSampler.NEURAL_MAIA_BOT_ID
         val botLine = when {
             gameResult != null -> gameResult
+            fromBot && isNeuralBot -> st.botStatusLine.ifBlank { "${botDisplayTitle(st.selectedBotId)} played $san" }
             fromBot -> ChessBotRoster.banterForMove(bot, san, isCapture, gaveCheck, updatedMoves.size)
             else -> st.botStatusLine
         }
+        val incMs = if (st.playMode != StudioPlayMode.ANALYZE && st.botTimeControl.isTimed && st.moveHistory.isNotEmpty()) {
+            st.botTimeControl.incrementMs
+        } else 0L
+        val moverWasWhite = st.position.sideToMove == PieceColor.WHITE
+        val nextWhiteClock = if (moverWasWhite) st.whiteClockMs + incMs else st.whiteClockMs
+        val nextBlackClock = if (!moverWasWhite) st.blackClockMs + incMs else st.blackClockMs
 
         _studioState.update {
             it.copy(
@@ -1861,9 +2133,12 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 coachRetryPrompt = if (fromBot) it.coachRetryPrompt else null,
                 gameStatus = gameStatus,
                 gameResultText = gameResult,
+                whiteClockMs = nextWhiteClock,
+                blackClockMs = nextBlackClock,
                 queuedPremove = if (fromBot && gameResult != null) null else it.queuedPremove
             )
         }
+        if (gameResult != null) studioClockJob?.cancel() else restartStudioClockIfNeeded()
         updateThreatAsync(nextPos)
 
         // If Bot just moved and user had queued a Premove, execute it immediately if legal!
@@ -1907,6 +2182,71 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
 
         studioBotJob?.cancel()
         studioBotJob = viewModelScope.launch {
+            if (st.selectedBotId == MaiaMoveSampler.NEURAL_MAIA_BOT_ID) {
+                if (st.position.variant != ChessVariant.STANDARD) {
+                    _studioState.update {
+                        it.copy(isBotThinking = false, botStatusLine = "Neural Maia supports Standard chess only.")
+                    }
+                    return@launch
+                }
+                if (!neuralMaia.selected()) {
+                    _studioState.update {
+                        it.copy(isBotThinking = false, botStatusLine = "No Neural Maia model selected. Pick Maia 3, DoppelMaia, or a bundled net in AI Lab.")
+                    }
+                    return@launch
+                }
+                val label = _neuralMaiaSelection.value.label
+                _studioState.update {
+                    it.copy(isBotThinking = true, botStatusLine = "$label is thinking...")
+                }
+                val startedAt = System.currentTimeMillis()
+                val predicted = neuralPrediction(
+                    pos = st.position,
+                    evaluation = null,
+                    perspective = st.position.sideToMove,
+                    history = st.positionHistory,
+                    forceCurrent = true
+                )
+                val cur = _studioState.value
+                if (cur.playMode == StudioPlayMode.ANALYZE || cur.gameResultText != null || cur.position.sideToMove == playerColor) {
+                    return@launch
+                }
+                if (predicted == null || predicted.topMoves.isEmpty()) {
+                    _studioState.update {
+                        it.copy(
+                            isBotThinking = false,
+                            botStatusLine = _maiaStatusLine.value ?: "$label could not produce a move. Check AI Lab or pick another bot."
+                        )
+                    }
+                    return@launch
+                }
+                val sampled = MaiaMoveSampler.sample(
+                    candidates = predicted.topMoves.map { it.move to it.confidence },
+                    temperature = cur.maiaTemperature,
+                    topP = cur.maiaTopP,
+                    plyCount = cur.moveHistory.size,
+                    openingVariety = cur.maiaOpeningVariety
+                ) ?: predicted.primary.move
+                val chosenEntry = predicted.topMoves.firstOrNull { it.move.uci == sampled.uci } ?: predicted.primary
+                val targetDelay = MaiaMoveSampler.computeHumanThinkDelayMs(
+                    plyCount = cur.moveHistory.size,
+                    topConfidence = predicted.primary.confidence,
+                    enabled = cur.maiaHumanPauses
+                )
+                val remaining = targetDelay - (System.currentTimeMillis() - startedAt)
+                if (remaining > 0L) delay(remaining)
+                val stillValid = _studioState.value
+                if (stillValid.playMode == StudioPlayMode.ANALYZE || stillValid.gameResultText != null || stillValid.position.sideToMove == playerColor) {
+                    return@launch
+                }
+                val pct = (chosenEntry.confidence.coerceIn(0f, 1f) * 100f).roundToInt()
+                _studioState.update {
+                    it.copy(botStatusLine = "$label played ${chosenEntry.san} ($pct% human likelihood)")
+                }
+                executeStudioMove(sampled, fromBot = true)
+                return@launch
+            }
+
             val bot = ChessBotRoster.byId(st.selectedBotId)
             _studioState.update {
                 it.copy(
@@ -2127,11 +2467,15 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 return@launch
             }
 
+            val useStudioFusion = isMaiaFusionFor(pos.variant, s)
             // Keep heuristic MAIA_HUMAN available when no neural model is active for
             // this variant; exclude it while neural Maia is active so they don't compete.
-            val profiles = if (pos.variant == ChessVariant.STANDARD && neuralMaia.selected()) {
+            // In Fusion mode, request at least 4 PV lines so Maia has rich safe candidates.
+            val profiles = (if (pos.variant == ChessVariant.STANDARD && neuralMaia.selected()) {
                 s.engineProfiles.filterNot { it.kind == EngineKind.MAIA_HUMAN }
-            } else s.engineProfiles
+            } else s.engineProfiles).map { p ->
+                if (useStudioFusion && p.enabled && p.multiPv < 4) p.copy(multiPv = 4) else p
+            }
             // A fast move may arrive while the previous position is still being searched.
             // Obtain a completed before-evaluation instead of inventing a zero baseline
             // (skipped when Stockfish bar is intentionally paused for Maia win %).
@@ -2143,15 +2487,15 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 )
             } else null
 
-            // In companion overlay mode, launch Maia immediately alongside Stockfish when
-            // predicting the current board (explicit current mode or opponent's turn).
+            // In companion overlay or Fusion mode, launch Maia immediately alongside Stockfish when
+            // predicting the current board (Fusion, explicit current mode, or opponent's turn).
             if (pos.variant == ChessVariant.STANDARD && neuralMaia.selected() &&
-                (neuralMaia.predictsCurrentPosition() || pos.sideToMove != perspective)
+                (useStudioFusion || neuralMaia.predictsCurrentPosition() || pos.sideToMove != perspective)
             ) {
                 neuralPredictionRequestedFen = targetFen
                 neuralStudioRequestedAnchor = null
                 neuralStudioJob = viewModelScope.launch {
-                    val predicted = neuralPrediction(pos, evaluation = null, perspective, stSnapshot.positionHistory)
+                    val predicted = neuralPrediction(pos, evaluation = null, perspective, stSnapshot.positionHistory, forceCurrent = useStudioFusion)
                         ?: return@launch
                     attachStudioNeuralPrediction(targetFen, anchorBestMoveUci = null, predicted)
                 }
@@ -3429,10 +3773,68 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { prefsStore.setChessComUsername("") }
     }
 
+    fun setLichessPerfFilter(filter: LichessPerfFilter) {
+        _lichessSyncState.update { it.copy(perfFilter = filter) }
+        val user = _lichessSyncState.value.username.ifBlank { settings.value.lichessUsername }
+        if (user.isNotBlank() && _lichessSyncState.value.lastSyncedEpochMs > 0L) {
+            fetchLichessRecentGames(user, filter)
+        }
+    }
+
+    fun fetchLichessRecentGames(
+        rawUsername: String,
+        perfFilter: LichessPerfFilter = _lichessSyncState.value.perfFilter
+    ) {
+        requestNotificationPermission()
+        val clean = rawUsername.trim()
+        lichessFetchJob?.cancel()
+        _lichessSyncState.update {
+            it.copy(username = clean, perfFilter = perfFilter, isLoading = true, errorMessage = null, games = emptyList())
+        }
+        lichessFetchJob = viewModelScope.launch {
+            val result = lichessApi.fetchRecentGames(clean, maxGames = 25, perfFilter = perfFilter)
+            currentCoroutineContext().ensureActive()
+            result.fold(
+                onSuccess = { list ->
+                    prefsStore.setLichessUsername(clean)
+                    _lichessSyncState.update {
+                        it.copy(
+                            username = clean,
+                            perfFilter = perfFilter,
+                            isLoading = false,
+                            errorMessage = if (list.isEmpty()) "No recent supported Lichess games found for $clean." else null,
+                            games = list,
+                            lastSyncedEpochMs = System.currentTimeMillis()
+                        )
+                    }
+                    com.example.notifications.AppNotifications.syncResult(getApplication(), list.size)
+                },
+                onFailure = { err ->
+                    _lichessSyncState.update {
+                        it.copy(
+                            username = clean,
+                            perfFilter = perfFilter,
+                            isLoading = false,
+                            errorMessage = err.message ?: "Unable to fetch games from Lichess.",
+                            games = emptyList()
+                        )
+                    }
+                    com.example.notifications.AppNotifications.syncResult(getApplication(), null)
+                }
+            )
+        }
+    }
+
+    fun forgetLichessUsername() {
+        lichessFetchJob?.cancel()
+        _lichessSyncState.value = LichessSyncUiState()
+        viewModelScope.launch { prefsStore.setLichessUsername("") }
+    }
+
     fun importChessComGameForReview(summary: ChessComGameSummary) {
         val parsed = PgnParser.parsePgn(summary.pgn, summary.url, strict = true)
         if (parsed == null || parsed.plies.isEmpty()) {
-            _statusBanner.value = "Could not parse PGN for this Chess.com game."
+            _statusBanner.value = "Could not parse PGN for this ${summary.site} game."
             return
         }
         if (summary.rules == "chess960" && (parsed.variant != ChessVariant.CHESS960 ||
@@ -3440,7 +3842,11 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             _statusBanner.value = "Chess960 game is missing its starting-position metadata; cannot safely review it."
             return
         }
-        val activeUser = _chessComSyncState.value.username.ifBlank { settings.value.chessComUsername }
+        val activeUser = if (summary.site.equals("Lichess", ignoreCase = true)) {
+            _lichessSyncState.value.username.ifBlank { settings.value.lichessUsername }
+        } else {
+            _chessComSyncState.value.username.ifBlank { settings.value.chessComUsername }
+        }
         val flip = activeUser.isNotBlank() && summary.blackUsername.equals(activeUser, ignoreCase = true)
         val enriched = parsed.copy(
             whiteName = summary.whiteUsername.ifBlank { parsed.whiteName },
@@ -3448,12 +3854,54 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             whiteElo = summary.whiteRating.takeIf { it > 0 } ?: parsed.whiteElo,
             blackElo = summary.blackRating.takeIf { it > 0 } ?: parsed.blackElo,
             timeControl = summary.timeControlDisplay.ifBlank { parsed.timeControl },
+            openingName = summary.openingName.ifBlank { parsed.openingName },
             sourceWhiteAccuracy = summary.whiteAccuracy?.takeIf { it.isFinite() && it in 0.0..100.0 },
             sourceBlackAccuracy = summary.blackAccuracy?.takeIf { it.isFinite() && it in 0.0..100.0 },
-            site = "Chess.com"
+            site = summary.site.ifBlank { "Chess.com" }
         )
         _boardWorkspaceMode.value = BoardWorkspaceMode.REVIEW
         startGameReview(enriched, flipForBlack = flip)
+    }
+
+    fun importRawPgnIntoStudio(rawPgn: String): Boolean {
+        val parsed = PgnParser.parsePgn(rawPgn, strict = true)
+        if (parsed == null || parsed.plies.isEmpty()) {
+            _statusBanner.value = "Invalid PGN — paste standard moves (e.g. 1. e4 e5 2. Nf3 Nc6)."
+            return false
+        }
+        studioBotJob?.cancel()
+        studioClockJob?.cancel()
+        val endPos = parsed.positions.last()
+        val moveRecords = parsed.plies.map { ply ->
+            MoveRecord(
+                ply = ply.plyIndex,
+                uci = ply.uci,
+                san = ply.san,
+                fenAfter = ply.fenAfter,
+                evalAfterCp = 0,
+                quality = MoveQuality.GOOD,
+                qualityConfirmed = false
+            )
+        }
+        val status = ChessBoardEngine.evaluateGameStatus(endPos, parsed.positions.dropLast(1))
+        _boardWorkspaceMode.value = BoardWorkspaceMode.ANALYZE
+        _studioState.value = StudioUiState(
+            variant = parsed.variant,
+            position = endPos,
+            positionHistory = parsed.positions.dropLast(1),
+            moveHistory = moveRecords,
+            lastMove = parsed.plies.last().move,
+            opening = OpeningExplorer.recognize(moveRecords.map { it.uci }, endPos),
+            capturedDelta = ChessBoardEngine.computeCapturedDelta(endPos),
+            playMode = StudioPlayMode.ANALYZE,
+            selectedBotId = _studioState.value.selectedBotId,
+            playerColorWhite = _studioState.value.playerColorWhite,
+            gameStatus = status,
+            gameResultText = if (status.isOver) status.message else null
+        )
+        evaluateStudioPosition(speakAlert = false)
+        _statusBanner.value = "Loaded ${parsed.whiteName} vs ${parsed.blackName} into Studio"
+        return true
     }
 
     fun importRawPgnForReview(rawPgn: String): Boolean {
@@ -3467,12 +3915,21 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         return true
     }
 
-    fun startGameReview(game: ParsedPgnGame, flipForBlack: Boolean = false) {
+    fun startGameReview(
+        game: ParsedPgnGame,
+        flipForBlack: Boolean = false,
+        preset: GameReviewSpeedPreset = settings.value.gameReviewSpeedPreset
+    ) {
         requestNotificationPermission()
         gameReviewJob?.cancel()
+        lastReviewedGame = game
+        lastReviewedFlip = flipForBlack
         val sessionId = System.nanoTime()
         _gameReviewState.value = GameReviewUiState(
-            sessionId = sessionId, isActive = true, isAnalyzing = true, totalPlies = game.plies.size,
+            sessionId = sessionId, isActive = true, isAnalyzing = true,
+            speedPreset = preset,
+            estimatedRemainingSec = ((game.plies.size.toLong() + 1L) * preset.moveTimeMs.toLong() / 1000L).toInt().takeIf { game.plies.isNotEmpty() },
+            totalPlies = game.plies.size,
             positions = game.positions, boardFlipped = flipForBlack, selectedTabIndex = 1,
             whiteName = game.whiteName, blackName = game.blackName, whiteElo = game.whiteElo,
             blackElo = game.blackElo, result = game.result, variant = game.variant,
@@ -3484,6 +3941,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                     game = game,
                     coordinator = engineCoordinator,
                     sessionId = sessionId,
+                    preset = preset,
                     onProgress = { progressState ->
                         _gameReviewState.update { prev ->
                             if (prev.sessionId != sessionId || !prev.isActive || prev.analysisCancelled) return@update prev

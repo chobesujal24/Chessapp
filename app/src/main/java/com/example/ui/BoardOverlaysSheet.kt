@@ -18,8 +18,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.BookmarkAdd
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GridOn
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.UploadFile
@@ -62,6 +64,7 @@ fun BoardOverlaysSheet(
     onToggleHuman: () -> Unit,
     neuralMaiaSelection: NeuralMaiaSelection = NeuralMaiaSelection(),
     onSelectMaiaRole: (NeuralMaiaRole) -> Unit = {},
+    onSelectFusionMaxCpLoss: (Int) -> Unit = {},
     onSelectEvalBarSource: (EvalBarSource) -> Unit = {},
     /** Why the neural helper is unavailable, or null when it is fine/idle. */
     maiaStatusLine: String? = null,
@@ -72,6 +75,8 @@ fun BoardOverlaysSheet(
     onToggleGhostMode: () -> Unit,
     onToggleDynamicColor: (Boolean) -> Unit,
     onOpenImportPgnFen: () -> Unit,
+    onOpenBoardEditor: () -> Unit = {},
+    onPlayFromHere: () -> Unit = {},
     onSaveGame: () -> Unit,
     onResetBoard: () -> Unit
 ) {
@@ -209,6 +214,27 @@ fun BoardOverlaysSheet(
                             )
                         }
                     }
+                    if (settings.neuralMaiaRole == NeuralMaiaRole.FUSION) {
+                        Text(
+                            text = "Fusion max eval loss",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = cs.onSurfaceVariant
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            listOf(25 to "±0.25", 50 to "±0.50", 100 to "±1.00", 150 to "±1.50").forEach { (cp, lbl) ->
+                                FilterChip(
+                                    selected = settings.fusionMaxCpLoss == cp,
+                                    onClick = { onSelectFusionMaxCpLoss(cp) },
+                                    label = { Text(lbl) },
+                                    modifier = Modifier.testTag("sheet_fusion_cp_$cp")
+                                )
+                            }
+                        }
+                    }
                     Text(
                         text = "Eval Bar Source",
                         style = MaterialTheme.typography.labelMedium,
@@ -296,6 +322,37 @@ fun BoardOverlaysSheet(
                 FilledTonalButton(
                     onClick = {
                         onDismiss()
+                        onOpenBoardEditor()
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("studio_open_board_editor")
+                ) {
+                    Icon(Icons.Filled.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Board Editor", maxLines = 1)
+                }
+                FilledTonalButton(
+                    onClick = {
+                        onDismiss()
+                        onPlayFromHere()
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("studio_play_from_here")
+                ) {
+                    Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Play Here", maxLines = 1)
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        onDismiss()
                         onOpenImportPgnFen()
                     },
                     modifier = Modifier
@@ -304,7 +361,7 @@ fun BoardOverlaysSheet(
                 ) {
                     Icon(Icons.Filled.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("PGN / FEN")
+                    Text("PGN / FEN", maxLines = 1)
                 }
                 OutlinedButton(
                     onClick = {

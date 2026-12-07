@@ -12,7 +12,19 @@ class IndependentEngineSettingsTest {
         assertFalse(profile.limitStrength)
         assertEquals(20, profile.skillLevel)
         assertEquals(0, profile.depth)
-        assertEquals(1, profile.multiPv)
+        assertEquals(2, profile.multiPv)
         assertEquals(15000, profile.moveTimeMs)
+
+        GameReviewSpeedPreset.entries.forEach { preset ->
+            val p = GameReviewAnalyzer.reviewEngineProfileFor(preset).single()
+            assertEquals(StockfishProfiles.FULL_ID, p.id)
+            assertEquals(EngineKind.NATIVE_STOCKFISH_UCI, p.kind)
+            assertTrue(p.enabled)
+            assertFalse(p.limitStrength)
+            assertEquals(20, p.skillLevel)
+            assertEquals(0, p.depth)
+            assertEquals(2, p.multiPv)
+            assertEquals(preset.moveTimeMs, p.moveTimeMs)
+        }
     }
 }

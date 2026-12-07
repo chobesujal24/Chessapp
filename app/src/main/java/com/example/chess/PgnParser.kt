@@ -358,4 +358,90 @@ object PgnParser {
         val baseLabel = if (mins > 0 && remSecs == 0) "$mins" else if (mins > 0) "${mins}m${remSecs}s" else "${baseSecs}s"
         return if (inc > 0) "$baseLabel+$inc" else if (mins > 0) "$mins min" else baseLabel
     }
+
+    data class MultiPgnEntry(
+        val index: Int,
+        val rawPgn: String,
+        val whiteName: String,
+        val blackName: String,
+        val result: String,
+        val date: String,
+        val event: String,
+        val opening: String
+    )
+
+    /**
+     * Splits a single- or multi-game PGN text/file into individual game chunks while keeping
+     * brace comments (`{ ... }`) intact so `[tag]` strings inside annotations never split a game.
+     */
+    fun splitMultiGamePgn(rawText: String, maxGames: Int = 200): List<MultiPgnEntry> {
+        val normalized = rawText.replace("\r\n", "\n").replace('\r', '\n').trim()
+        if (normalized.isBlank()) return emptyList()
+
+        val chunks = mutableListOf<String>()
+        val current = StringBuilder()
+        var seenMovetext = false
+        var braceDepth = 0
+
+        for (line in normalized.lineSequence()) {
+            val trimmed = line.trim()
+            val isHeaderLine = braceDepth == 0 && trimmed.startsWith("[") && headerRegex.matches(trimmed)
+
+            if (isHeaderLine && seenMovetext && current.isNotBlank()) {
+                chunks.add(current.toString().trim())
+                if (chunks.size >= maxGames) {
+                    current.setLength(0)
+                    break
+                }
+                current.setLength(0)
+                seenMovetext = false
+            }
+
+            if (current.isNotEmpty()) current.append('\n')
+            current.append(line)
+
+            if (!isHeaderLine && trimmed.isNotEmpty()) {
+                for (ch in line) {
+                    when (ch) {
+                        '{' -> braceDepth++
+                        '}' -> if (braceDepth > 0) braceDepth--
+                    }
+                }
+                seenMovetext = true
+            }
+        }
+        if (current.isNotBlank() && chunks.size < maxGames) {
+            chunks.add(current.toString().trim())
+        }
+
+        return chunks.mapIndexedNotNull { idx, chunk ->
+            if (chunk.isBlank()) return@mapIndexedNotNull null
+            val headers = mutableMapOf<String, String>()
+            val bodyLines = mutableListOf<String>()
+            var headerEnded = false
+            for (rawLine in chunk.lineSequence()) {
+                val trimmedLine = rawLine.trim()
+                val match = if (!headerEnded && trimmedLine.startsWith("[")) headerRegex.matchEntire(trimmedLine) else null
+                if (match != null) {
+                    headers[match.groupValues[1]] = match.groupValues[2]
+                } else {
+                    if (trimmedLine.isNotEmpty()) headerEnded = true
+                    bodyLines.add(rawLine)
+                }
+            }
+            val moveBody = bodyLines.joinToString(" ").trim()
+            if (moveBody.isBlank()) return@mapIndexedNotNull null
+            MultiPgnEntry(
+                index = idx,
+                rawPgn = chunk,
+                whiteName = headers["White"]?.takeIf { it.isNotBlank() } ?: "White",
+                blackName = headers["Black"]?.takeIf { it.isNotBlank() } ?: "Black",
+                result = headers["Result"]?.takeIf { it.isNotBlank() } ?: "*",
+                date = headers["Date"]?.takeIf { it.isNotBlank() && it != "????.??.??" }.orEmpty(),
+                event = headers["Event"]?.takeIf { it.isNotBlank() && it != "?" }.orEmpty(),
+                opening = headers["Opening"]?.takeIf { it.isNotBlank() }
+                    ?: headers["ECO"]?.takeIf { it.isNotBlank() }.orEmpty()
+            )
+        }
+    }
 }

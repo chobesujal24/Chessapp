@@ -28,7 +28,9 @@ data class ChessComGameSummary(
     val blackRating: Int,
     val blackResult: String,
     val whiteAccuracy: Double? = null,
-    val blackAccuracy: Double? = null
+    val blackAccuracy: Double? = null,
+    val site: String = "Chess.com",
+    val openingName: String = ""
 ) {
     val resultScore: String
         get() = when {
