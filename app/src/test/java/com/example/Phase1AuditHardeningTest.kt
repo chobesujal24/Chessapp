@@ -242,7 +242,7 @@ class Phase1AuditHardeningTest {
         )
         val moves = book.lookup(afterE4)
         assertEquals(listOf("c7c5"), moves.map { it.uci })
-        assertEquals("Sicilian; bm h5", moves.first().comment)
+        assertEquals("Sicilian; bm h5", moves.first().annotation)
     }
 
     // -------------------------------------------------------------------------
