@@ -2,6 +2,8 @@ package com.example.coach
 
 import com.example.chess.CoachPayload
 import com.example.data.LlmAdvancedConfig
+import com.example.net.SharedHttpClients
+import com.example.net.readUtf8Limited
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.Dispatchers
@@ -28,10 +30,16 @@ import java.util.concurrent.TimeUnit
  * (Ollama, LM Studio, vLLM, OpenRouter, DeepSeek, Groq, Together, OpenAI, etc.).
  */
 class CustomLlmEndpointClient {
-    private val client = OkHttpClient.Builder()
+    companion object {
+        private const val MAX_RESPONSE_BYTES = 2L * 1024 * 1024 // 2 MB
+        private val SENTENCE_SPLIT_REGEX = Regex("(?<=[.!?])\\s+")
+    }
+
+    private val client = SharedHttpClients.base.newBuilder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(35, TimeUnit.SECONDS)
         .writeTimeout(15, TimeUnit.SECONDS)
+        .followSslRedirects(false)
         .build()
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
@@ -120,7 +128,7 @@ class CustomLlmEndpointClient {
             userPrompt = userPrompt,
             llmConfig = llmConfig
         )
-        val sentences = text.split(Regex("(?<=[.!?])\\s+"))
+        val sentences = text.split(SENTENCE_SPLIT_REGEX)
             .map { it.trim() }
             .filter { it.isNotBlank() }
             .ifEmpty { listOf(text) }
@@ -228,10 +236,11 @@ class CustomLlmEndpointClient {
             }
             override fun onResponse(call: Call, response: Response) {
                 try {
-                    val result = response.use { it.code to it.body?.string().orEmpty() }
+                    val result = response.use { it.code to (it.body?.readUtf8Limited(MAX_RESPONSE_BYTES).orEmpty()) }
                     if (continuation.isActive) continuation.resume(result)
-                } catch (e: IOException) {
-                    if (continuation.isActive) continuation.resumeWithException(e)
+                } catch (t: Throwable) {
+                    if (continuation.isActive) continuation.resumeWithException(t)
+                    if (t is Error && t !is OutOfMemoryError) throw t
                 }
             }
         })

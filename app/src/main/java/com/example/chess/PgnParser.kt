@@ -40,6 +40,7 @@ object PgnParser {
 
     private val headerRegex = Regex("""\[([A-Za-z0-9_]+)\s+"([^"]*)"\]""")
     private val moveNumberRegex = Regex("""^\d+\.+$""")
+    private val wsRegex = Regex("\\s+")
     private val resultTokens = setOf("1-0", "0-1", "1/2-1/2", "*")
     private val SAN_PATTERN = Regex("""^([KQRBN]?)([a-h]?[1-8]?)([xX-]?)([a-h][1-8])(?:=?([QRBNK]))?$""")
 
@@ -275,7 +276,7 @@ object PgnParser {
         }
 
         val tokens = mutableListOf<String>()
-        for (rawTok in stripped.toString().split(Regex("\\s+"))) {
+        for (rawTok in stripped.toString().split(wsRegex)) {
             var tok = rawTok.trim()
             if (tok.isEmpty()) continue
             if (tok.startsWith("$")) continue

@@ -1,4 +1,5 @@
 #include <jni.h>
+#include <cstring>
 #include <string>
 #include <sys/types.h>
 
@@ -13,9 +14,17 @@ extern "C" JNIEXPORT jint JNICALL Java_com_example_chess_StockfishNative_init(JN
 extern "C" JNIEXPORT jint JNICALL Java_com_example_chess_StockfishNative_run(JNIEnv*, jclass, jboolean lite) {
     return lite ? stockfish_light_main() : stockfish_main();
 }
-extern "C" JNIEXPORT jstring JNICALL Java_com_example_chess_StockfishNative_read(JNIEnv* env, jclass, jboolean lite) {
+extern "C" JNIEXPORT jbyteArray JNICALL Java_com_example_chess_StockfishNative_readBytes(JNIEnv* env, jclass, jboolean lite) {
     const char* chunk = lite ? stockfish_light_stdout_read() : stockfish_stdout_read();
-    return chunk ? env->NewStringUTF(chunk) : nullptr;
+    if (!chunk) return nullptr;
+    const size_t len = std::strlen(chunk);
+    const jsize jlen = static_cast<jsize>(len);
+    jbyteArray out = env->NewByteArray(jlen);
+    if (!out) return nullptr;
+    if (jlen > 0) {
+        env->SetByteArrayRegion(out, 0, jlen, reinterpret_cast<const jbyte*>(chunk));
+    }
+    return out;
 }
 extern "C" JNIEXPORT jboolean JNICALL Java_com_example_chess_StockfishNative_write(JNIEnv* env, jclass, jboolean lite, jstring value) {
     if (!value) return false;

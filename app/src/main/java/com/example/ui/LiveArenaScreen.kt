@@ -22,6 +22,9 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import org.json.JSONObject
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -946,32 +949,81 @@ fun LiveArenaScreen(
                                         setSupportMultipleWindows(false)
                                         javaScriptCanOpenWindowsAutomatically = false
                                         cacheMode = WebSettings.LOAD_DEFAULT
-                                        mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                                        // All 8 supported chess sites are HTTPS and network_security_config
+                                        // already forbids non-loopback cleartext traffic.
+                                        mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                                         userAgentString = userAgentString.replace("; wv", "")
                                     }
 
-                                    addJavascriptInterface(
-                                        AcasCommLinkJsBridge(
-                                            mainHandler = mainHandler,
-                                            isTrustedOrigin = {
-                                                this@apply !in destroyedWebViews &&
-                                                    LiveOriginPolicy.isTrustedBridgeUrl(this@apply.url)
-                                            },
-                                            onState = { fen, orient, host ->
-                                                viewModel.onWebViewBoardState(fen, orient, host)
-                                            },
-                                            onStatus = { detected, host, orient ->
-                                                viewModel.onWebViewBoardStatus(detected, host, orient)
-                                            },
-                                            onFinished = { payload ->
-                                                viewModel.onWebViewGameFinished(payload)
-                                            },
-                                            onPlayerColorDetected = { color ->
-                                                viewModel.onWebViewPlayerColor(color)
+                                    // Prefer AndroidX WebViewCompat.addWebMessageListener over addJavascriptInterface:
+                                    // enforces per-origin allowlist rules natively in Chromium and verifies isMainFrame
+                                    // so third-party ad/widget iframes cannot reach native callbacks or exploit webView.url TOCTOU.
+                                    if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+                                        WebViewCompat.addWebMessageListener(
+                                            this,
+                                            "AcasCommLinkChannel",
+                                            LiveOriginPolicy.ALLOWED_WEB_MESSAGE_ORIGIN_RULES
+                                        ) { msgView, message, sourceOrigin, isMainFrame, _ ->
+                                            if (!isMainFrame || msgView in destroyedWebViews) return@addWebMessageListener
+                                            if (!LiveOriginPolicy.isTrustedBridgeUrl(sourceOrigin.toString())) return@addWebMessageListener
+                                            val raw = message.data ?: return@addWebMessageListener
+                                            if (raw.length > 210_000) return@addWebMessageListener
+                                            val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return@addWebMessageListener
+                                            when (obj.optString("type")) {
+                                                "boardState" -> {
+                                                    val fen = obj.optString("fen")
+                                                    val orient = obj.optString("orientation")
+                                                    val host = obj.optString("host")
+                                                    if (fen.length <= 256 && orient.length <= 8 && host.length <= 256) {
+                                                        viewModel.onWebViewBoardState(fen, orient, host)
+                                                    }
+                                                }
+                                                "boardStatus" -> {
+                                                    val detected = obj.optBoolean("detected", false)
+                                                    val host = obj.optString("host")
+                                                    val orient = obj.optString("orientation")
+                                                    if (host.length <= 256 && orient.length <= 8) {
+                                                        viewModel.onWebViewBoardStatus(detected, host, orient)
+                                                    }
+                                                }
+                                                "gameFinished" -> {
+                                                    val payload = obj.optString("payload")
+                                                    if (payload.isNotEmpty() && payload.length <= 200_000) {
+                                                        viewModel.onWebViewGameFinished(payload)
+                                                    }
+                                                }
+                                                "playerColor" -> {
+                                                    val color = obj.optString("color")
+                                                    if (color.length <= 8) {
+                                                        viewModel.onWebViewPlayerColor(color)
+                                                    }
+                                                }
                                             }
-                                        ),
-                                        "AcasCommLink"
-                                    )
+                                        }
+                                    } else {
+                                        addJavascriptInterface(
+                                            AcasCommLinkJsBridge(
+                                                mainHandler = mainHandler,
+                                                isTrustedOrigin = {
+                                                    this@apply !in destroyedWebViews &&
+                                                        LiveOriginPolicy.isTrustedBridgeUrl(this@apply.url)
+                                                },
+                                                onState = { fen, orient, host ->
+                                                    viewModel.onWebViewBoardState(fen, orient, host)
+                                                },
+                                                onStatus = { detected, host, orient ->
+                                                    viewModel.onWebViewBoardStatus(detected, host, orient)
+                                                },
+                                                onFinished = { payload ->
+                                                    viewModel.onWebViewGameFinished(payload)
+                                                },
+                                                onPlayerColorDetected = { color ->
+                                                    viewModel.onWebViewPlayerColor(color)
+                                                }
+                                            ),
+                                            "AcasCommLink"
+                                        )
+                                    }
 
                                     webChromeClient = object : WebChromeClient() {
                                         override fun onProgressChanged(view: WebView?, newProgress: Int) {
@@ -1052,6 +1104,9 @@ fun LiveArenaScreen(
                                             // Android WebView) and record it so AndroidView.onRelease never
                                             // invokes pause/clearCache/destroy a second time on a dead renderer.
                                             if (view != null && destroyedWebViews.add(view)) {
+                                                if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+                                                    runCatching { WebViewCompat.removeWebMessageListener(view, "AcasCommLinkChannel") }
+                                                }
                                                 runCatching { view.removeJavascriptInterface("AcasCommLink") }
                                                 runCatching { (view.parent as? ViewGroup)?.removeView(view) }
                                                 runCatching { view.destroy() }
@@ -1074,6 +1129,9 @@ fun LiveArenaScreen(
                                     runCatching { wv.onPause() }
                                     runCatching { wv.stopLoading() }
                                     runCatching { wv.clearCache(false) }
+                                    if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+                                        runCatching { WebViewCompat.removeWebMessageListener(wv, "AcasCommLinkChannel") }
+                                    }
                                     runCatching { wv.removeJavascriptInterface("AcasCommLink") }
                                     runCatching { (wv.parent as? ViewGroup)?.removeView(wv) }
                                     runCatching { wv.removeAllViews() }

@@ -2,8 +2,11 @@ package com.example.chess
 
 /** Validate external notation before the forgiving FEN decoder can silently alter it. */
 internal object FenValidation {
+    private val WS_REGEX = Regex("\\s+")
+    private val CHECKS_REGEX = Regex("[0-3]\\+[0-3]")
+
     fun parse(fen: String, variant: ChessVariant): ChessPosition? {
-        val fields = fen.trim().split(Regex("\\s+"))
+        val fields = fen.trim().split(WS_REGEX)
         if (fields.size !in 4..7) return null
         val rawBoard = fields[0]
         val hasPocket = '[' in rawBoard
@@ -42,7 +45,7 @@ internal object FenValidation {
             if (!validRank) return null
         }
         val hasChecks = variant == ChessVariant.THREE_CHECK && fields.getOrNull(4)?.contains('+') == true
-        if (hasChecks && !fields[4].matches(Regex("[0-3]\\+[0-3]"))) return null
+        if (hasChecks && !fields[4].matches(CHECKS_REGEX)) return null
         val counterStart = if (hasChecks) 5 else 4
         if (fields.size - counterStart !in 0..2) return null
         if (fields.getOrNull(counterStart)?.toIntOrNull()?.let { it in 0..32767 } == false ||

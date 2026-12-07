@@ -1,5 +1,6 @@
 package com.example.chess
 
+import com.example.net.SharedHttpClients
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.ProducerScope
@@ -62,7 +63,7 @@ data class UciOptionDescriptor(
  * full PV SAN conversion, and accurate White-perspective mate & centipawn sign normalization.
  */
 class PersistentUciWsClient(
-    private val okHttpClient: OkHttpClient = OkHttpClient.Builder()
+    private val okHttpClient: OkHttpClient = SharedHttpClients.base.newBuilder()
         .connectTimeout(3, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .pingInterval(25, TimeUnit.SECONDS)
@@ -132,6 +133,9 @@ class PersistentUciWsClient(
 
         private val OPTION_KEYWORDS = setOf("default", "min", "max", "var")
         private val VALID_OPTION_TYPES = setOf("check", "spin", "combo", "button", "string")
+        private val WS_REGEX = Regex("\\s+")
+        private val TYPE_MARKER_REGEX = Regex("""\s+type\s+""")
+        private val STRING_DEFAULT_REGEX = Regex("""^string\s+default(?:\s+(.*))?$""", RegexOption.IGNORE_CASE)
 
         /**
          * Parses a standard UCI `option name <n> type <t> [default <d>] [min <m>] [max <M>] [var <v>]...`
@@ -141,12 +145,12 @@ class PersistentUciWsClient(
             val trimmed = line.trim()
             if (!trimmed.startsWith("option name ")) return null
             val afterName = trimmed.removePrefix("option name ")
-            val typeMarker = Regex("""\s+type\s+""").find(afterName) ?: return null
+            val typeMarker = TYPE_MARKER_REGEX.find(afterName) ?: return null
             val optName = afterName.substring(0, typeMarker.range.first).trim()
             if (optName.isEmpty()) return null
             val rest = afterName.substring(typeMarker.range.last + 1).trim()
             if (rest.isEmpty()) return null
-            val tokens = rest.split(Regex("""\s+"""))
+            val tokens = rest.split(WS_REGEX)
             val optType = tokens[0].lowercase()
             if (optType !in VALID_OPTION_TYPES) return null
 
@@ -156,7 +160,7 @@ class PersistentUciWsClient(
             val vars = mutableListOf<String>()
 
             if (optType == "string") {
-                val defMatch = Regex("""^string\s+default(?:\s+(.*))?$""", RegexOption.IGNORE_CASE).find(rest)
+                val defMatch = STRING_DEFAULT_REGEX.find(rest)
                 if (defMatch != null) {
                     val raw = defMatch.groupValues[1].trim()
                     defaultValue = if (raw == "<empty>") "" else raw
@@ -214,7 +218,7 @@ class PersistentUciWsClient(
         ): ParsedUciInfo? {
             if (!line.startsWith("info ") || !line.contains(" pv ")) return null
             val rawMoves = line.substringAfter(" pv ").trim()
-                .split(Regex("\\s+"))
+                .split(WS_REGEX)
                 .filter { it.length >= 4 }
                 .take(8)
             if (rawMoves.isEmpty()) return null
@@ -321,8 +325,11 @@ class PersistentUciWsClient(
     fun getDiscoveredOptions(): List<UciOptionDescriptor> =
         synchronized(stateLock) { discoveredOptions.values.toList() }
 
-    private fun sendUci(ws: WebSocket, command: String, wireFormat: UciWsWireFormat): Boolean =
-        ws.send(formatOutboundCommand(command, wireFormat))
+    private fun sendUci(ws: WebSocket, command: String, wireFormat: UciWsWireFormat): Boolean {
+        val isCurrent = synchronized(stateLock) { activeSocket === ws }
+        if (!isCurrent) return false
+        return runCatching { ws.send(formatOutboundCommand(command, wireFormat)) }.getOrDefault(false)
+    }
 
     private fun buildOptionsFingerprint(
         profile: EngineProfile,
@@ -380,23 +387,27 @@ class PersistentUciWsClient(
             }
             val openSignal = CompletableDeferred<Boolean>()
             val uciSignal = CompletableDeferred<Boolean>()
-            synchronized(stateLock) {
+            // Assign activeSocket inside stateLock before releasing so a fast loopback onOpen()
+            // callback on OkHttp's dispatcher thread can never observe activeSocket == null.
+            val ws = synchronized(stateLock) {
                 connectionState = UciWsConnectionState.HANDSHAKING
                 openDeferred = openSignal
                 uciOkDeferred = uciSignal
                 activeUrl = url
                 activeWireFormat = wireFormat
                 lastAppliedOptionsKey = ""
+                okHttpClient.newWebSocket(request, createListener()).also { activeSocket = it }
             }
-            val ws = okHttpClient.newWebSocket(request, createListener())
-            synchronized(stateLock) { activeSocket = ws }
 
             val opened = withTimeoutOrNull(2200L) { openSignal.await() } ?: false
             if (!opened) {
                 resetSessionInternal()
                 return null
             }
-            sendUci(ws, "uci", wireFormat)
+            if (!sendUci(ws, "uci", wireFormat)) {
+                resetSessionInternal()
+                return null
+            }
             val gotUciOk = withTimeoutOrNull(2200L) { uciSignal.await() } ?: false
             if (!gotUciOk) {
                 resetSessionInternal()
@@ -646,7 +657,7 @@ class PersistentUciWsClient(
                         val (callback, finalSnap, doneSignal) = synchronized(stateLock) {
                             if (webSocket !== activeSocket) return@synchronized Triple(null, null, null)
                             val search = currentSearch ?: return@synchronized Triple(null, null, null)
-                            val bestMove = line.split(Regex("\\s+")).getOrNull(1)
+                            val bestMove = line.split(WS_REGEX).getOrNull(1)
                             val snap = bestMove?.let(search.tracker::snapshot)
                             currentSearch = null
                             connectionState = UciWsConnectionState.READY

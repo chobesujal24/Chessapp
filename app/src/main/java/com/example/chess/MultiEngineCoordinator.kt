@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.lastOrNull
+import com.example.net.SharedHttpClients
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
@@ -30,7 +31,7 @@ data class StreamingEvalUpdate(
 
 class MultiEngineCoordinator(
     private val context: android.content.Context? = null,
-    okHttpClient: OkHttpClient = OkHttpClient.Builder()
+    okHttpClient: OkHttpClient = SharedHttpClients.base.newBuilder()
         .connectTimeout(3, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .pingInterval(25, TimeUnit.SECONDS)

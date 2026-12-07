@@ -74,7 +74,7 @@ data class LlmAdvancedConfig(
         return (baseModelMb + kvCacheMb + batchScratchMb + mlockOverheadMb - gpuOffloadSavingMb).coerceIn(640, 4096)
     }
 
-    fun toJson(): JSONObject = JSONObject().apply {
+    fun toJson(includeSecrets: Boolean = true): JSONObject = JSONObject().apply {
         put("coachBackendMode", coachBackendMode)
         put("geminiModelId", geminiModelId)
         put("geminiThinkingLevel", geminiThinkingLevel)
@@ -96,7 +96,9 @@ data class LlmAdvancedConfig(
         put("customApiEnabled", customApiEnabled)
         put("customApiBaseUrl", customApiBaseUrl)
         put("customApiModelName", customApiModelName)
-        put("customApiKey", customApiKey)
+        if (includeSecrets) {
+            put("customApiKey", customApiKey)
+        }
     }
 
     companion object {
@@ -755,7 +757,8 @@ class AcasPreferencesStore(private val context: Context) {
         obj.put("puzzleRating", s.puzzleRating)
         obj.put("puzzleBestStreak", s.puzzleBestStreak)
         obj.put("engineProfiles", JSONArray(serializeEngineProfiles(s.engineProfiles)))
-        obj.put("llmAdvanced", s.llmAdvanced.toJson())
+        // Never leak plaintext custom LLM API keys in clipboard/JSON exports.
+        obj.put("llmAdvanced", s.llmAdvanced.toJson(includeSecrets = false))
         obj.put("voiceAdvanced", s.voiceAdvanced.toJson())
         obj.put("engineBoardTweaks", s.engineBoardTweaks.toJson())
         obj.put("updatePrefs", s.updatePrefs.toJson())
@@ -824,7 +827,12 @@ class AcasPreferencesStore(private val context: Context) {
                     prefs[Keys.ENGINE_PROFILES_JSON] = serializeEngineProfiles(validated)
                 }
                 obj.optJSONObject("llmAdvanced")?.let { nested ->
-                    prefs[Keys.LLM_ADVANCED_JSON] = LlmAdvancedConfig.fromJson(nested.toString()).toJson().toString()
+                    val existing = LlmAdvancedConfig.fromJson(prefs[Keys.LLM_ADVANCED_JSON])
+                    val imported = LlmAdvancedConfig.fromJson(nested.toString())
+                    // Preserve existing secret key unless explicitly entered in Settings; do not
+                    // let a redacted backup wipe the key or an untrusted JSON swap the key silently.
+                    val merged = imported.copy(customApiKey = existing.customApiKey)
+                    prefs[Keys.LLM_ADVANCED_JSON] = merged.toJson(includeSecrets = true).toString()
                 }
                 obj.optJSONObject("voiceAdvanced")?.let { nested ->
                     prefs[Keys.VOICE_ADVANCED_JSON] = VoiceAdvancedConfig.fromJson(nested.toString()).toJson().toString()
@@ -833,7 +841,11 @@ class AcasPreferencesStore(private val context: Context) {
                     prefs[Keys.ENGINE_BOARD_TWEAKS_JSON] = EngineBoardTweaksConfig.fromJson(nested.toString()).toJson().toString()
                 }
                 obj.optJSONObject("updatePrefs")?.let { nested ->
-                    prefs[Keys.UPDATE_PREFS_JSON] = UpdatePreferencesConfig.fromJson(nested.toString()).toJson().toString()
+                    val existing = UpdatePreferencesConfig.fromJson(prefs[Keys.UPDATE_PREFS_JSON])
+                    val imported = UpdatePreferencesConfig.fromJson(nested.toString())
+                    // Never let an imported config JSON repoint the OTA/APK manifest URL.
+                    val safe = imported.copy(customManifestUrl = existing.customManifestUrl)
+                    prefs[Keys.UPDATE_PREFS_JSON] = safe.toJson().toString()
                 }
             }
             true

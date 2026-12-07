@@ -10,6 +10,7 @@ import com.example.chess.predictionArrows
 import com.example.chess.EngineEvaluation
 import com.example.chess.Square
 import com.example.chess.SquareControlStatus
+import com.example.net.readUtf8Limited
 import com.example.ui.theme.AcasArrowPalettes
 import org.json.JSONArray
 import org.json.JSONObject
@@ -81,15 +82,18 @@ object AcasWebBridgeScripts {
     @Volatile
     private var otaBridgeOverrideScript: String? = null
 
+    private const val MAX_OTA_BRIDGE_BYTES = 2L * 1024 * 1024 // 2 MB
+
     /**
      * Loads a hot-patched Tier-1 OTA WebView bridge script from app-internal storage.
-     * Validates non-blank JS containing the expected __ACAS_RENDER__ entry point.
+     * Enforces size bounds and verifies expected bridge/render entry points plus host allowlist guard.
      */
     fun loadOtaBridgeOverride(file: File): Boolean {
         return runCatching {
-            if (!file.exists() || !file.isFile || file.length() < 128L) return false
-            val text = file.readText()
-            if (!text.contains("__ACAS_RENDER__") || !text.contains("AcasCommLink")) {
+            if (!file.exists() || !file.isFile || file.length() !in 128L..MAX_OTA_BRIDGE_BYTES) return false
+            val text = file.readUtf8Limited(MAX_OTA_BRIDGE_BYTES)
+            val hasChannel = text.contains("AcasCommLinkChannel") || text.contains("AcasCommLink")
+            if (!text.contains("__ACAS_RENDER__") || !hasChannel || !text.contains("TRUSTED_HOSTS")) {
                 return false
             }
             otaBridgeOverrideScript = text
@@ -289,8 +293,28 @@ object AcasWebBridgeScripts {
             return host + ':' + path;
           }
 
+          function postBridge(type, payload, legacyCall) {
+            try {
+              const ch = window.AcasCommLinkChannel;
+              if (ch && typeof ch.postMessage === 'function') {
+                ch.postMessage(JSON.stringify(Object.assign({ type: type }, payload)));
+                return;
+              }
+              if (window.AcasCommLink && typeof legacyCall === 'function') {
+                legacyCall(window.AcasCommLink);
+              }
+            } catch (e) {}
+          }
+
           function isHiddenElement(el) {
-            if (!el || !window.getComputedStyle) return false;
+            if (!el) return false;
+            if (el.hidden === true) return true;
+            const inline = el.style;
+            if (inline) {
+              if (inline.display === 'none' || inline.visibility === 'hidden') return true;
+              if (inline.opacity !== '' && parseFloat(inline.opacity) < 0.2) return true;
+            }
+            if (!window.getComputedStyle) return false;
             const style = window.getComputedStyle(el);
             return !!(style && (style.display === 'none' || style.visibility === 'hidden' || parseFloat(style.opacity) < 0.2));
           }
@@ -304,11 +328,15 @@ object AcasWebBridgeScripts {
               '#board-play-computer',
               '#board-single',
               'cg-board',
+              '.cg-board',
               '.cg-wrap cg-board',
+              '.cg-wrap .cg-board',
               '.main-board cg-board',
+              '.cm-chessboard',
               '.ct-board-squares',
               '.ct-board',
               '[class*="chessground"] cg-board',
+              '[class*="chessground"] .cg-board',
               '.game-board cg-board'
             ];
             for (const sel of selectors) {
@@ -323,6 +351,17 @@ object AcasWebBridgeScripts {
               for (const sel of selectors) {
                 const el = sr.querySelector(sel);
                 if (el && el.getBoundingClientRect().width > 120) return el;
+              }
+            }
+            // Self-carrying piece+square SVG boards (e.g. cm-chessboard / PaperGames endgames with < 64 nodes)
+            const samplePieceSq = document.querySelector('[data-piece][data-square]');
+            if (samplePieceSq) {
+              let node = samplePieceSq.parentElement;
+              for (let depth = 0; depth < 5 && node; depth++) {
+                if (node.querySelectorAll('[data-piece][data-square]').length >= 2 && node.getBoundingClientRect().width > 120) {
+                  return node;
+                }
+                node = node.parentElement;
               }
             }
             // Cautious fallback for chessboard.js / react-chessboard ([data-square="e4"])
@@ -345,9 +384,22 @@ object AcasWebBridgeScripts {
             if (boardEl.classList.contains('flipped') || boardEl.classList.contains('ct-board-flipped')) return 'b';
             const cgWrap = boardEl.closest ? boardEl.closest('.cg-wrap, .ct-board-container') : null;
             if (cgWrap) {
-              if (cgWrap.classList.contains('orientation-black') || cgWrap.classList.contains('ct-flipped')) return 'b';
-              if (cgWrap.classList.contains('orientation-white')) return 'w';
+              if (cgWrap.classList.contains('orientation-black') ||
+                  cgWrap.classList.contains('orientation-p2') ||
+                  cgWrap.classList.contains('ct-flipped')) return 'b';
+              if (cgWrap.classList.contains('orientation-white') ||
+                  cgWrap.classList.contains('orientation-p1')) return 'w';
             }
+            // PaperGames / cm-chessboard coordinate marker (upstream acas.user.js parity)
+            const cmCoords = root.querySelector('.coordinates');
+            if (cmCoords && cmCoords.childNodes && cmCoords.childNodes.length > 0) {
+              const firstCm = (cmCoords.childNodes[0].textContent || '').trim().toLowerCase();
+              if (firstCm === 'h' || firstCm === '1') return 'b';
+              if (firstCm === 'a' || firstCm === '8') return 'w';
+            }
+            // Chess.org / Chess.net Chessground files coordinate class fallback (upstream acas.user.js parity)
+            const filesCoord = root.querySelector('coords.files') || document.querySelector('coords.files');
+            if (filesCoord && filesCoord.classList && filesCoord.classList.contains('black')) return 'b';
             const a1Sq = root.querySelector('[data-square="a1"]');
             const a8Sq = root.querySelector('[data-square="a8"]');
             if (a1Sq && a8Sq) {
@@ -475,6 +527,30 @@ object AcasWebBridgeScripts {
           function parseDataSquareBoard(boardEl) {
             if (!boardEl) return null;
             const root = queryRoot(boardEl);
+            // Primary: self-carrying [data-piece][data-square] elements (cm-chessboard / PaperGames, upstream acas.user.js parity).
+            // Works for any piece count >= 2 including late endgames.
+            const directPieces = root.querySelectorAll('[data-piece][data-square]');
+            if (directPieces.length >= 2) {
+              const grid = Array.from({ length: 8 }, () => Array(8).fill(null));
+              let count = 0, hasWK = false, hasBK = false;
+              directPieces.forEach(pieceEl => {
+                const sq = (pieceEl.getAttribute ? (pieceEl.getAttribute('data-square') || '') : '').trim().toLowerCase();
+                if (!/^[a-h][1-8]$/.test(sq)) return;
+                const pCls = getClassName(pieceEl).toLowerCase();
+                if (pCls.includes('dragging') || pCls.includes('ghost')) return;
+                if (isHiddenElement(pieceEl)) return;
+                const ch = parsePieceToken(pieceEl.getAttribute ? pieceEl.getAttribute('data-piece') : '');
+                if (!ch) return;
+                const file = sq.charCodeAt(0) - 97;
+                const rank = parseInt(sq[1], 10) - 1;
+                grid[rank][file] = ch;
+                if (ch === 'K') hasWK = true;
+                if (ch === 'k') hasBK = true;
+                count++;
+              });
+              if (count >= 2 && hasWK && hasBK) return grid;
+            }
+            // Fallback: container [data-square] squares wrapping child piece elements (chessboard.js / react-chessboard).
             const squares = root.querySelectorAll('[data-square]');
             if (squares.length < 32) return null;
             const grid = Array.from({ length: 8 }, () => Array(8).fill(null));
@@ -482,7 +558,9 @@ object AcasWebBridgeScripts {
             squares.forEach(sqEl => {
               const sq = (sqEl.getAttribute('data-square') || '').trim().toLowerCase();
               if (!/^[a-h][1-8]$/.test(sq)) return;
-              const pieceEl = sqEl.querySelector('[data-piece], img, svg[class*="piece"], [class*="piece"]');
+              const pieceEl = (sqEl.hasAttribute && sqEl.hasAttribute('data-piece'))
+                ? sqEl
+                : sqEl.querySelector('[data-piece], img, svg[class*="piece"], [class*="piece"]');
               if (!pieceEl) return;
               const pCls = getClassName(pieceEl).toLowerCase();
               if (pCls.includes('dragging') || pCls.includes('ghost')) return;
@@ -546,14 +624,30 @@ object AcasWebBridgeScripts {
               const cls = p.classList;
               if (cls.contains('ghost') || cls.contains('dragging')) return;
               if (cls.contains('anim')) { sawAnim = true; return; }
-              const isWhite = cls.contains('white');
-              const isBlack = cls.contains('black');
-              if (!isWhite && !isBlack) return;
+              if (isHiddenElement(p)) return;
+              // Standard Chessground (Lichess / Chess.org / Chess.net) uses white/black + full role word;
+              // ChessgroundX (PlayStrategy / Pychess, upstream acas.user.js parity) uses single-letter
+              // `[pnbrqk]-piece` classes and optionally `ally` / `enemy` relative to board orientation.
               let sym = null;
               for (const k in roleMap) {
                 if (cls.contains(k)) { sym = roleMap[k]; break; }
               }
+              let isCgx = false;
+              if (!sym) {
+                const rawCls = getClassName(p).split(/\s+/);
+                for (let ci = 0; ci < rawCls.length; ci++) {
+                  const m = rawCls[ci].match(/^([pnbrqk])-piece$/i);
+                  if (m) { sym = m[1].toLowerCase(); isCgx = true; break; }
+                }
+              }
               if (!sym) return;
+              let isWhite;
+              if (cls.contains('white')) isWhite = true;
+              else if (cls.contains('black')) isWhite = false;
+              else if (isCgx && cls.contains('ally')) isWhite = (orientation === 'w');
+              else if (isCgx && (cls.contains('enemy') || cls.contains('opponent'))) isWhite = (orientation !== 'w');
+              else if (isCgx) isWhite = (orientation !== 'w');
+              else return;
               const pr = p.getBoundingClientRect();
               const cx = (pr.left + pr.width / 2) - rect.left;
               const cy = (pr.top + pr.height / 2) - rect.top;
@@ -1163,17 +1257,24 @@ object AcasWebBridgeScripts {
             activeBoardEl = boardEl;
             const target = queryRoot(boardEl);
             boardObserver = new MutationObserver((mutations) => {
+              let hasExternal = false;
               for (let i = 0; i < mutations.length; i++) {
-                const t = mutations[i].target;
-                if (t && t.id === 'acas-universal-board-drawer') return;
+                const rawTarget = mutations[i].target;
+                const elTarget = (rawTarget && rawTarget.nodeType === 1) ? rawTarget : (rawTarget && rawTarget.parentElement);
+                const insideOverlay = !!(elTarget && (elTarget.id === 'acas-universal-board-drawer' ||
+                  (typeof elTarget.closest === 'function' && elTarget.closest('#acas-universal-board-drawer'))));
+                if (!insideOverlay) {
+                  hasExternal = true;
+                  break;
+                }
               }
-              scheduleScan();
+              if (hasExternal) scheduleScan();
             });
             boardObserver.observe(target, {
               childList: true,
               subtree: true,
               attributes: true,
-              attributeFilter: ['class', 'style']
+              attributeFilter: ['class', 'style', 'data-piece', 'data-square', 'transform']
             });
             if (typeof ResizeObserver !== 'undefined') {
               boardResizeObserver = new ResizeObserver(() => {
@@ -1223,9 +1324,8 @@ object AcasWebBridgeScripts {
             if (!boardEl) {
               activeBoardEl = null;
               ensureSvgOverlay(null);
-              if (window.AcasCommLink) {
-                window.AcasCommLink.onBoardStatus(false, location.hostname || '', '');
-              }
+              postBridge('boardStatus', { detected: false, host: location.hostname || '', orientation: '' },
+                l => l.onBoardStatus(false, location.hostname || '', ''));
               return;
             }
 
@@ -1235,18 +1335,16 @@ object AcasWebBridgeScripts {
             const playerColor = detectPlayerColor(boardEl, orientation);
             if (playerColor !== lastReportedPlayerColor) {
               lastReportedPlayerColor = playerColor;
-              if (window.AcasCommLink && typeof window.AcasCommLink.onPlayerColor === 'function') {
-                window.AcasCommLink.onPlayerColor(playerColor);
-              }
+              postBridge('playerColor', { color: playerColor },
+                l => { if (typeof l.onPlayerColor === 'function') l.onPlayerColor(playerColor); });
             }
             const grid = parseChessComBoard(boardEl) ||
               parseChessTempoBoard(boardEl, orientation) ||
               parseChessgroundBoard(boardEl, orientation) ||
               parseDataSquareBoard(boardEl);
             if (!grid) {
-              if (window.AcasCommLink) {
-                window.AcasCommLink.onBoardStatus(true, location.hostname || '', orientation);
-              }
+              postBridge('boardStatus', { detected: true, host: location.hostname || '', orientation: orientation },
+                l => l.onBoardStatus(true, location.hostname || '', orientation));
               return;
             }
 
@@ -1278,9 +1376,8 @@ object AcasWebBridgeScripts {
                 lastFinishedSignature = '';
                 recordedSanMoves = [];
               }
-              if (window.AcasCommLink) {
-                window.AcasCommLink.onBoardState(fullFen, orientation, location.hostname || 'live');
-              }
+              postBridge('boardState', { fen: fullFen, orientation: orientation, host: location.hostname || 'live' },
+                l => l.onBoardState(fullFen, orientation, location.hostname || 'live'));
             }
 
             checkPassiveGameFinished(boardPart);
@@ -1366,18 +1463,31 @@ object AcasWebBridgeScripts {
                 black: names.length >= 1 ? names[0] : 'Black',
                 moves: bestMoves
               });
-              if (window.AcasCommLink && window.AcasCommLink.onGameFinished) {
-                window.AcasCommLink.onGameFinished(payload);
-              }
+              postBridge('gameFinished', { payload: payload },
+                l => { if (l.onGameFinished) l.onGameFinished(payload); });
             } catch (e) {}
           }
 
+          let overlaySyncRaf = 0;
+          function scheduleOverlaySync() {
+            if (!activeBoardEl || overlaySyncRaf) return;
+            const raf = window.requestAnimationFrame;
+            if (typeof raf === 'function') {
+              overlaySyncRaf = raf(() => {
+                overlaySyncRaf = 0;
+                if (activeBoardEl) ensureSvgOverlay(activeBoardEl);
+              });
+            } else {
+              ensureSvgOverlay(activeBoardEl);
+            }
+          }
+
           window.__ACAS_SCAN_NOW__ = scanBoard;
-          // Capturing scroll listener catches scrolling inside nested containers too
-          document.addEventListener('scroll', () => { if (activeBoardEl) ensureSvgOverlay(activeBoardEl); }, { passive: true, capture: true });
-          window.addEventListener('resize', () => { if (activeBoardEl) ensureSvgOverlay(activeBoardEl); }, { passive: true });
+          // Capturing scroll listener catches scrolling inside nested containers too (rAF-throttled)
+          document.addEventListener('scroll', scheduleOverlaySync, { passive: true, capture: true });
+          window.addEventListener('resize', scheduleOverlaySync, { passive: true });
           if (window.visualViewport) {
-            window.visualViewport.addEventListener('resize', () => { if (activeBoardEl) ensureSvgOverlay(activeBoardEl); }, { passive: true });
+            window.visualViewport.addEventListener('resize', scheduleOverlaySync, { passive: true });
           }
           if (window.__ACAS_INTERVAL__) clearInterval(window.__ACAS_INTERVAL__);
           window.__ACAS_INTERVAL__ = setInterval(() => {

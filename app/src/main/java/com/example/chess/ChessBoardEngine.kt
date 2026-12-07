@@ -129,8 +129,10 @@ object ChessBoardEngine {
         return "$black/pppppppp/8/8/8/8/PPPPPPPP/$white w KQkq - 0 1"
     }
 
+    private val FEN_WS_REGEX = Regex("\\s+")
+
     fun fromFen(fen: String, variant: ChessVariant = ChessVariant.STANDARD): ChessPosition {
-        val parts = fen.trim().split(Regex("\\s+"))
+        val parts = fen.trim().split(FEN_WS_REGEX)
         val board = arrayOfNulls<Piece>(64)
         val boardPart = parts.getOrNull(0).orEmpty()
         val pocketPart = boardPart.substringAfter('[', "").substringBefore(']')

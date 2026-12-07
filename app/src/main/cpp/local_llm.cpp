@@ -50,6 +50,7 @@ Java_com_example_coach_LocalGgufNative_nativeLoad(JNIEnv * env, jobject, jbyteAr
         if (!engine->ctx) { fail(env, "Could not allocate model context; try a smaller model"); return 0; }
         return reinterpret_cast<jlong>(engine.release());
     } catch (const std::exception & e) { fail(env, e.what()); return 0; }
+      catch (...) { fail(env, "Unexpected native error loading GGUF model"); return 0; }
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -119,6 +120,7 @@ Java_com_example_coach_LocalGgufNative_nativeGenerate(JNIEnv * env, jobject, jlo
         if (out) env->SetByteArrayRegion(out, 0, output.size(), reinterpret_cast<const jbyte *>(output.data()));
         return out;
     } catch (const std::exception & ex) { fail(env, ex.what()); return nullptr; }
+      catch (...) { fail(env, "Unexpected native error generating response"); return nullptr; }
 }
 extern "C" JNIEXPORT void JNICALL
 Java_com_example_coach_LocalGgufNative_nativeResetStop(JNIEnv *, jobject, jlong handle) {

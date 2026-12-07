@@ -3,6 +3,7 @@ package com.example.coach
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import com.example.net.SharedHttpClients
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -68,10 +69,11 @@ class ModelAssetManager(
     private val context: Context,
     private val scope: CoroutineScope
 ) {
-    private val client = OkHttpClient.Builder()
+    private val client = SharedHttpClients.base.newBuilder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .followRedirects(true)
+        .followSslRedirects(false)
         .build()
 
     val catalog: List<ManagedModelSpec> = listOf(
@@ -191,22 +193,32 @@ class ModelAssetManager(
                 activeCalls[modelId] = call
                 currentCoroutineContext().ensureActive()
                 call.execute().use { response ->
+                    require(response.request.url.isHttps) {
+                        "Model download redirected away from HTTPS."
+                    }
                     if (!response.isSuccessful) {
                         throw IllegalStateException("HTTP ${response.code}: Use SAF Import or verify model URL access.")
                     }
                     val body = response.body ?: throw IllegalStateException("Empty response body")
+                    val maxBytes = if (spec.category == ModelCategory.TTS_SHERPA) MAX_VOICE_ARCHIVE_BYTES else MAX_MODEL_DOWNLOAD_BYTES
                     val total = body.contentLength().coerceAtLeast(0L)
+                    require(total <= maxBytes) { "Model download exceeds size limit." }
+                    val digest = spec.sha256?.let { java.security.MessageDigest.getInstance("SHA-256") }
 
                     body.byteStream().use { input ->
                         FileOutputStream(partFile).use { output ->
-                            val buffer = ByteArray(16 * 1024)
+                            val buffer = ByteArray(64 * 1024)
                             var copied = 0L
                             var lastReport = 0L
                             while (true) {
                                 currentCoroutineContext().ensureActive()
                                 val read = input.read(buffer)
                                 if (read == -1) break
+                                if (read.toLong() > maxBytes - copied) {
+                                    throw IllegalStateException("Model download exceeds size limit.")
+                                }
                                 output.write(buffer, 0, read)
+                                digest?.update(buffer, 0, read)
                                 copied += read
                                 val now = System.currentTimeMillis()
                                 if (now - lastReport > 200L) {
@@ -221,12 +233,8 @@ class ModelAssetManager(
 
                     currentCoroutineContext().ensureActive()
                     spec.sha256?.let { expected ->
-                        val digest = java.security.MessageDigest.getInstance("SHA-256")
-                        partFile.inputStream().use { input ->
-                            val buffer = ByteArray(64 * 1024)
-                            while (true) { currentCoroutineContext().ensureActive(); val count = input.read(buffer); if (count < 0) break; digest.update(buffer, 0, count) }
-                        }
-                        check(digest.digest().joinToString("") { String.format(java.util.Locale.ROOT, "%02x", it) } == expected) { "Model checksum mismatch" }
+                        val actual = digest!!.digest().joinToString("") { String.format(java.util.Locale.ROOT, "%02x", it) }
+                        check(actual.equals(expected, ignoreCase = true)) { "Model checksum mismatch" }
                     }
                     currentCoroutineContext().ensureActive()
                     if (outFile.exists()) check(outFile.delete()) { "Could not replace model" }
@@ -283,32 +291,49 @@ class ModelAssetManager(
         targetCategory: ModelCategory,
         customDisplayName: String = ""
     ): Result<String> = withContext(Dispatchers.IO) {
-        runCatching {
+        try {
             val resolvedName = resolveDisplayName(uri) ?: fileNameHint
-            val ext = resolvedName.substringAfterLast('.', "").lowercase().take(12)
-            val baseRaw = customDisplayName.trim().ifBlank {
-                resolvedName.substringBeforeLast('.', resolvedName)
-            }
-            val safeBase = baseRaw.replace(Regex("[^a-zA-Z0-9._-]"), "_")
-                .trim('_')
-                .ifBlank { "imported_llm_${System.currentTimeMillis()}" }
-            val cleanName = if (ext.isNotBlank() && !safeBase.endsWith(".$ext", ignoreCase = true)) {
-                "$safeBase.$ext"
-            } else {
-                safeBase
-            }
+            val cleanName = sanitizeModelFileName(
+                rawName = resolvedName,
+                customDisplayName = customDisplayName,
+                defaultExt = "",
+                fallbackBase = "imported_llm_${System.currentTimeMillis()}"
+            )
             val dir = File(context.filesDir, "models/${targetCategory.folderName}")
             dir.mkdirs()
-            val dest = File(dir, cleanName)
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                FileOutputStream(dest).use { output -> input.copyTo(output, bufferSize = 32 * 1024) }
-            } ?: throw IllegalStateException("Unable to open selected file")
+            val dest = resolveContainedFile(dir, cleanName)
+            val maxBytes = if (targetCategory == ModelCategory.TTS_SHERPA) MAX_VOICE_ARCHIVE_BYTES else MAX_MODEL_DOWNLOAD_BYTES
+            try {
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    FileOutputStream(dest).use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        var copied = 0L
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            if (read.toLong() > maxBytes - copied) {
+                                throw IllegalStateException("Selected file exceeds maximum allowed size.")
+                            }
+                            output.write(buffer, 0, read)
+                            copied += read
+                        }
+                    }
+                } ?: throw IllegalStateException("Unable to open selected file")
+            } catch (t: Throwable) {
+                dest.delete()
+                throw t
+            }
             if (dest.length() == 0L) {
                 dest.delete()
                 throw IllegalStateException("Selected file is empty")
             }
             refreshInstalledStates()
-            dest.absolutePath
+            Result.success(dest.absolutePath)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            Result.failure(e)
         }
     }
 
@@ -318,28 +343,28 @@ class ModelAssetManager(
         onCompleted: (String) -> Unit = {}
     ): Job? {
         val cleanUrl = url.trim()
-        if (!cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://")) {
+        if (!SharedHttpClients.isHttpsOrLoopbackUrl(cleanUrl)) {
             _customDownloadState.value = ModelDownloadState(
                 modelId = CUSTOM_URL_JOB_KEY,
                 isDownloading = false,
-                errorMessage = "URL must start with https:// or http://"
+                errorMessage = "URL must use https:// (or http://127.0.0.1 / localhost)"
             )
             return null
         }
         if (activeJobs[CUSTOM_URL_JOB_KEY]?.isActive == true) return null
 
-        val urlFile = cleanUrl.substringBefore('?').substringAfterLast('/').ifBlank { "custom_llm.gguf" }
-        val ext = urlFile.substringAfterLast('.', "gguf").lowercase().take(12).ifBlank { "gguf" }
-        val safeBase = displayName.trim().ifBlank { urlFile.substringBeforeLast('.', urlFile) }
-            .replace(Regex("[^a-zA-Z0-9._-]"), "_")
-            .trim('_')
-            .ifBlank { "custom_llm_${System.currentTimeMillis()}" }
-        val finalFileName = if (safeBase.endsWith(".$ext", ignoreCase = true)) safeBase else "$safeBase.$ext"
+        val urlFile = cleanUrl.substringBefore('#').substringBefore('?').substringAfterLast('/').ifBlank { "custom_llm.gguf" }
+        val finalFileName = sanitizeModelFileName(
+            rawName = urlFile,
+            customDisplayName = displayName,
+            defaultExt = "gguf",
+            fallbackBase = "custom_llm_${System.currentTimeMillis()}"
+        )
 
         val job = scope.launch(Dispatchers.IO) {
             val dir = File(context.filesDir, "models/llm").apply { mkdirs() }
-            val outFile = File(dir, finalFileName)
-            val partFile = File(dir, "$finalFileName.part")
+            val outFile = resolveContainedFile(dir, finalFileName)
+            val partFile = resolveContainedFile(dir, "$finalFileName.part")
 
             _customDownloadState.value = ModelDownloadState(
                 modelId = finalFileName,
@@ -358,21 +383,28 @@ class ModelAssetManager(
                 activeCalls[CUSTOM_URL_JOB_KEY] = call
                 currentCoroutineContext().ensureActive()
                 call.execute().use { response ->
+                    require(SharedHttpClients.isHttpsOrLoopbackUrl(response.request.url.toString())) {
+                        "Download redirected to an insecure non-loopback HTTP URL."
+                    }
                     if (!response.isSuccessful) {
                         throw IllegalStateException("HTTP ${response.code}: Check direct file URL or auth requirements.")
                     }
                     val body = response.body ?: throw IllegalStateException("Empty response body")
                     val total = body.contentLength().coerceAtLeast(0L)
+                    require(total <= MAX_MODEL_DOWNLOAD_BYTES) { "Model download exceeds size limit." }
 
                     body.byteStream().use { input ->
                         FileOutputStream(partFile).use { output ->
-                            val buffer = ByteArray(16 * 1024)
+                            val buffer = ByteArray(64 * 1024)
                             var copied = 0L
                             var lastReport = 0L
                             while (true) {
                                 currentCoroutineContext().ensureActive()
                                 val read = input.read(buffer)
                                 if (read == -1) break
+                                if (read.toLong() > MAX_MODEL_DOWNLOAD_BYTES - copied) {
+                                    throw IllegalStateException("Model download exceeds size limit.")
+                                }
                                 output.write(buffer, 0, read)
                                 copied += read
                                 val now = System.currentTimeMillis()
@@ -485,6 +517,71 @@ class ModelAssetManager(
 
     companion object {
         private const val CUSTOM_URL_JOB_KEY = "__custom_llm_url__"
+        private const val MAX_MODEL_DOWNLOAD_BYTES = 12L * 1024 * 1024 * 1024 // 12 GB
+        private const val MAX_VOICE_ARCHIVE_BYTES = 2L * 1024 * 1024 * 1024 // 2 GB
+        private val UNSAFE_BASE_CHARS = Regex("[^a-zA-Z0-9._-]")
+        private val MULTI_DOTS = Regex("\\.{2,}")
+        private val UNSAFE_EXT_CHARS = Regex("[^a-z0-9]")
+
+        /**
+         * Produces a strictly flat, traversal-free filename suitable for placement directly under
+         * an app-private models directory. Strips slashes, `..`, leading dots, and unsafe extension
+         * characters while preserving `.tar.bz2` double extensions for Sherpa voice packs.
+         */
+        internal fun sanitizeModelFileName(
+            rawName: String,
+            customDisplayName: String = "",
+            defaultExt: String = "",
+            fallbackBase: String = "imported_model"
+        ): String {
+            val leaf = rawName.replace('\\', '/').substringAfterLast('/').trim()
+            val isTarBz2 = leaf.lowercase(java.util.Locale.ROOT).endsWith(".tar.bz2")
+            val rawExt = when {
+                isTarBz2 -> "tar.bz2"
+                '.' in leaf -> leaf.substringAfterLast('.', "")
+                else -> ""
+            }
+            val safeExt = if (rawExt == "tar.bz2") {
+                "tar.bz2"
+            } else {
+                rawExt.lowercase(java.util.Locale.ROOT)
+                    .replace(UNSAFE_EXT_CHARS, "")
+                    .take(12)
+                    .ifBlank { defaultExt.lowercase(java.util.Locale.ROOT).replace(UNSAFE_EXT_CHARS, "").take(12) }
+            }
+            val rawBase = customDisplayName.trim().ifBlank {
+                when {
+                    isTarBz2 -> leaf.dropLast(".tar.bz2".length)
+                    '.' in leaf -> leaf.substringBeforeLast('.')
+                    else -> leaf
+                }
+            }
+            val safeBase = rawBase.replace('\\', '/').substringAfterLast('/')
+                .replace(UNSAFE_BASE_CHARS, "_")
+                .replace(MULTI_DOTS, "_")
+                .trim('.', '_', '-', ' ')
+                .take(120)
+                .ifBlank { fallbackBase }
+            val candidate = if (safeExt.isNotBlank() && !safeBase.endsWith(".$safeExt", ignoreCase = true)) {
+                "$safeBase.$safeExt"
+            } else {
+                safeBase
+            }
+            require(candidate != "." && candidate != ".." && '/' !in candidate && '\\' !in candidate) {
+                "Invalid model file name."
+            }
+            return candidate
+        }
+
+        /** Resolves [fileName] under [dir] and enforces canonical path containment. */
+        internal fun resolveContainedFile(dir: File, fileName: String): File {
+            val canonicalDir = dir.canonicalFile
+            val target = File(canonicalDir, fileName).canonicalFile
+            require(target.path.startsWith(canonicalDir.path + File.separator)) {
+                "Invalid destination model path."
+            }
+            return target
+        }
     }
 
     private fun updateState(modelId: String, transform: (ModelDownloadState) -> ModelDownloadState) {
