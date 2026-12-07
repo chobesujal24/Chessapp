@@ -270,6 +270,21 @@ class Phase2AuditHardeningTest {
         }
     }
 
+    @Test
+    fun chessComPortraitBoardFitSyncsBoardContainerWidthAndCollapsesEvalGutter() {
+        val shim = AcasWebBridgeScripts.RENDERER_STABILITY_SHIM
+        // Chess.com's @chesscom/chessboard-layout computes
+        //   .board-layout-evaluation > * { margin-right: calc(var(--gutterLeftOfBoard) + var(--boardWidth) - var(--boardContainerWidth)); }
+        // The shim must override --boardContainerWidth, collapse the empty evaluation track,
+        // and reset .board-layout-evaluation > * margin-right so the board never shifts right.
+        assertTrue(shim.contains("--boardContainerWidth: var(--acas-board-size) !important"))
+        assertTrue(shim.contains("grid-template-columns: [evaluation] 0px [pieces] 0px [board] var(--acas-board-size) [board-controls] 0px !important"))
+        assertTrue(shim.contains(".board-layout-evaluation > *"))
+        assertTrue(shim.contains("__ACAS_UPDATE_BOARD_FIT__"))
+        assertTrue(shim.contains("with-visible-evaluation"))
+        assertTrue(shim.contains(".board-layout-chessboard > .board"))
+    }
+
     private fun writeTarBz2(target: File, populate: (TarArchiveOutputStream) -> Unit) {
         TarArchiveOutputStream(BZip2CompressorOutputStream(target.outputStream().buffered())).use { tar ->
             tar.setLongFileMode(TarArchiveOutputStream.LONGFILE_POSIX)

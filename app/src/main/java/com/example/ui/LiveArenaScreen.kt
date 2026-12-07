@@ -1093,6 +1093,9 @@ fun LiveArenaScreen(
                                             val candidate = url ?: view?.url
                                             if (LiveOriginPolicy.isTrustedBridgeUrl(candidate)) {
                                                 viewModel.onWebViewUrlChanged(candidate)
+                                                runCatching {
+                                                    view?.evaluateJavascript(AcasWebBridgeScripts.RENDERER_STABILITY_SHIM, null)
+                                                }
                                             }
                                         }
 
