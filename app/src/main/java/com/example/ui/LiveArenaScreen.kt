@@ -421,12 +421,13 @@ fun LiveArenaScreen(
         val filteredEval = if (livePos != null) {
             com.example.chess.HintFilters.filterForDisplay(
                 evaluation = live.evaluation,
-                position = livePos,
-                onlyOwnTurn = settings.onlyCalculateOwnTurn,
+                sideToMove = livePos.sideToMove,
                 playerColor = effectivePlayerColor,
+                onlyOwnTurn = settings.onlyCalculateOwnTurn,
                 movesOnDemand = false,
                 selectedSquare = null,
-                concealed = assistanceConcealed
+                concealed = assistanceConcealed,
+                delayPending = false
             )
         } else {
             if (assistanceConcealed) null else live.evaluation

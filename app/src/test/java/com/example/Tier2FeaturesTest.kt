@@ -177,7 +177,16 @@ class Tier2FeaturesTest {
             depth = 14,
             nodesEvaluated = 100_000L,
             scoreCpWhite = 35,
-            pvLines = listOf(PvLine(1, listOf("e2e4"), listOf("e4"), 35))
+            pvLines = listOf(
+                PvLine(
+                    rank = 1,
+                    scoreCp = 35,
+                    movesUci = listOf("e2e4"),
+                    movesSan = listOf("e4"),
+                    bestMoveSpoken = "e4",
+                    pvSpoken = listOf("e4")
+                )
+            )
         )
         val afterGood = prev.copy(scoreCpWhite = 30)
         val best = BoardTacticalAnalyzer.classifyLiveMove(PieceColor.WHITE, prev, afterGood, "e2e4")
@@ -192,7 +201,17 @@ class Tier2FeaturesTest {
 
         // Policy-only Maia evals should return null instead of bogus cp loss
         val maiaOnly = prev.copy(
-            pvLines = listOf(PvLine(1, listOf("e2e4"), listOf("e4"), 0, policyProbability = 0.52f))
+            pvLines = listOf(
+                PvLine(
+                    rank = 1,
+                    scoreCp = 0,
+                    movesUci = listOf("e2e4"),
+                    movesSan = listOf("e4"),
+                    bestMoveSpoken = "e4",
+                    pvSpoken = listOf("e4"),
+                    policyProbability = 0.52f
+                )
+            )
         )
         assertNull(BoardTacticalAnalyzer.classifyLiveMove(PieceColor.WHITE, maiaOnly, afterBlunder, "g2g4"))
     }
@@ -211,8 +230,8 @@ class Tier2FeaturesTest {
             nodesEvaluated = 50_000L,
             scoreCpWhite = 30,
             pvLines = listOf(
-                PvLine(1, listOf("e2e4"), listOf("e4"), 30),
-                PvLine(2, listOf("d2d4"), listOf("d4"), 25)
+                PvLine(1, 30, null, listOf("e2e4"), listOf("e4"), "e4", listOf("e4")),
+                PvLine(2, 25, null, listOf("d2d4"), listOf("d4"), "d4", listOf("d4"))
             ),
             maiaPredictionUci = "e2e4",
             maiaPredictionSan = "e4"
@@ -220,21 +239,26 @@ class Tier2FeaturesTest {
 
         // Concealed returns null
         assertNull(
-            HintFilters.filterForDisplay(eval, pos, false, PieceColor.WHITE, false, null, concealed = true)
+            HintFilters.filterForDisplay(eval, pos.sideToMove, PieceColor.WHITE, false, false, null, concealed = true, delayPending = false)
+        )
+
+        // Delay pending returns null
+        assertNull(
+            HintFilters.filterForDisplay(eval, pos.sideToMove, PieceColor.WHITE, false, false, null, concealed = false, delayPending = true)
         )
 
         // Only own turn hides hints when it is White's turn but player is Black
         assertNull(
-            HintFilters.filterForDisplay(eval, pos, true, PieceColor.BLACK, false, null, concealed = false)
+            HintFilters.filterForDisplay(eval, pos.sideToMove, PieceColor.BLACK, true, false, null, concealed = false, delayPending = false)
         )
 
         // Moves on demand hides arrows until user selects a square, then filters to that square
-        val noneSelected = HintFilters.filterForDisplay(eval, pos, false, PieceColor.WHITE, true, null, false)
+        val noneSelected = HintFilters.filterForDisplay(eval, pos.sideToMove, PieceColor.WHITE, false, true, null, false, false)
         assertNotNull(noneSelected)
         assertTrue(noneSelected!!.pvLines.isEmpty())
 
         val e2Selected = HintFilters.filterForDisplay(
-            eval, pos, false, PieceColor.WHITE, true, Square.fromAlgebraic("e2"), false
+            eval, pos.sideToMove, PieceColor.WHITE, false, true, Square.fromAlgebraic("e2"), false, false
         )
         assertEquals(1, e2Selected!!.pvLines.size)
         assertEquals("e2e4", e2Selected.pvLines[0].movesUci[0])

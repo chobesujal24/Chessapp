@@ -1043,7 +1043,7 @@ fun ChessgroundBoardCanvas(
                             sqSize = sqSize,
                             color = Color.White.copy(alpha = a),
                             strokeWidth = sqSize * (if (isTop) 0.16f else 0.12f) * arrowThicknessScale,
-                            style = ArrowShapeStyle.FLAT_CLASSIC,
+                            style = ArrowShapeStyle.ACAS_FLAT,
                             progress = 1f,
                             curvedKnight = curvedKnightArrows,
                             dashed = false,

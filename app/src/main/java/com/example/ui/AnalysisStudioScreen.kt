@@ -657,12 +657,13 @@ fun AnalysisStudioScreen(
                         ) {
                             com.example.chess.HintFilters.filterForDisplay(
                                 evaluation = studio.evaluation,
-                                position = studio.position,
-                                onlyOwnTurn = settings.onlyCalculateOwnTurn,
+                                sideToMove = studio.position.sideToMove,
                                 playerColor = studioPlayerColor,
+                                onlyOwnTurn = settings.onlyCalculateOwnTurn,
                                 movesOnDemand = settings.movesOnDemand,
                                 selectedSquare = studio.selectedSquare,
-                                concealed = assistanceConcealed
+                                concealed = assistanceConcealed,
+                                delayPending = false
                             )
                         }
                         val studioBookMoves = remember(
