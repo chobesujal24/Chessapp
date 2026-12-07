@@ -108,12 +108,26 @@ object AcasWebBridgeScripts {
     val RENDERER_STABILITY_SHIM: String = """
         (function() {
           try {
+            const host = (location.hostname || '').toLowerCase();
+            const isChessCom = host === 'chess.com' || host.endsWith('.chess.com');
+            // A page without a mobile viewport otherwise renders in WebView's ~980px
+            // desktop viewport; the portrait board CSS below would never match.
+            if (isChessCom) {
+              let viewport = document.querySelector('meta[name="viewport"]');
+              if (!viewport) {
+                viewport = document.createElement('meta');
+                viewport.name = 'viewport';
+                (document.head || document.documentElement).appendChild(viewport);
+              }
+              if (!/(?:^|,)\s*width\s*=\s*device-width\s*(?:,|$)/i.test(viewport.content || '')) {
+                viewport.content = 'width=device-width, initial-scale=1';
+              }
+            }
             if (!document.getElementById('acas-lite-css')) {
               const st = document.createElement('style');
               st.id = 'acas-lite-css';
-              const host = (location.hostname || '').toLowerCase();
               let css = 'iframe[src*="doubleclick"], iframe[src*="googlesyndication"], [class*="sidebar-ad"], .ad-banner-container { display: none !important; }';
-              if (host === 'chess.com' || host.endsWith('.chess.com')) {
+              if (isChessCom) {
                 css += `
                   @media (orientation: portrait) and (max-width: 760px) {
                     :root {

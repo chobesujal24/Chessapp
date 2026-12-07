@@ -102,7 +102,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import java.util.Collections
-import java.util.IdentityHashMap
+import java.util.WeakHashMap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -283,11 +283,12 @@ fun LiveArenaScreen(
 
     val lifecycleOwner = LocalLifecycleOwner.current
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
-    val destroyedWebViews = remember { Collections.newSetFromMap(IdentityHashMap<WebView, Boolean>()) }
+    val destroyedWebViews = remember { Collections.newSetFromMap(WeakHashMap<WebView, Boolean>()) }
     var isLiveSessionConnected by remember { mutableStateOf(false) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var webViewGeneration by remember { mutableIntStateOf(0) }
     var rendererCrashed by remember { mutableStateOf(false) }
+    var rendererDidCrash by remember { mutableStateOf(false) }
     var liteShieldEnabled by remember { mutableStateOf(false) }
     val liteShieldAtomic = remember { AtomicBoolean(false) }
     var showLiveEvalBar by remember { mutableStateOf(true) }
@@ -893,7 +894,8 @@ fun LiveArenaScreen(
                                 )
                             }
                             Text(
-                                text = "The browser renderer for ${live.activeSite.displayName} hit device memory limits, so A.C.A.S isolated it cleanly without closing the app.",
+                                text = if (rendererDidCrash) "The browser renderer for ${live.activeSite.displayName} crashed. Reload to try again."
+                                    else "The browser renderer for ${live.activeSite.displayName} was stopped by Android, possibly due to memory pressure. Reload to try again.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = theme.textSecondary
                             )
@@ -970,7 +972,7 @@ fun LiveArenaScreen(
                                         databaseEnabled = true
                                         setGeolocationEnabled(false)
                                         useWideViewPort = true
-                                        loadWithOverviewMode = true
+                                        loadWithOverviewMode = false
                                         mediaPlaybackRequiresUserGesture = false
                                         allowFileAccess = false
                                         allowContentAccess = false
@@ -1057,16 +1059,15 @@ fun LiveArenaScreen(
                                             // Android WebView) and record it so AndroidView.onRelease never
                                             // invokes pause/clearCache/destroy a second time on a dead renderer.
                                             if (view != null && destroyedWebViews.add(view)) {
-                                                runCatching {
-                                                    view.removeJavascriptInterface("AcasCommLink")
-                                                    (view.parent as? ViewGroup)?.removeView(view)
-                                                    view.destroy()
-                                                }
+                                                runCatching { view.removeJavascriptInterface("AcasCommLink") }
+                                                runCatching { (view.parent as? ViewGroup)?.removeView(view) }
+                                                runCatching { view.destroy() }
                                             }
                                             if (webViewRef == view) webViewRef = null
                                             pageLoaded = false
                                             lastLoadedUrl = ""
-                                            // Never auto-reload in a loop on renderer OOM; show clean recovery card
+                                            // Never auto-reload in a loop; show a recovery card instead.
+                                            rendererDidCrash = detail?.didCrash() == true
                                             rendererCrashed = true
                                             return true
                                         }
@@ -1077,15 +1078,13 @@ fun LiveArenaScreen(
                             },
                             onRelease = { wv ->
                                 if (destroyedWebViews.add(wv)) {
-                                    runCatching {
-                                        wv.onPause()
-                                        wv.stopLoading()
-                                        wv.clearCache(false)
-                                        wv.removeJavascriptInterface("AcasCommLink")
-                                        (wv.parent as? ViewGroup)?.removeView(wv)
-                                        wv.removeAllViews()
-                                        wv.destroy()
-                                    }
+                                    runCatching { wv.onPause() }
+                                    runCatching { wv.stopLoading() }
+                                    runCatching { wv.clearCache(false) }
+                                    runCatching { wv.removeJavascriptInterface("AcasCommLink") }
+                                    runCatching { (wv.parent as? ViewGroup)?.removeView(wv) }
+                                    runCatching { wv.removeAllViews() }
+                                    runCatching { wv.destroy() }
                                 }
                                 if (webViewRef == wv) {
                                     webViewRef = null
