@@ -257,7 +257,9 @@ data class AcasSettings(
     val showSquareHeatmap: Boolean = false,
     val showMaiaArrow: Boolean = true,
     val neuralMaiaRole: NeuralMaiaRole = NeuralMaiaRole.PRIMARY,
+    val fusionMaxCpLoss: Int = com.example.chess.FusionBlender.DEFAULT_MAX_CP_LOSS,
     val evalBarSource: EvalBarSource = EvalBarSource.STOCKFISH,
+    val gameReviewSpeedPreset: com.example.chess.GameReviewSpeedPreset = com.example.chess.GameReviewSpeedPreset.BALANCED,
     val selectedPersonaId: String = "coach_danny",
     val selectedAppThemeId: String = "soft_pastel_light",
     val selectedBoardThemeId: String = "icy_sea",
@@ -306,6 +308,7 @@ data class AcasSettings(
     val engineBoardTweaks: EngineBoardTweaksConfig = EngineBoardTweaksConfig(),
     val updatePrefs: UpdatePreferencesConfig = UpdatePreferencesConfig(),
     val chessComUsername: String = "",
+    val lichessUsername: String = "",
     val useDynamicColor: Boolean = false,
     val showRecompositionOverlay: Boolean = false,
     val puzzleRating: Int = 1400,
@@ -424,7 +427,9 @@ class AcasPreferencesStore(private val context: Context) {
         val SHOW_HEATMAP = booleanPreferencesKey("show_square_heatmap")
         val SHOW_MAIA = booleanPreferencesKey("show_maia_arrow")
         val NEURAL_MAIA_ROLE = stringPreferencesKey("neural_maia_role")
+        val FUSION_MAX_CP_LOSS = intPreferencesKey("fusion_max_cp_loss")
         val EVAL_BAR_SOURCE = stringPreferencesKey("eval_bar_source")
+        val GAME_REVIEW_SPEED = stringPreferencesKey("game_review_speed_preset")
         val PERSONA_ID = stringPreferencesKey("persona_id")
         val APP_THEME = stringPreferencesKey("app_theme_id")
         val BOARD_THEME = stringPreferencesKey("board_theme")
@@ -468,6 +473,7 @@ class AcasPreferencesStore(private val context: Context) {
         val ENGINE_BOARD_TWEAKS_JSON = stringPreferencesKey("engine_board_tweaks_json")
         val UPDATE_PREFS_JSON = stringPreferencesKey("update_prefs_json")
         val CHESSCOM_USERNAME = stringPreferencesKey("chesscom_username")
+        val LICHESS_USERNAME = stringPreferencesKey("lichess_username")
         val USE_DYNAMIC_COLOR = booleanPreferencesKey("use_dynamic_color")
         val SHOW_RECOMPOSITION_OVERLAY = booleanPreferencesKey("show_recomposition_overlay")
         val PUZZLE_RATING = intPreferencesKey("puzzle_rating")
@@ -489,7 +495,9 @@ class AcasPreferencesStore(private val context: Context) {
             showSquareHeatmap = p[Keys.SHOW_HEATMAP] ?: false,
             showMaiaArrow = p[Keys.SHOW_MAIA] ?: true,
             neuralMaiaRole = NeuralMaiaRole.fromStored(p[Keys.NEURAL_MAIA_ROLE]),
+            fusionMaxCpLoss = (p[Keys.FUSION_MAX_CP_LOSS] ?: com.example.chess.FusionBlender.DEFAULT_MAX_CP_LOSS).coerceIn(10, 300),
             evalBarSource = EvalBarSource.fromStored(p[Keys.EVAL_BAR_SOURCE]),
+            gameReviewSpeedPreset = com.example.chess.GameReviewSpeedPreset.fromStored(p[Keys.GAME_REVIEW_SPEED]),
             selectedPersonaId = p[Keys.PERSONA_ID] ?: "coach_danny",
             selectedAppThemeId = p[Keys.APP_THEME] ?: "soft_pastel_light",
             selectedBoardThemeId = (p[Keys.BOARD_THEME] ?: "icy_sea").let {
@@ -534,6 +542,7 @@ class AcasPreferencesStore(private val context: Context) {
             engineBoardTweaks = EngineBoardTweaksConfig.fromJson(p[Keys.ENGINE_BOARD_TWEAKS_JSON]),
             updatePrefs = UpdatePreferencesConfig.fromJson(p[Keys.UPDATE_PREFS_JSON]),
             chessComUsername = p[Keys.CHESSCOM_USERNAME] ?: "",
+            lichessUsername = p[Keys.LICHESS_USERNAME] ?: "",
             useDynamicColor = p[Keys.USE_DYNAMIC_COLOR] ?: false,
             showRecompositionOverlay = p[Keys.SHOW_RECOMPOSITION_OVERLAY] ?: false,
             puzzleRating = (p[Keys.PUZZLE_RATING] ?: 1400).coerceIn(400, 3200),
@@ -549,7 +558,9 @@ class AcasPreferencesStore(private val context: Context) {
     suspend fun setShowHeatmap(enabled: Boolean) { context.acasDataStore.edit { it[Keys.SHOW_HEATMAP] = enabled } }
     suspend fun setShowMaiaArrow(enabled: Boolean) { context.acasDataStore.edit { it[Keys.SHOW_MAIA] = enabled } }
     suspend fun setNeuralMaiaRole(role: NeuralMaiaRole) { context.acasDataStore.edit { it[Keys.NEURAL_MAIA_ROLE] = role.name } }
+    suspend fun setFusionMaxCpLoss(cpLoss: Int) { context.acasDataStore.edit { it[Keys.FUSION_MAX_CP_LOSS] = cpLoss.coerceIn(10, 300) } }
     suspend fun setEvalBarSource(source: EvalBarSource) { context.acasDataStore.edit { it[Keys.EVAL_BAR_SOURCE] = source.name } }
+    suspend fun setGameReviewSpeedPreset(preset: com.example.chess.GameReviewSpeedPreset) { context.acasDataStore.edit { it[Keys.GAME_REVIEW_SPEED] = preset.name } }
     suspend fun setPersona(id: String) { context.acasDataStore.edit { it[Keys.PERSONA_ID] = id } }
     suspend fun setAppTheme(id: String) { context.acasDataStore.edit { it[Keys.APP_THEME] = id } }
     suspend fun setBoardTheme(id: String) { context.acasDataStore.edit { it[Keys.BOARD_THEME] = id } }
@@ -626,6 +637,10 @@ class AcasPreferencesStore(private val context: Context) {
         context.acasDataStore.edit { it[Keys.CHESSCOM_USERNAME] = username.trim() }
     }
 
+    suspend fun setLichessUsername(username: String) {
+        context.acasDataStore.edit { it[Keys.LICHESS_USERNAME] = username.trim() }
+    }
+
     suspend fun setUseDynamicColor(enabled: Boolean) {
         context.acasDataStore.edit { it[Keys.USE_DYNAMIC_COLOR] = enabled }
     }
@@ -658,7 +673,9 @@ class AcasPreferencesStore(private val context: Context) {
         obj.put("showSquareHeatmap", s.showSquareHeatmap)
         obj.put("showMaiaArrow", s.showMaiaArrow)
         obj.put("neuralMaiaRole", s.neuralMaiaRole.name)
+        obj.put("fusionMaxCpLoss", s.fusionMaxCpLoss)
         obj.put("evalBarSource", s.evalBarSource.name)
+        obj.put("gameReviewSpeedPreset", s.gameReviewSpeedPreset.name)
         obj.put("showOpponentMoveGuess", s.showOpponentMoveGuess)
         obj.put("selectedPersonaId", s.selectedPersonaId)
         obj.put("selectedAppThemeId", s.selectedAppThemeId)
@@ -714,7 +731,9 @@ class AcasPreferencesStore(private val context: Context) {
                 if (obj.has("showSquareHeatmap")) prefs[Keys.SHOW_HEATMAP] = obj.optBoolean("showSquareHeatmap", false)
                 if (obj.has("showMaiaArrow")) prefs[Keys.SHOW_MAIA] = obj.optBoolean("showMaiaArrow", true)
                 if (obj.has("neuralMaiaRole")) prefs[Keys.NEURAL_MAIA_ROLE] = NeuralMaiaRole.fromStored(obj.optString("neuralMaiaRole")).name
+                if (obj.has("fusionMaxCpLoss")) prefs[Keys.FUSION_MAX_CP_LOSS] = obj.optInt("fusionMaxCpLoss", com.example.chess.FusionBlender.DEFAULT_MAX_CP_LOSS).coerceIn(10, 300)
                 if (obj.has("evalBarSource")) prefs[Keys.EVAL_BAR_SOURCE] = EvalBarSource.fromStored(obj.optString("evalBarSource")).name
+                if (obj.has("gameReviewSpeedPreset")) prefs[Keys.GAME_REVIEW_SPEED] = com.example.chess.GameReviewSpeedPreset.fromStored(obj.optString("gameReviewSpeedPreset")).name
                 if (obj.has("showOpponentMoveGuess")) prefs[Keys.SHOW_OPP_GUESS] = obj.optBoolean("showOpponentMoveGuess", true)
                 if (obj.has("selectedPersonaId")) prefs[Keys.PERSONA_ID] = obj.optString("selectedPersonaId", "coach_danny")
                 if (obj.has("selectedAppThemeId")) prefs[Keys.APP_THEME] = obj.optString("selectedAppThemeId", "soft_pastel_light")

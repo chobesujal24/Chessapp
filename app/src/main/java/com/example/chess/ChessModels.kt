@@ -130,6 +130,7 @@ enum class GameTermination {
     FIFTY_MOVE_RULE,
     THREEFOLD_REPETITION,
     INSUFFICIENT_MATERIAL,
+    TIMEOUT,
     VARIANT_WIN,
     VARIANT_DRAW
 }
@@ -196,6 +197,10 @@ enum class NeuralMaiaRole(val label: String, val summary: String) {
         label = "Primary arrows",
         summary = "Maia draws solid ranked arrows (#1–#3) with move probability badges immediately, without running Stockfish for arrows."
     ),
+    FUSION(
+        label = "Fusion (Maia + SF)",
+        summary = "Filters out Stockfish blunders beyond your tolerance, then ranks the safe moves by Maia human probability."
+    ),
     OVERLAY(
         label = "Companion overlay",
         summary = "Your enabled engine draws solid arrows; Maia adds a dashed human prediction arrow beside it."
@@ -234,14 +239,23 @@ data class PvLine(
     val bestMoveSpoken: String,
     val pvSpoken: List<String>,
     val sourceEngine: String = "Stockfish-UCI",
-    val policyProbability: Float? = null
+    val policyProbability: Float? = null,
+    val isFusionLine: Boolean = false
 ) {
-    val formattedScore: String
+    private val formattedEngineScore: String
         get() = when {
-            policyProbability != null -> "${(policyProbability.coerceIn(0f, 1f) * 100f).roundToInt()}%"
             mateIn != null -> if (mateIn > 0) "M$mateIn" else "-M${kotlin.math.abs(mateIn)}"
             scoreCp >= 0 -> "+${String.format(Locale.US, "%.2f", scoreCp / 100.0)}"
             else -> String.format(Locale.US, "%.2f", scoreCp / 100.0)
+        }
+
+    val formattedScore: String
+        get() = when {
+            policyProbability != null && isFusionLine ->
+                "${(policyProbability.coerceIn(0f, 1f) * 100f).roundToInt()}% · $formattedEngineScore"
+            policyProbability != null ->
+                "${(policyProbability.coerceIn(0f, 1f) * 100f).roundToInt()}%"
+            else -> formattedEngineScore
         }
 }
 
@@ -325,7 +339,10 @@ data class EngineEvaluation(
 ) {
     /** True when the solid ranked [pvLines] come directly from Neural Maia policy probabilities. */
     val isMaiaPrimary: Boolean
-        get() = pvLines.isNotEmpty() && pvLines.all { it.policyProbability != null }
+        get() = pvLines.isNotEmpty() && pvLines.all { it.policyProbability != null && !it.isFusionLine }
+
+    val isFusionBlended: Boolean
+        get() = pvLines.isNotEmpty() && pvLines.any { it.isFusionLine }
 }
 
 @Immutable

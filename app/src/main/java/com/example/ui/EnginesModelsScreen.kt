@@ -188,10 +188,12 @@ fun EnginesModelsScreen(
                 availability = maiaAvailability,
                 statusLine = maiaStatusLine,
                 role = settings.neuralMaiaRole,
+                fusionMaxCpLoss = settings.fusionMaxCpLoss,
                 evalBarSource = settings.evalBarSource,
                 expanded = expandedProfileId == "neural_maia",
                 onToggleExpand = { expandedProfileId = if (expandedProfileId == "neural_maia") null else "neural_maia" },
                 onSelectRole = { viewModel.setNeuralMaiaRole(it) },
+                onSelectFusionMaxCpLoss = { viewModel.setFusionMaxCpLoss(it) },
                 onSelectEvalBarSource = { viewModel.setEvalBarSource(it) },
                 onSelectTarget = { viewModel.setNeuralMaiaPredictionTarget(it) },
                 onSelectBundledLegacy = { viewModel.selectBundledLegacyMaia(it) },
@@ -591,10 +593,12 @@ private fun NeuralMaiaEngineCard(
     availability: MaiaAvailability,
     statusLine: String?,
     role: NeuralMaiaRole,
+    fusionMaxCpLoss: Int,
     evalBarSource: EvalBarSource,
     expanded: Boolean,
     onToggleExpand: () -> Unit,
     onSelectRole: (NeuralMaiaRole) -> Unit,
+    onSelectFusionMaxCpLoss: (Int) -> Unit,
     onSelectEvalBarSource: (EvalBarSource) -> Unit,
     onSelectTarget: (Boolean) -> Unit,
     onSelectBundledLegacy: (Int) -> Unit,
@@ -712,6 +716,39 @@ private fun NeuralMaiaEngineCard(
                             }
                         }
                         Text(evalBarSource.summary, style = MaterialTheme.typography.bodySmall, color = theme.textSecondary)
+                    }
+
+                    if (role == NeuralMaiaRole.FUSION) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(
+                                "Fusion max eval loss vs Stockfish #1",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = theme.textPrimary
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                listOf(
+                                    25 to "Strict (±0.25)",
+                                    50 to "Balanced (±0.50)",
+                                    100 to "Human (±1.00)",
+                                    150 to "Loose (±1.50)"
+                                ).forEach { (cp, label) ->
+                                    FilterChip(
+                                        selected = fusionMaxCpLoss == cp,
+                                        onClick = { onSelectFusionMaxCpLoss(cp) },
+                                        label = { Text(label) },
+                                        modifier = Modifier.testTag("fusion_cp_$cp")
+                                    )
+                                }
+                            }
+                            Text(
+                                "Drops any move losing more than ±${String.format(java.util.Locale.US, "%.2f", fusionMaxCpLoss / 100.0)} pawns, then ranks remaining safe moves by Maia likelihood.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = theme.textSecondary
+                            )
+                        }
                     }
 
                     if (role == NeuralMaiaRole.OVERLAY) {

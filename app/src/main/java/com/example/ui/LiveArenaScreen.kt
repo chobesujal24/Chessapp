@@ -604,10 +604,11 @@ fun LiveArenaScreen(
                                 DropdownMenuItem(
                                     text = {
                                         Text(
-                                            if (settings.neuralMaiaRole == NeuralMaiaRole.PRIMARY)
-                                                "Maia: Primary → Switch to Overlay"
-                                            else
-                                                "Maia: Overlay → Switch to Primary",
+                                            when (settings.neuralMaiaRole) {
+                                                NeuralMaiaRole.PRIMARY -> "Maia: Primary → Switch to Fusion"
+                                                NeuralMaiaRole.FUSION -> "Maia: Fusion → Switch to Overlay"
+                                                NeuralMaiaRole.OVERLAY -> "Maia: Overlay → Switch to Primary"
+                                            },
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -615,8 +616,11 @@ fun LiveArenaScreen(
                                     leadingIcon = { Icon(Icons.Filled.Psychology, contentDescription = null) },
                                     onClick = {
                                         showLiveMenu = false
-                                        val next = if (settings.neuralMaiaRole == NeuralMaiaRole.PRIMARY)
-                                            NeuralMaiaRole.OVERLAY else NeuralMaiaRole.PRIMARY
+                                        val next = when (settings.neuralMaiaRole) {
+                                            NeuralMaiaRole.PRIMARY -> NeuralMaiaRole.FUSION
+                                            NeuralMaiaRole.FUSION -> NeuralMaiaRole.OVERLAY
+                                            NeuralMaiaRole.OVERLAY -> NeuralMaiaRole.PRIMARY
+                                        }
                                         viewModel.setNeuralMaiaRole(next)
                                     },
                                     modifier = Modifier.testTag("live_maia_role_toggle")
@@ -1041,6 +1045,7 @@ fun LiveArenaScreen(
                                     live.isEvaluating || !isFreshLiveEval -> "Analyzing..."
                                     settings.ghostMode -> "${locale.ghostMode} • $pillGhostScore"
                                     isPillMaiaPrimary -> "Maia • ${topPv?.movesSan?.firstOrNull() ?: "—"} (${topPv?.formattedScore ?: "—"})"
+                                    liveEvalObj?.isFusionBlended == true -> "Fusion • ${topPv?.movesSan?.firstOrNull() ?: "—"} (${topPv?.formattedScore ?: "—"})"
                                     topPv != null -> "${topPv.formattedScore} • ${topPv.movesSan.firstOrNull() ?: "—"}"
                                     !liveEvalObj?.maiaPredictionSan.isNullOrBlank() ->
                                         "Maia • ${liveEvalObj?.maiaPredictionSan} (${formatMaiaBadge(liveEvalObj?.maiaConfidence ?: 0f)})"
@@ -1187,6 +1192,7 @@ fun LiveArenaScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         val isFresh = live.evaluation != null && live.evaluation?.fen == live.detectedFen
                         val isMaiaPrimary = isFresh && live.evaluation?.isMaiaPrimary == true
+                        val isFusion = isFresh && live.evaluation?.isFusionBlended == true
                         val hasEngineLine = isFresh && (live.evaluation?.depth ?: 0) > 0
                         val top = if (hasEngineLine) live.evaluation?.pvLines?.firstOrNull() else null
                         val maiaWinText = if (isFresh) live.evaluation?.maiaWinProbWhite?.let { formatMaiaWinProb(it) } else null
@@ -1202,6 +1208,7 @@ fun LiveArenaScreen(
                                 !live.boardDetected -> "Ad-Shielded • ${live.activeSite.displayName}"
                                 settings.ghostMode -> "${locale.ghostMode} • $hudGhostScore"
                                 isMaiaPrimary -> "Maia: ${top?.movesSan?.firstOrNull() ?: "—"} (${top?.formattedScore ?: "—"})"
+                                isFusion -> "Fusion: ${top?.movesSan?.firstOrNull() ?: "—"} (${top?.formattedScore ?: "—"})"
                                 hasEngineLine -> "${locale.bestMove}: ${top?.movesSan?.firstOrNull() ?: "—"} (${top?.formattedScore ?: "+0.00"})"
                                 isFresh && !live.evaluation?.maiaPredictionSan.isNullOrBlank() ->
                                     "Maia: ${live.evaluation?.maiaPredictionSan} (${formatMaiaBadge(live.evaluation?.maiaConfidence ?: 0f)})"

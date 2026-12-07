@@ -37,6 +37,23 @@ data class ReviewedMove(
     val coachExplanation: String
 )
 
+enum class GameReviewSpeedPreset(
+    val label: String,
+    val detail: String,
+    val moveTimeMs: Int,
+    val multiPv: Int = 2
+) {
+    FAST("Fast", "0.4s / ply", moveTimeMs = 400, multiPv = 2),
+    BALANCED("Balanced", "1.5s / ply", moveTimeMs = 1500, multiPv = 2),
+    THOROUGH("Thorough", "5s / ply", moveTimeMs = 5000, multiPv = 2),
+    DEEP("Deep", "15s / ply", moveTimeMs = 15000, multiPv = 2);
+
+    companion object {
+        fun fromStored(raw: String?): GameReviewSpeedPreset =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: BALANCED
+    }
+}
+
 enum class GameReviewSubMode {
     NORMAL,
     SHOWING_BEST,
@@ -59,6 +76,8 @@ data class GameReviewUiState(
     val isAnalyzing: Boolean = false,
     val analysisCancelled: Boolean = false,
     val analysisError: String? = null,
+    val speedPreset: GameReviewSpeedPreset = GameReviewSpeedPreset.BALANCED,
+    val estimatedRemainingSec: Int? = null,
     val analyzedPlies: Int = 0,
     val totalPlies: Int = 0,
     val whiteName: String = "White",
@@ -121,20 +140,23 @@ data class GameReviewUiState(
  */
 object GameReviewAnalyzer {
 
-    internal val reviewEngineProfile = listOf(
+    internal fun reviewEngineProfileFor(preset: GameReviewSpeedPreset): List<EngineProfile> = listOf(
         EngineProfile(
             id = StockfishProfiles.FULL_ID,
             name = "Game Review Engine",
             kind = EngineKind.NATIVE_STOCKFISH_UCI,
             enabled = true,
-            multiPv = 1,
+            multiPv = preset.multiPv,
             depth = 0,
             skillLevel = 20,
             threads = 1,
             limitStrength = false,
-            moveTimeMs = 15000
+            moveTimeMs = preset.moveTimeMs
         )
     )
+
+    internal val reviewEngineProfile: List<EngineProfile> =
+        reviewEngineProfileFor(GameReviewSpeedPreset.DEEP)
 
     /**
      * Converts White centipawn evaluation (or forced mate) to Expected Points in [0.00, 1.00],
@@ -305,17 +327,27 @@ object GameReviewAnalyzer {
         game: ParsedPgnGame,
         coordinator: MultiEngineCoordinator,
         sessionId: Long = System.nanoTime(),
+        preset: GameReviewSpeedPreset = GameReviewSpeedPreset.BALANCED,
         onProgress: (GameReviewUiState) -> Unit
-    ): GameReviewUiState = analyzeGameWithEvaluator(game, sessionId, onProgress) { pos, history ->
-        evaluateReviewPosition(pos, coordinator, history)
-    }
+    ): GameReviewUiState = analyzeGameWithEvaluator(
+        game = game,
+        sessionId = sessionId,
+        onProgress = onProgress,
+        evaluate = { pos, history ->
+            evaluateReviewPosition(pos, coordinator, history, preset = preset)
+        },
+        preset = preset
+    )
 
     internal suspend fun evaluateReviewPosition(
-        pos: ChessPosition, coordinator: MultiEngineCoordinator, history: List<ChessPosition> = emptyList()
+        pos: ChessPosition,
+        coordinator: MultiEngineCoordinator,
+        history: List<ChessPosition> = emptyList(),
+        preset: GameReviewSpeedPreset = GameReviewSpeedPreset.BALANCED
     ): EngineEvaluation {
         require(pos.variant in setOf(ChessVariant.STANDARD, ChessVariant.CHESS960)) { "Stockfish review supports standard chess and Chess960 only." }
         val result = coordinator.evaluatePosition(
-            pos = pos, profiles = reviewEngineProfile, perspective = pos.sideToMove,
+            pos = pos, profiles = reviewEngineProfileFor(preset), perspective = pos.sideToMove,
             moveOverheadMs = 10, positionHistory = history
         )
         require(result.activeEngineNames.any { it == StockfishProfiles.FULL_NAME || it == "Local rules" }) { "Stockfish 19 Full is unavailable; review was stopped." }
@@ -327,16 +359,33 @@ object GameReviewAnalyzer {
         sessionId: Long,
         onProgress: (GameReviewUiState) -> Unit,
         evaluate: suspend (ChessPosition, List<ChessPosition>) -> EngineEvaluation
+    ): GameReviewUiState = analyzeGameWithEvaluator(
+        game = game,
+        sessionId = sessionId,
+        preset = GameReviewSpeedPreset.BALANCED,
+        onProgress = onProgress,
+        evaluate = evaluate
+    )
+
+    internal suspend fun analyzeGameWithEvaluator(
+        game: ParsedPgnGame,
+        sessionId: Long,
+        preset: GameReviewSpeedPreset,
+        onProgress: (GameReviewUiState) -> Unit,
+        evaluate: suspend (ChessPosition, List<ChessPosition>) -> EngineEvaluation
     ): GameReviewUiState = withContext(Dispatchers.Default) {
         require(game.positions.size == game.plies.size + 1) { "Incomplete game positions." }
         val total = game.plies.size
         val reviewed = mutableListOf<ReviewedMove>()
         val uciPrefix = mutableListOf<String>()
+        val initialEtaSec = ((total.toLong() + 1L) * preset.moveTimeMs.toLong() / 1000L).toInt().takeIf { total > 0 }
 
         var baseState = GameReviewUiState(
             sessionId = sessionId,
             isActive = true,
             isAnalyzing = true,
+            speedPreset = preset,
+            estimatedRemainingSec = initialEtaSec,
             analyzedPlies = 0,
             totalPlies = total,
             whiteName = game.whiteName,
@@ -365,6 +414,7 @@ object GameReviewAnalyzer {
         }
 
         // Pre-evaluate starting position once.
+        val analysisStartNanos = System.nanoTime()
         var prevEval = evaluate(game.positions[0], emptyList())
         val sources = mutableSetOf<String>()
         val depths = mutableListOf<Int>()
@@ -500,9 +550,21 @@ object GameReviewAnalyzer {
             prevEval = afterEval
             prevQuality = quality
 
-            if ((idx + 1) % 2 == 0 || idx == total - 1) {
+            if ((idx + 1) % 2 == 0 || idx == 0 || idx == total - 1) {
+                val donePlies = idx + 1
+                val remainingPlies = (total - donePlies).coerceAtLeast(0)
+                val elapsedMs = (System.nanoTime() - analysisStartNanos) / 1_000_000L
+                val etaSec = if (remainingPlies == 0) 0 else {
+                    val avgPerEvalMs = (elapsedMs / (donePlies + 1L)).coerceAtLeast(50L)
+                    ((avgPerEvalMs * remainingPlies + 999L) / 1000L).toInt()
+                }
                 baseState = buildSummarySnapshot(
-                    base = baseState.copy(analysisSources = sources.toSet(), minAnalysisDepth = depths.minOrNull(), maxAnalysisDepth = depths.maxOrNull()),
+                    base = baseState.copy(
+                        analysisSources = sources.toSet(),
+                        minAnalysisDepth = depths.minOrNull(),
+                        maxAnalysisDepth = depths.maxOrNull(),
+                        estimatedRemainingSec = etaSec
+                    ),
                     reviewed = reviewed.toList(),
                     isAnalyzing = idx < total - 1
                 )
@@ -511,7 +573,12 @@ object GameReviewAnalyzer {
         }
 
         val finalState = buildSummarySnapshot(
-            base = baseState.copy(analysisSources = sources.toSet(), minAnalysisDepth = depths.minOrNull(), maxAnalysisDepth = depths.maxOrNull()),
+            base = baseState.copy(
+                analysisSources = sources.toSet(),
+                minAnalysisDepth = depths.minOrNull(),
+                maxAnalysisDepth = depths.maxOrNull(),
+                estimatedRemainingSec = null
+            ),
             reviewed = reviewed.toList(),
             isAnalyzing = false
         ).copy(
@@ -519,6 +586,14 @@ object GameReviewAnalyzer {
         )
         onProgress(finalState)
         finalState
+    }
+
+    fun formatEta(seconds: Int?): String {
+        val s = seconds ?: return ""
+        if (s <= 0) return "Finishing…"
+        val m = s / 60
+        val rem = s % 60
+        return if (m > 0) "~${m}m ${rem}s left" else "~${rem}s left"
     }
 
     suspend fun evaluateRetryAttempt(

@@ -52,12 +52,14 @@ import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.CloudDownload
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FlipCameraAndroid
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Replay
@@ -108,10 +110,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.chess.BotTimeControl
 import com.example.chess.ChessBoardEngine
 import com.example.chess.ChessBotRoster
 import com.example.chess.ChessVariant
 import com.example.chess.EvalBarSource
+import com.example.chess.MaiaMoveSampler
 import com.example.chess.Piece
 import com.example.chess.PieceColor
 import com.example.chess.PieceType
@@ -150,6 +154,7 @@ fun AnalysisStudioScreen(
     val reviewState by viewModel.gameReviewState.collectAsStateWithLifecycle()
     val puzzleState by viewModel.puzzleState.collectAsStateWithLifecycle()
     val chessComSync by viewModel.chessComSyncState.collectAsStateWithLifecycle()
+    val lichessSync by viewModel.lichessSyncState.collectAsStateWithLifecycle()
     val isFullscreen by viewModel.isFullscreen.collectAsStateWithLifecycle()
     val maiaStatusLine by viewModel.maiaStatusLine.collectAsStateWithLifecycle()
     val neuralMaiaSelection by viewModel.neuralMaiaSelection.collectAsStateWithLifecycle()
@@ -167,6 +172,7 @@ fun AnalysisStudioScreen(
         }
     }
     var showOverlaysSheet by remember { mutableStateOf(false) }
+    var showBoardEditor by remember { mutableStateOf(false) }
 
     val persona = viewModel.currentPersona()
     val currentFen = remember(studio.position) { studio.position.toFen() }
@@ -289,6 +295,28 @@ fun AnalysisStudioScreen(
                             }
 
                             if (workspaceMode != BoardWorkspaceMode.REVIEW && workspaceMode != BoardWorkspaceMode.PUZZLES) {
+                                Surface(
+                                    onClick = { showBoardEditor = true },
+                                    shape = CircleShape,
+                                    color = if (palette.isDark) palette.surfaceHigh else Color.White,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (palette.isDark) palette.outlineSubtle else Color(0x140F172A)
+                                    ),
+                                    shadowElevation = if (palette.isDark) 0.dp else 1.dp,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("studio_board_editor_button")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Edit,
+                                            contentDescription = "Visual Board Editor",
+                                            tint = cs.onSurface,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
                                 Surface(
                                     onClick = { viewModel.setFullscreen(true) },
                                     shape = CircleShape,
@@ -444,6 +472,15 @@ fun AnalysisStudioScreen(
                                 onSubmitRetryMove = { from, to -> viewModel.reviewSubmitRetryMove(from, to) },
                                 onPlayExploreMove = { from, to -> viewModel.reviewPlayExploreMove(from, to) },
                                 onUndoExploreMove = { viewModel.reviewUndoExploreMove() },
+                                onSelectSpeedPreset = { viewModel.setGameReviewSpeedPreset(it) },
+                                onReanalyzeWithPreset = { viewModel.reanalyzeCurrentGameReview(it) },
+                                onPlayFromPosition = { pos ->
+                                    viewModel.playFromPosition(
+                                        position = pos,
+                                        playerWhite = pos.sideToMove == PieceColor.WHITE,
+                                        preferNeuralMaia = neuralMaiaSelection.isSelected
+                                    )
+                                },
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
@@ -462,9 +499,15 @@ fun AnalysisStudioScreen(
                             PlayMatchControlCard(
                                 studio = studio,
                                 persona = persona,
+                                neuralMaiaLabel = if (neuralMaiaSelection.isSelected) neuralMaiaSelection.label else "Neural Maia",
+                                neuralMaiaSelected = neuralMaiaSelection.isSelected,
                                 onSelectPlayMode = { viewModel.setStudioPlayMode(it) },
                                 onSelectBot = { viewModel.selectStudioBot(it) },
                                 onSelectColorWhite = { viewModel.setStudioPlayerColor(it) },
+                                onSelectTimeControl = { viewModel.setBotTimeControl(it) },
+                                onSelectMaiaVariety = { temp, topP -> viewModel.setMaiaBotVariety(temp, topP) },
+                                onToggleMaiaOpeningVariety = { viewModel.setMaiaOpeningVariety(!studio.maiaOpeningVariety) },
+                                onToggleMaiaHumanPauses = { viewModel.setMaiaHumanPauses(!studio.maiaHumanPauses) },
                                 onRequestHint = { viewModel.requestCoachHint() },
                                 onCancelPremove = { viewModel.clearQueuedPremove() },
                                 onDismissRetry = { viewModel.dismissCoachRetryAndContinue() },
@@ -538,6 +581,7 @@ fun AnalysisStudioScreen(
                                     studio.evaluation?.let { freshEval ->
                                         val detailLabel = when {
                                             freshEval.isMaiaPrimary -> "neural policy"
+                                            freshEval.isFusionBlended -> "fusion ±${String.format(java.util.Locale.US, "%.2f", settings.fusionMaxCpLoss / 100.0)} · d${freshEval.depth}"
                                             freshEval.depth > 0 -> "depth ${freshEval.depth}"
                                             else -> "neural"
                                         }
@@ -778,8 +822,13 @@ fun AnalysisStudioScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     val isMaiaPrimary = isEvalFresh && studio.evaluation?.isMaiaPrimary == true
+                                    val isFusionBlended = isEvalFresh && studio.evaluation?.isFusionBlended == true
                                     Text(
-                                        text = if (isMaiaPrimary) "Maia Policy Moves" else "Engine Lines",
+                                        text = when {
+                                            isMaiaPrimary -> "Maia Policy Moves"
+                                            isFusionBlended -> "Fusion Lines (Maia × SF)"
+                                            else -> "Engine Lines"
+                                        },
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.SemiBold,
                                         color = cs.onSurface,
@@ -856,7 +905,11 @@ fun AnalysisStudioScreen(
                                 if (lines.isNotEmpty()) {
                                     Text(
                                         text = "Analysis: ${studio.evaluation?.activeEngineNames?.joinToString().orEmpty()} · " +
-                                            (if (studio.evaluation?.isMaiaPrimary == true) "neural policy" else "depth ${studio.evaluation?.depth}") +
+                                            when {
+                                                studio.evaluation?.isMaiaPrimary == true -> "neural policy"
+                                                studio.evaluation?.isFusionBlended == true -> "fusion (±${String.format(java.util.Locale.US, "%.2f", settings.fusionMaxCpLoss / 100.0)}) · depth ${studio.evaluation?.depth}"
+                                                else -> "depth ${studio.evaluation?.depth}"
+                                            } +
                                             if (!studio.position.externalStateComplete) " · incomplete variant state" else "",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = cs.onSurfaceVariant
@@ -1209,16 +1262,43 @@ fun AnalysisStudioScreen(
         ChessComImportSheet(
             savedUsername = settings.chessComUsername,
             syncState = chessComSync,
+            savedLichessUsername = settings.lichessUsername,
+            lichessSyncState = lichessSync,
             currentBoardPgn = currentPgn,
             currentBoardFen = currentFen,
             hasCurrentBoardMoves = studio.moveHistory.isNotEmpty(),
             onDismiss = { showImportSheet = false },
             onFetchGames = { viewModel.fetchChessComRecentGames(it) },
             onForgetUsername = { viewModel.forgetChessComUsername() },
+            onFetchLichessGames = { user, filter -> viewModel.fetchLichessRecentGames(user, filter) },
+            onSelectLichessPerfFilter = { viewModel.setLichessPerfFilter(it) },
+            onForgetLichessUsername = { viewModel.forgetLichessUsername() },
             onSelectChessComGame = { viewModel.importChessComGameForReview(it) },
             onReviewCurrentBoard = { viewModel.reviewCurrentStudioGame() },
             onImportPgn = { viewModel.importRawPgnForReview(it) },
-            onLoadFen = { viewModel.loadFenIntoStudio(it) }
+            onLoadPgnInStudio = { viewModel.importRawPgnIntoStudio(it) },
+            onLoadFen = { viewModel.loadFenIntoStudio(it) },
+            onOpenBoardEditor = { showBoardEditor = true }
+        )
+    }
+
+    if (showBoardEditor) {
+        BoardEditorDialog(
+            initialPosition = studio.position,
+            boardThemeId = settings.selectedBoardThemeId,
+            pieceStyleId = settings.selectedPieceStyleId,
+            onDismiss = { showBoardEditor = false },
+            onAnalyzePosition = { pos ->
+                viewModel.setBoardWorkspaceMode(BoardWorkspaceMode.ANALYZE)
+                viewModel.loadFenIntoStudio(pos.toFen())
+            },
+            onPlayFromPosition = { pos ->
+                viewModel.playFromPosition(
+                    position = pos,
+                    playerWhite = pos.sideToMove == PieceColor.WHITE,
+                    preferNeuralMaia = neuralMaiaSelection.isSelected
+                )
+            }
         )
     }
 
@@ -1233,6 +1313,7 @@ fun AnalysisStudioScreen(
             onToggleHuman = { viewModel.toggleShowMaiaArrow() },
             neuralMaiaSelection = neuralMaiaSelection,
             onSelectMaiaRole = { viewModel.setNeuralMaiaRole(it) },
+            onSelectFusionMaxCpLoss = { viewModel.setFusionMaxCpLoss(it) },
             onSelectEvalBarSource = { viewModel.setEvalBarSource(it) },
             maiaStatusLine = maiaStatusLine,
             onRetryMaia = { viewModel.retryNeuralMaia() },
@@ -1242,6 +1323,14 @@ fun AnalysisStudioScreen(
             onToggleGhostMode = { viewModel.toggleGhostMode() },
             onToggleDynamicColor = { viewModel.setUseDynamicColor(it) },
             onOpenImportPgnFen = { showImportSheet = true },
+            onOpenBoardEditor = { showBoardEditor = true },
+            onPlayFromHere = {
+                viewModel.playFromPosition(
+                    position = studio.position,
+                    playerWhite = studio.position.sideToMove == PieceColor.WHITE,
+                    preferNeuralMaia = neuralMaiaSelection.isSelected
+                )
+            },
             onSaveGame = { viewModel.saveStudioGameToArchive() },
             onResetBoard = { viewModel.resetStudioBoard() }
         )
@@ -1269,9 +1358,15 @@ fun AnalysisStudioScreen(
 private fun PlayMatchControlCard(
     studio: com.example.viewmodel.StudioUiState,
     persona: com.example.coach.NpcPersona,
+    neuralMaiaLabel: String,
+    neuralMaiaSelected: Boolean,
     onSelectPlayMode: (StudioPlayMode) -> Unit,
     onSelectBot: (String) -> Unit,
     onSelectColorWhite: (Boolean) -> Unit,
+    onSelectTimeControl: (BotTimeControl) -> Unit,
+    onSelectMaiaVariety: (Float, Float) -> Unit,
+    onToggleMaiaOpeningVariety: () -> Unit,
+    onToggleMaiaHumanPauses: () -> Unit,
     onRequestHint: () -> Unit,
     onCancelPremove: () -> Unit,
     onDismissRetry: () -> Unit,
@@ -1280,6 +1375,7 @@ private fun PlayMatchControlCard(
     onReviewMatch: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
+    val isNeuralMaiaBot = studio.selectedBotId == MaiaMoveSampler.NEURAL_MAIA_BOT_ID
     val activeBot = remember(studio.selectedBotId) { ChessBotRoster.byId(studio.selectedBotId) }
 
     PastelBentoCard(
@@ -1330,6 +1426,56 @@ private fun PlayMatchControlCard(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    // First-class offline Neural Maia / DoppelMaia opponent card
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isNeuralMaiaBot) cs.tertiaryContainer else cs.surfaceContainerLow,
+                        border = BorderStroke(
+                            width = if (isNeuralMaiaBot) 1.5.dp else 1.dp,
+                            color = if (isNeuralMaiaBot) cs.tertiary else cs.outlineVariant
+                        ),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onSelectBot(MaiaMoveSampler.NEURAL_MAIA_BOT_ID) }
+                            .testTag("studio_bot_neural_maia")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .background(cs.tertiary.copy(alpha = 0.18f))
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Psychology,
+                                    contentDescription = neuralMaiaLabel,
+                                    tint = cs.tertiary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = neuralMaiaLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isNeuralMaiaBot) cs.onTertiaryContainer else cs.onSurface,
+                                    maxLines = 1
+                                )
+                                Text(
+                                    text = if (neuralMaiaSelected) "Human neural" else "Enable in Engines",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isNeuralMaiaBot) cs.onTertiaryContainer.copy(alpha = 0.8f) else cs.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+
                     ChessBotRoster.bots.forEach { bot ->
                         val isSel = bot.id == studio.selectedBotId
                         Surface(
@@ -1390,6 +1536,132 @@ private fun PlayMatchControlCard(
                     label = { Text("Play Black") },
                     modifier = Modifier.testTag("studio_play_black")
                 )
+            }
+
+            // Optional Neural Maia humanization controls (Temperature / Top-P, Opening Variety, Human Pauses)
+            if (studio.playMode == StudioPlayMode.PLAY_BOT && isNeuralMaiaBot) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Style:", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                    listOf(
+                        Triple("Sharp", 0.35f, 0.70f),
+                        Triple("Balanced", 0.85f, 0.90f),
+                        Triple("Creative", 1.25f, 0.96f)
+                    ).forEach { (lbl, temp, topP) ->
+                        val selected = kotlin.math.abs(studio.maiaTemperature - temp) < 0.08f
+                        FilterChip(
+                            selected = selected,
+                            onClick = { onSelectMaiaVariety(temp, topP) },
+                            label = { Text(lbl) },
+                            modifier = Modifier.testTag("maia_temp_${lbl.lowercase()}")
+                        )
+                    }
+                    FilterChip(
+                        selected = studio.maiaOpeningVariety,
+                        onClick = onToggleMaiaOpeningVariety,
+                        label = { Text("5-move variety") },
+                        modifier = Modifier.testTag("maia_opening_variety")
+                    )
+                    FilterChip(
+                        selected = studio.maiaHumanPauses,
+                        onClick = onToggleMaiaHumanPauses,
+                        label = { Text("Human pauses") },
+                        modifier = Modifier.testTag("maia_human_pauses")
+                    )
+                }
+            }
+
+            // Optional Offline Match Clocks
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Clock:", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                BotTimeControl.entries.forEach { tc ->
+                    FilterChip(
+                        selected = studio.botTimeControl == tc,
+                        onClick = { onSelectTimeControl(tc) },
+                        label = { Text(tc.label) },
+                        modifier = Modifier.testTag("studio_clock_${tc.name.lowercase()}")
+                    )
+                }
+            }
+
+            if (studio.botTimeControl != BotTimeControl.UNLIMITED &&
+                studio.whiteClockMs != null &&
+                studio.blackClockMs != null
+            ) {
+                val whiteActive = !studio.gameStatus.isGameOver && studio.position.sideToMove == PieceColor.WHITE
+                val blackActive = !studio.gameStatus.isGameOver && studio.position.sideToMove == PieceColor.BLACK
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val whiteLow = studio.whiteClockMs < 10_000L
+                    val blackLow = studio.blackClockMs < 10_000L
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = when {
+                            whiteLow -> cs.errorContainer
+                            whiteActive -> cs.primaryContainer
+                            else -> cs.surfaceContainerLow
+                        },
+                        border = BorderStroke(
+                            if (whiteActive) 1.5.dp else 1.dp,
+                            if (whiteLow) cs.error else if (whiteActive) cs.primary else cs.outlineVariant
+                        ),
+                        modifier = Modifier.weight(1f).testTag("studio_clock_white_pill")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("White", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                            Text(
+                                text = MaiaMoveSampler.formatClockMs(studio.whiteClockMs),
+                                style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                                fontWeight = FontWeight.Bold,
+                                color = if (whiteLow) cs.onErrorContainer else cs.onSurface
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = when {
+                            blackLow -> cs.errorContainer
+                            blackActive -> cs.primaryContainer
+                            else -> cs.surfaceContainerLow
+                        },
+                        border = BorderStroke(
+                            if (blackActive) 1.5.dp else 1.dp,
+                            if (blackLow) cs.error else if (blackActive) cs.primary else cs.outlineVariant
+                        ),
+                        modifier = Modifier.weight(1f).testTag("studio_clock_black_pill")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Black", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                            Text(
+                                text = MaiaMoveSampler.formatClockMs(studio.blackClockMs),
+                                style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                                fontWeight = FontWeight.Bold,
+                                color = if (blackLow) cs.onErrorContainer else cs.onSurface
+                            )
+                        }
+                    }
+                }
             }
 
             if (studio.botStatusLine.isNotBlank() || studio.isBotThinking) {
@@ -1548,6 +1820,8 @@ private fun FullscreenStudioBoard(
                             settings.ghostMode -> "${locale.ghostMode} active"
                             isFsMaiaPrimary && topPv != null ->
                                 "Maia ${topPv.movesSan.firstOrNull() ?: "—"} (${topPv.formattedScore})"
+                            freshEval?.isFusionBlended == true && topPv != null ->
+                                "Fusion ${topPv.movesSan.firstOrNull() ?: "—"} (${topPv.formattedScore})"
                             topPv != null -> "Best ${topPv.movesSan.firstOrNull() ?: "—"}"
                             !freshEval?.maiaPredictionSan.isNullOrBlank() ->
                                 "Maia ${freshEval?.maiaPredictionSan} (${formatMaiaBadge(freshEval?.maiaConfidence ?: 0f)})"

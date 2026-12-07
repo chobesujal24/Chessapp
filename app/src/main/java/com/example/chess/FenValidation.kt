@@ -61,11 +61,13 @@ internal object FenValidation {
     }
 
     /**
-     * Exact structural legality check matching Stockfish 19's Position::set() so an
-     * invalid or mid-animation position never reaches the in-process native engine.
+     * Returns null when [pos] passes every structural check enforced by Stockfish 19's
+     * Position::set(), or a clear user-facing diagnostic message explaining why it is invalid.
      */
-    fun isSafeForStockfish(pos: ChessPosition): Boolean {
-        if (pos.variant != ChessVariant.STANDARD && pos.variant != ChessVariant.CHESS960) return false
+    fun diagnoseForStockfish(pos: ChessPosition): String? {
+        if (pos.variant != ChessVariant.STANDARD && pos.variant != ChessVariant.CHESS960) {
+            return "Stockfish only supports Standard chess and Chess960."
+        }
         var total = 0
         var wKing = 0; var bKing = 0
         var wPawn = 0; var bPawn = 0
@@ -77,7 +79,9 @@ internal object FenValidation {
             val p = pos.board[i] ?: continue
             total++
             val rank = i / 8
-            if (p.type == PieceType.PAWN && (rank == 0 || rank == 7)) return false
+            if (p.type == PieceType.PAWN && (rank == 0 || rank == 7)) {
+                return "Pawns cannot stand on rank 1 or rank 8."
+            }
             if (p.color == PieceColor.WHITE) {
                 when (p.type) {
                     PieceType.KING -> wKing++
@@ -98,14 +102,44 @@ internal object FenValidation {
                 }
             }
         }
-        if (total > 32 || wKing != 1 || bKing != 1 || wPawn > 8 || bPawn > 8) return false
+        if (wKing != 1) return "Need exactly 1 White king (found $wKing)."
+        if (bKing != 1) return "Need exactly 1 Black king (found $bKing)."
+        if (total > 32) return "Too many pieces on the board ($total/32)."
+        if (wPawn > 8) return "White has too many pawns ($wPawn/8)."
+        if (bPawn > 8) return "Black has too many pawns ($bPawn/8)."
         val wExtra = (wKnight - 2).coerceAtLeast(0) + (wBishop - 2).coerceAtLeast(0) +
             (wRook - 2).coerceAtLeast(0) + (wQueen - 1).coerceAtLeast(0)
         val bExtra = (bKnight - 2).coerceAtLeast(0) + (bBishop - 2).coerceAtLeast(0) +
             (bRook - 2).coerceAtLeast(0) + (bQueen - 1).coerceAtLeast(0)
-        if (wExtra > 8 - wPawn || bExtra > 8 - bPawn) return false
-        if (ChessBoardEngine.isKingInCheck(pos, pos.sideToMove.opposite())) return false
-        return true
+        if (wExtra > 8 - wPawn) return "White has more extra pieces ($wExtra) than promoted pawns allow (${8 - wPawn})."
+        if (bExtra > 8 - bPawn) return "Black has more extra pieces ($bExtra) than promoted pawns allow (${8 - bPawn})."
+        val stmInCheck = ChessBoardEngine.isKingInCheck(pos, pos.sideToMove)
+        val oppInCheck = ChessBoardEngine.isKingInCheck(pos, pos.sideToMove.opposite())
+        if (stmInCheck && oppInCheck) return "Both kings are simultaneously in check."
+        if (oppInCheck) {
+            val oppName = pos.sideToMove.opposite().displayName()
+            val stmName = pos.sideToMove.displayName()
+            return "$oppName king can be captured while it is $stmName's turn — flip turn or move a piece."
+        }
+        return null
+    }
+
+    /**
+     * Exact structural legality check matching Stockfish 19's Position::set() so an
+     * invalid or mid-animation position never reaches the in-process native engine.
+     */
+    fun isSafeForStockfish(pos: ChessPosition): Boolean = diagnoseForStockfish(pos) == null
+
+    /** Keeps only standard castling flags whose king and rook currently sit on home squares. */
+    fun sanitizeCastlingRights(board: Array<Piece?>, requested: String): String {
+        val sb = StringBuilder(4)
+        val wKingHome = board[4] == Piece(PieceColor.WHITE, PieceType.KING)
+        val bKingHome = board[60] == Piece(PieceColor.BLACK, PieceType.KING)
+        if ('K' in requested && wKingHome && board[7] == Piece(PieceColor.WHITE, PieceType.ROOK)) sb.append('K')
+        if ('Q' in requested && wKingHome && board[0] == Piece(PieceColor.WHITE, PieceType.ROOK)) sb.append('Q')
+        if ('k' in requested && bKingHome && board[63] == Piece(PieceColor.BLACK, PieceType.ROOK)) sb.append('k')
+        if ('q' in requested && bKingHome && board[56] == Piece(PieceColor.BLACK, PieceType.ROOK)) sb.append('q')
+        return if (sb.isEmpty()) "-" else sb.toString()
     }
 
     /**

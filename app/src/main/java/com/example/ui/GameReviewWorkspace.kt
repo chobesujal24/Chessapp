@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -58,6 +59,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -87,7 +89,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.chess.ChessBoardEngine
 import com.example.chess.ChessMove
+import com.example.chess.ChessPosition
 import com.example.chess.GameReviewAnalyzer
+import com.example.chess.GameReviewSpeedPreset
 import com.example.chess.PieceColor
 import com.example.chess.EngineEvaluation
 import com.example.chess.GameReviewSubMode
@@ -146,6 +150,9 @@ fun GameReviewWorkspace(
     onSubmitRetryMove: (Square, Square) -> Unit,
     onPlayExploreMove: (Square, Square) -> Unit,
     onUndoExploreMove: () -> Unit,
+    onSelectSpeedPreset: (GameReviewSpeedPreset) -> Unit = {},
+    onReanalyzeWithPreset: (GameReviewSpeedPreset) -> Unit = {},
+    onPlayFromPosition: (ChessPosition) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val cs = MaterialTheme.colorScheme
@@ -153,7 +160,10 @@ fun GameReviewWorkspace(
     if (!reviewState.isActive) {
         GameReviewEmptyState(
             savedUsername = settings.chessComUsername,
+            savedLichessUsername = settings.lichessUsername,
+            selectedPreset = settings.gameReviewSpeedPreset,
             hasCurrentBoardMoves = hasCurrentBoardMoves,
+            onSelectSpeedPreset = onSelectSpeedPreset,
             onOpenImportSheet = onOpenImportSheet,
             onReviewCurrentBoard = onReviewCurrentBoard,
             modifier = modifier
@@ -330,6 +340,16 @@ fun GameReviewWorkspace(
 
             if (reviewState.selectedTabIndex == 0) {
                 IconButton(
+                    onClick = { onPlayFromPosition(displayedPosition) },
+                    modifier = Modifier.testTag("review_play_from_here")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.PlayArrow,
+                        contentDescription = "Play From This Position",
+                        tint = cs.primary
+                    )
+                }
+                IconButton(
                     onClick = onFlipBoard,
                     modifier = Modifier.testTag("review_flip_board")
                 ) {
@@ -372,20 +392,35 @@ fun GameReviewWorkspace(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val etaLabel = GameReviewAnalyzer.formatEta(reviewState.estimatedRemainingSec)
                     StatusDotPill(
-                        label = "Move ${reviewState.analyzedPlies}/${reviewState.totalPlies}",
+                        label = buildString {
+                            append("${reviewState.speedPreset.label} · ${reviewState.analyzedPlies}/${reviewState.totalPlies}")
+                            if (etaLabel.isNotBlank()) append(" · $etaLabel")
+                        },
                         dotColor = cs.secondary
                     )
-                    TextButton(
-                        onClick = onCancelAnalysis,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp)
-                    ) {
-                        Text("Stop", fontWeight = FontWeight.SemiBold)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (reviewState.selectedTabIndex == 1 && reviewState.reviewedMoves.isNotEmpty()) {
+                            TextButton(
+                                onClick = { onSelectTab(0) },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                modifier = Modifier.testTag("review_inspect_live")
+                            ) {
+                                Text("Inspect", fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        TextButton(
+                            onClick = onCancelAnalysis,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                        ) {
+                            Text("Stop", fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
                 SegmentedTickProgressBar(
                     progress = reviewState.progressFraction,
-                    label = "Review Analysis",
+                    label = "Stockfish MultiPV 2 · ${reviewState.speedPreset.detailLabel}",
                     activeColor = cs.primary
                 )
             }
@@ -409,17 +444,47 @@ fun GameReviewWorkspace(
                 .fillMaxWidth()
         ) { tabIdx ->
             if (tabIdx == 1) {
-                GameReviewSummaryOverview(
-                    reviewState = reviewState,
-                    onJumpToPly = onJumpToPly,
-                    onStartReview = {
-                        if (reviewState.keyMomentPlies.isNotEmpty() && reviewState.currentPlyIndex <= 1) {
-                            onJumpToPly(reviewState.keyMomentPlies.first())
-                        } else {
-                            onSelectTab(0)
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 12.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Depth:",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = cs.onSurfaceVariant
+                        )
+                        GameReviewSpeedPreset.entries.forEach { preset ->
+                            FilterChip(
+                                selected = reviewState.speedPreset == preset,
+                                onClick = {
+                                    if (reviewState.speedPreset != preset || !reviewState.isAnalyzing) {
+                                        onReanalyzeWithPreset(preset)
+                                    }
+                                },
+                                label = { Text("${preset.label} (${preset.detailLabel})") },
+                                modifier = Modifier.testTag("review_preset_bar_${preset.name.lowercase()}")
+                            )
                         }
                     }
-                )
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                        GameReviewSummaryOverview(
+                            reviewState = reviewState,
+                            onJumpToPly = onJumpToPly,
+                            onStartReview = {
+                                if (reviewState.keyMomentPlies.isNotEmpty() && reviewState.currentPlyIndex <= 1) {
+                                    onJumpToPly(reviewState.keyMomentPlies.first())
+                                } else {
+                                    onSelectTab(0)
+                                }
+                            }
+                        )
+                    }
+                }
             } else {
                 // MOVE-BY-MOVE REVIEW VIEW
                 Column(
@@ -1255,7 +1320,10 @@ private fun ReviewMoveRibbon(
 @Composable
 private fun GameReviewEmptyState(
     savedUsername: String,
+    savedLichessUsername: String,
+    selectedPreset: GameReviewSpeedPreset,
     hasCurrentBoardMoves: Boolean,
+    onSelectSpeedPreset: (GameReviewSpeedPreset) -> Unit,
     onOpenImportSheet: () -> Unit,
     onReviewCurrentBoard: () -> Unit,
     modifier: Modifier = Modifier
@@ -1327,8 +1395,38 @@ private fun GameReviewEmptyState(
                 showDividerAbove = true
             )
 
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "Analysis Speed (MultiPV 2 · Full Strength)",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = cs.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    GameReviewSpeedPreset.entries.forEach { preset ->
+                        FilterChip(
+                            selected = selectedPreset == preset,
+                            onClick = { onSelectSpeedPreset(preset) },
+                            label = { Text("${preset.label} · ${preset.detailLabel}") },
+                            modifier = Modifier.testTag("empty_review_preset_${preset.name.lowercase()}")
+                        )
+                    }
+                }
+            }
+
             Tactile2026Button(
-                text = if (savedUsername.isNotBlank()) "Sync Chess.com ($savedUsername)" else "Sync Chess.com Username",
+                text = when {
+                    savedUsername.isNotBlank() && savedLichessUsername.isNotBlank() ->
+                        "Sync Chess.com / Lichess"
+                    savedUsername.isNotBlank() -> "Sync Chess.com ($savedUsername)"
+                    savedLichessUsername.isNotBlank() -> "Sync Lichess ($savedLichessUsername)"
+                    else -> "Sync Chess.com or Lichess"
+                },
                 onClick = onOpenImportSheet,
                 style = TactileButtonStyle.PRIMARY_VIOLET,
                 trailingIconRes = R.drawable.ic_svg_arrow_right,
