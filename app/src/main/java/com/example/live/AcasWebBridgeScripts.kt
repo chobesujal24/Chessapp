@@ -65,19 +65,99 @@ object AcasWebBridgeScripts {
     fun effectiveInjectionScript(): String = otaBridgeOverrideScript ?: INJECTION_SCRIPT
 
     /**
-     * Lightweight, non-invasive ad-hider CSS injected cleanly on page load.
-     * Preserves native WebWorkers, Canvas, WebGL, ServiceWorkers, and board CSS transforms
-     * so Lichess, Chess.com, and Pychess render without glitches.
+     * Lightweight, non-invasive ad-hider & portrait mobile board-fit CSS injected on page load.
+     * On Chess.com portrait viewports, overrides height-clamped inline board widths so the primary
+     * interactive board fills the full browser width (matching a normal mobile browser) while
+     * preserving native WebWorkers, Canvas, WebGL, ServiceWorkers, mini-board thumbnails, and drag math.
      */
     val RENDERER_STABILITY_SHIM: String = """
         (function() {
-          if (window.__ACAS_STABILITY_SHIM__) return;
-          window.__ACAS_STABILITY_SHIM__ = true;
           try {
             if (!document.getElementById('acas-lite-css')) {
               const st = document.createElement('style');
               st.id = 'acas-lite-css';
-              st.textContent = 'iframe[src*="doubleclick"], iframe[src*="googlesyndication"], [class*="sidebar-ad"], .ad-banner-container { display: none !important; }';
+              const host = (location.hostname || '').toLowerCase();
+              let css = 'iframe[src*="doubleclick"], iframe[src*="googlesyndication"], [class*="sidebar-ad"], .ad-banner-container { display: none !important; }';
+              if (host === 'chess.com' || host.endsWith('.chess.com')) {
+                css += `
+                  @media (orientation: portrait) and (max-width: 760px) {
+                    :root {
+                      --acas-board-size: min(100vw, calc(100vh - 104px));
+                    }
+                    html, body {
+                      max-width: 100vw !important;
+                      overflow-x: hidden !important;
+                      overflow-y: auto !important;
+                    }
+                    .board-layout-main,
+                    #board-layout-main {
+                      width: 100vw !important;
+                      max-width: 100vw !important;
+                      min-width: 0 !important;
+                      margin-left: 0 !important;
+                      margin-right: 0 !important;
+                      padding-left: 0 !important;
+                      padding-right: 0 !important;
+                      --boardWidth: var(--acas-board-size) !important;
+                      --boardHeight: var(--acas-board-size) !important;
+                      --boardMinWidth: var(--acas-board-size) !important;
+                      --boardMaxWidth: 100vw !important;
+                      --modifiedBoardWidth: var(--acas-board-size) !important;
+                      --boardSize: var(--acas-board-size) !important;
+                    }
+                    .board-layout-chessboard,
+                    #board-layout-chessboard {
+                      width: var(--acas-board-size) !important;
+                      height: var(--acas-board-size) !important;
+                      max-width: 100vw !important;
+                      max-height: var(--acas-board-size) !important;
+                      min-width: 0 !important;
+                      margin: 0 auto !important;
+                      padding: 0 !important;
+                      --boardWidth: var(--acas-board-size) !important;
+                      --boardHeight: var(--acas-board-size) !important;
+                      --modifiedBoardWidth: var(--acas-board-size) !important;
+                      --boardSize: var(--acas-board-size) !important;
+                    }
+                    .board-layout-chessboard wc-chess-board,
+                    .board-layout-chessboard chess-board,
+                    #board-layout-chessboard wc-chess-board,
+                    #board-layout-chessboard chess-board,
+                    #board-play-computer,
+                    #board-single,
+                    #board-vs-personalities,
+                    #board-analysis-board {
+                      width: var(--acas-board-size) !important;
+                      height: var(--acas-board-size) !important;
+                      max-width: 100vw !important;
+                      max-height: var(--acas-board-size) !important;
+                      min-width: 0 !important;
+                      aspect-ratio: 1 / 1 !important;
+                      margin: 0 auto !important;
+                    }
+                    .board-layout-player,
+                    #board-layout-player-top,
+                    #board-layout-player-bottom {
+                      width: 100vw !important;
+                      max-width: 100vw !important;
+                      min-width: 0 !important;
+                      margin-left: 0 !important;
+                      margin-right: 0 !important;
+                      padding-left: 8px !important;
+                      padding-right: 8px !important;
+                      box-sizing: border-box !important;
+                    }
+                    .board-layout-sidebar,
+                    #board-layout-sidebar {
+                      width: 100vw !important;
+                      max-width: 100vw !important;
+                      margin-left: 0 !important;
+                      margin-right: 0 !important;
+                    }
+                  }
+                `;
+              }
+              st.textContent = css;
               (document.head || document.documentElement).appendChild(st);
             }
           } catch (e) {}
@@ -268,10 +348,12 @@ object AcasWebBridgeScripts {
             let whiteHighlightCount = 0;
             let blackHighlightCount = 0;
             for (const hl of ccHighlights) {
+              const hlCls = (hl.className || '').toLowerCase();
+              if (hlCls.includes('check') || hlCls.includes('hint') || hlCls.includes('premove')) continue;
               const st = window.getComputedStyle(hl);
               const bg = (st && st.backgroundColor) ? st.backgroundColor : '';
-              // Ignore user-drawn custom red/blue annotations when possible
-              if (bg.includes('235, 97, 80') || bg.includes('82, 176, 220')) continue;
+              // Ignore user-drawn custom red/blue annotations and check indicators
+              if (bg.includes('235, 97, 80') || bg.includes('82, 176, 220') || bg.includes('224, 40, 40') || bg.includes('239, 68, 68')) continue;
               const m = (hl.className || '').match(/square-(\d)(\d)/);
               if (!m) continue;
               const f = parseInt(m[1], 10) - 1;
@@ -331,6 +413,11 @@ object AcasWebBridgeScripts {
             const fromHl = detectSideFromHighlights(boardEl, grid, orientation);
             if (fromHl) return fromHl;
 
+            if (lastGrid && lastBoardPart !== newBoardPart) {
+              const fromDiff = detectSideFromDiff(lastGrid, grid);
+              if (fromDiff) return fromDiff;
+            }
+
             const activeClock = document.querySelector('.clock-player-turn, .rclock-turn');
             if (activeClock) {
               const cls = activeClock.className || '';
@@ -343,11 +430,6 @@ object AcasWebBridgeScripts {
             );
             if (moveNodes.length > 0) {
               return (moveNodes.length % 2 === 0) ? 'w' : 'b';
-            }
-
-            if (lastGrid && lastBoardPart !== newBoardPart) {
-              const fromDiff = detectSideFromDiff(lastGrid, grid);
-              if (fromDiff) return fromDiff;
             }
 
             if (prevFen && prevFen.split(' ')[0] === newBoardPart) {
@@ -879,6 +961,9 @@ object AcasWebBridgeScripts {
           // Capturing scroll listener catches scrolling inside nested containers too
           document.addEventListener('scroll', () => { if (activeBoardEl) ensureSvgOverlay(activeBoardEl); }, { passive: true, capture: true });
           window.addEventListener('resize', () => { if (activeBoardEl) ensureSvgOverlay(activeBoardEl); }, { passive: true });
+          if (window.visualViewport) {
+            window.visualViewport.addEventListener('resize', () => { if (activeBoardEl) ensureSvgOverlay(activeBoardEl); }, { passive: true });
+          }
           if (window.__ACAS_INTERVAL__) clearInterval(window.__ACAS_INTERVAL__);
           window.__ACAS_INTERVAL__ = setInterval(() => {
             if (!document.hidden) scanBoard();

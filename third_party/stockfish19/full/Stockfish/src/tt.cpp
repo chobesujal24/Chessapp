@@ -180,6 +180,7 @@ static_assert(sizeof(Cluster) == 32, "Suboptimal Cluster size");
 // of ClusterSize number of TTEntry.
 void TranspositionTable::resize(usize mbSize, ThreadPool& threads) {
     aligned_large_pages_free(table);
+    table = nullptr;
 
     clusterCount  = mbSize * 1024 * 1024 / sizeof(Cluster);
     usize ttBytes = clusterCount * sizeof(Cluster);
@@ -189,6 +190,17 @@ void TranspositionTable::resize(usize mbSize, ThreadPool& threads) {
     bool hugePageHint = ttBytes >= threads.numa_nodes() * HugePageSize * 8;
 
     table = static_cast<Cluster*>(aligned_large_pages_alloc_with_hint(ttBytes, hugePageHint));
+
+    // Under mobile memory pressure (WebViews + ONNX + NNUE sharing RAM), step down
+    // transposition table size instead of terminating the host app process.
+    usize fallbackMb = mbSize;
+    while (!table && fallbackMb > 1)
+    {
+        fallbackMb   = std::max<usize>(1, fallbackMb / 2);
+        clusterCount = fallbackMb * 1024 * 1024 / sizeof(Cluster);
+        ttBytes      = clusterCount * sizeof(Cluster);
+        table        = static_cast<Cluster*>(aligned_large_pages_alloc_with_hint(ttBytes, false));
+    }
 
     if (!table)
     {

@@ -74,6 +74,9 @@ internal class NativeStockfishClient(private val context: Context?) {
             try {
                 val app = context?.applicationContext ?: return@execute
                 if (!StockfishNative.available || cancelled.get()) return@execute
+                if (!FenValidation.isSafeForStockfish(pos)) return@execute
+                val legal = ChessBoardEngine.generateLegalMoves(pos)
+                if (legal.isEmpty() || cancelled.get()) return@execute
                 val lite = StockfishProfiles.isLite(profile)
                 if (session?.lite != lite) { session?.shutdown(); session = null }
                 var current = session
@@ -87,20 +90,28 @@ internal class NativeStockfishClient(private val context: Context?) {
                 }
                 if (cancelled.get()) return@execute
                 val engine = current
-                engine.send("setoption name Threads value ${profile.threads.coerceIn(1, 16)}")
-                engine.send("setoption name Hash value ${profile.hashMb.coerceIn(8, 512)}")
-                engine.send("setoption name MultiPV value ${profile.multiPv.coerceIn(1, 5)}")
-                engine.send("setoption name Skill Level value ${profile.skillLevel.coerceIn(0, 20)}")
-                engine.send("setoption name UCI_LimitStrength value ${profile.limitStrength}")
-                if (profile.limitStrength) engine.send("setoption name UCI_Elo value ${profile.uciElo.coerceIn(1320, 3190)}")
-                engine.send("setoption name UCI_Chess960 value ${pos.variant == ChessVariant.CHESS960}")
-                engine.send("isready")
-                engine.await("readyok", 90_000)
+                val threads = profile.threads.coerceIn(1, 16)
+                val hashMb = profile.hashMb.coerceIn(8, 512)
+                val multiPv = minOf(profile.multiPv.coerceIn(1, 5), legal.size).coerceAtLeast(1)
+                val skill = profile.skillLevel.coerceIn(0, 20)
+                val limitStrength = profile.limitStrength
+                val uciElo = profile.uciElo.coerceIn(1320, 3190)
+                val chess960 = pos.variant == ChessVariant.CHESS960
+                if (engine.applyOptionsIfChanged(threads, hashMb, multiPv, skill, limitStrength, uciElo, chess960)) {
+                    engine.send("isready")
+                    engine.await("readyok", 90_000)
+                }
                 if (cancelled.get()) return@execute
-                val position = UciPositionHistory.from(pos, history)
-                engine.send("position fen ${position.rootFen}" + if (position.moves.isEmpty()) "" else " moves ${position.moves.joinToString(" ")}")
-                val legal = ChessBoardEngine.generateLegalMoves(pos)
-                val tracker = UciPvTracker(minOf(profile.multiPv.coerceIn(1, 5), legal.size))
+                val rawHistory = UciPositionHistory.from(pos, history)
+                val rootSafe = rawHistory.moves.isEmpty() ||
+                    FenValidation.parse(rawHistory.rootFen, pos.variant)?.let { FenValidation.isSafeForStockfish(it) } == true
+                val posCmd = if (rootSafe && rawHistory.moves.isNotEmpty()) {
+                    "position fen ${rawHistory.rootFen} moves ${rawHistory.moves.joinToString(" ")}"
+                } else {
+                    "position fen ${pos.toFen()}"
+                }
+                engine.send(posCmd)
+                val tracker = UciPvTracker(multiPv)
                 var lastDepth = 0
                 var lastEmitMs = 0L
                 synchronized(active) {
@@ -112,11 +123,16 @@ internal class NativeStockfishClient(private val context: Context?) {
                 while (System.nanoTime() < deadline) {
                     val line = engine.poll(200) ?: continue
                     if (line == Session.EOF) error("Stockfish engine stopped")
+                    if (line.startsWith("info string CRITICAL ERROR:")) {
+                        // In-process Stockfish rejected the command safely without exiting;
+                        // wait briefly for its paired bestmove (none) below.
+                        continue
+                    }
                     if (line.startsWith("bestmove ")) {
                         active.compareAndSet(engine, null)
                         if (!cancelled.get()) {
-                            val best = line.split(' ').getOrNull(1)
-                            tracker.snapshot(best)?.let { trySend(it) }
+                            val best = line.split(' ').getOrNull(1)?.takeUnless { it == "(none)" }
+                            if (best != null) tracker.snapshot(best)?.let { trySend(it) }
                         }
                         return@execute
                     }
@@ -153,6 +169,33 @@ internal class NativeStockfishClient(private val context: Context?) {
         private val lines = LinkedBlockingQueue<String>()
         private var engineThread: Thread? = null
         private var readerThread: Thread? = null
+        private var lastThreads = -1
+        private var lastHashMb = -1
+        private var lastMultiPv = -1
+        private var lastSkill = -1
+        private var lastLimitStrength: Boolean? = null
+        private var lastElo = -1
+        private var lastChess960: Boolean? = null
+
+        fun applyOptionsIfChanged(
+            threads: Int,
+            hashMb: Int,
+            multiPv: Int,
+            skill: Int,
+            limitStrength: Boolean,
+            uciElo: Int,
+            chess960: Boolean
+        ): Boolean {
+            var changed = false
+            if (threads != lastThreads) { send("setoption name Threads value $threads"); lastThreads = threads; changed = true }
+            if (hashMb != lastHashMb) { send("setoption name Hash value $hashMb"); lastHashMb = hashMb; changed = true }
+            if (multiPv != lastMultiPv) { send("setoption name MultiPV value $multiPv"); lastMultiPv = multiPv; changed = true }
+            if (skill != lastSkill) { send("setoption name Skill Level value $skill"); lastSkill = skill; changed = true }
+            if (limitStrength != lastLimitStrength) { send("setoption name UCI_LimitStrength value $limitStrength"); lastLimitStrength = limitStrength; changed = true }
+            if (limitStrength && uciElo != lastElo) { send("setoption name UCI_Elo value $uciElo"); lastElo = uciElo; changed = true }
+            if (chess960 != lastChess960) { send("setoption name UCI_Chess960 value $chess960"); lastChess960 = chess960; changed = true }
+            return changed
+        }
         fun start(network: File?) {
             check(StockfishNative.init(lite) == 0) { "Stockfish init failed" }
             engineThread = Thread({ StockfishNative.run(lite) }, "stockfish-engine").apply { isDaemon = true; start() }
