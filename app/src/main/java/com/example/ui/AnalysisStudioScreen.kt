@@ -161,6 +161,9 @@ fun AnalysisStudioScreen(
     val latestCoachAlert by viewModel.latestCoachAlert.collectAsStateWithLifecycle()
     val coachMessages by viewModel.coachMessages.collectAsStateWithLifecycle()
     val coachQuestionStatus by viewModel.coachQuestionStatus.collectAsStateWithLifecycle()
+    val coachHighlightSquares by viewModel.coachHighlightSquares.collectAsStateWithLifecycle()
+    val assistanceConcealed by viewModel.assistanceConcealed.collectAsStateWithLifecycle()
+    val openingBookInfo by viewModel.openingBookInfo.collectAsStateWithLifecycle()
     val isMuted by viewModel.isVoiceMuted.collectAsStateWithLifecycle()
 
     var showImportSheet by remember { mutableStateOf(false) }
@@ -249,14 +252,19 @@ fun AnalysisStudioScreen(
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
+                                color = Color.White,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (palette.isDark) palette.outlineSubtle else Color(0x180F172A)
+                                ),
                                 shadowElevation = if (palette.isDark) 0.dp else 2.dp,
                                 modifier = Modifier.size(34.dp)
                             ) {
                                 Image(
-                                    painter = painterResource(id = R.drawable.ic_acas_logo_1796383616155),
+                                    painter = painterResource(id = R.drawable.ic_acas_brand_mark),
                                     contentDescription = "Acas",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize()
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.fillMaxSize().padding(3.dp)
                                 )
                             }
                             Text(
@@ -632,16 +640,61 @@ fun AnalysisStudioScreen(
                             }
                         }
 
+                        // Tier 2 filtered evaluation, Polyglot book moves & hanging markers
+                        val studioPlayerColor = if (studio.playMode != StudioPlayMode.ANALYZE) {
+                            if (studio.playerColorWhite) PieceColor.WHITE else PieceColor.BLACK
+                        } else {
+                            if (studio.boardFlipped) PieceColor.BLACK else PieceColor.WHITE
+                        }
+                        val displayedEval = remember(
+                            studio.evaluation,
+                            studio.position,
+                            settings.onlyCalculateOwnTurn,
+                            studioPlayerColor,
+                            settings.movesOnDemand,
+                            studio.selectedSquare,
+                            assistanceConcealed
+                        ) {
+                            com.example.chess.HintFilters.filterForDisplay(
+                                evaluation = studio.evaluation,
+                                sideToMove = studio.position.sideToMove,
+                                playerColor = studioPlayerColor,
+                                onlyOwnTurn = settings.onlyCalculateOwnTurn,
+                                movesOnDemand = settings.movesOnDemand,
+                                selectedSquare = studio.selectedSquare,
+                                concealed = assistanceConcealed,
+                                delayPending = false
+                            )
+                        }
+                        val studioBookMoves = remember(
+                            studio.position,
+                            openingBookInfo,
+                            settings.showOpeningBookArrows,
+                            assistanceConcealed
+                        ) {
+                            if (assistanceConcealed || !settings.showOpeningBookArrows) emptyList()
+                            else viewModel.lookupStudioOpeningBook(studio.position)
+                        }
+                        val studioHangingMarkers = remember(
+                            studio.position,
+                            studioPlayerColor,
+                            settings.showHangingPieces,
+                            assistanceConcealed
+                        ) {
+                            if (assistanceConcealed || !settings.showHangingPieces) emptyList()
+                            else com.example.chess.BoardTacticalAnalyzer.findHangingPieces(studio.position, studioPlayerColor)
+                        }
+
                         // Chessboard Canvas
                         ChessgroundBoardCanvas(
                             position = studio.position,
-                            evaluation = studio.evaluation,
+                            evaluation = displayedEval,
                             selectedSquare = studio.selectedSquare,
                             legalTargets = studio.legalTargetsForSelected,
                             lastMove = studio.lastMove,
                             highlightedThreatSquare = studio.highlightedThreatSquare,
                             flipped = studio.boardFlipped,
-                            ghostMode = settings.ghostMode,
+                            ghostMode = settings.ghostMode || assistanceConcealed,
                             showHeatmap = settings.showSquareHeatmap,
                             showMaiaArrow = settings.showMaiaArrow,
                             boardThemeId = settings.selectedBoardThemeId,
@@ -658,6 +711,11 @@ fun AnalysisStudioScreen(
                             showPremoveArrow = settings.showPremoveArrow,
                             showOpponentMoveGuess = settings.showOpponentMoveGuess,
                             renderMoveAsSquare = settings.renderMoveAsSquare,
+                            onlySuggestPiece = settings.onlySuggestPiece,
+                            bookMoves = studioBookMoves,
+                            bookArrowOpacity = settings.bookArrowOpacity,
+                            hangingMarkers = studioHangingMarkers,
+                            coachHighlightSquares = if (assistanceConcealed || settings.coachHideMoves) emptyList() else coachHighlightSquares,
                             queuedPremove = studio.queuedPremove,
                             showBoardCoordinates = settings.showBoardCoordinates,
                             showLegalMoveDots = settings.showLegalMoveDots,
@@ -1195,6 +1253,20 @@ fun AnalysisStudioScreen(
                                             modifier = Modifier.testTag("coach_tool_${tool.id}")
                                         )
                                     }
+                                    FilterChip(
+                                        selected = settings.coachHideMoves,
+                                        onClick = { viewModel.setCoachHideMoves(!settings.coachHideMoves) },
+                                        label = { Text(if (settings.coachHideMoves) "Moves Hidden" else "Hide Moves") },
+                                        modifier = Modifier.testTag("coach_hide_moves_chip")
+                                    )
+                                    if (coachMessages.isNotEmpty()) {
+                                        FilterChip(
+                                            selected = false,
+                                            onClick = { viewModel.clearCoachConversation() },
+                                            label = { Text("Clear") },
+                                            modifier = Modifier.testTag("coach_clear_chat_chip")
+                                        )
+                                    }
                                 }
 
                                 StudioCoachQuestionBar(
@@ -1222,9 +1294,16 @@ fun AnalysisStudioScreen(
                                                 color = if (msg.isUserQuery) cs.secondaryContainer else cs.surfaceContainerLow,
                                                 modifier = Modifier.fillMaxWidth()
                                             ) {
-                                                Column(modifier = Modifier.padding(10.dp)) {
+                                                Column(
+                                                    modifier = Modifier.padding(10.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
                                                     Text(
-                                                        text = if (msg.isUserQuery) "You" else msg.personaName.ifBlank { persona.name },
+                                                        text = if (msg.isUserQuery) "You"
+                                                        else buildString {
+                                                            append(msg.personaName.ifBlank { persona.name })
+                                                            if (msg.movesHidden) append(" · Hint-Only")
+                                                        },
                                                         style = MaterialTheme.typography.labelSmall,
                                                         fontWeight = FontWeight.SemiBold,
                                                         color = if (msg.isUserQuery) cs.onSecondaryContainer else cs.primary
@@ -1234,6 +1313,54 @@ fun AnalysisStudioScreen(
                                                         style = MaterialTheme.typography.bodySmall,
                                                         color = if (msg.isUserQuery) cs.onSecondaryContainer else cs.onSurface
                                                     )
+                                                    if (!msg.isUserQuery && (msg.concepts.isNotEmpty() || msg.highlightedSquares.isNotEmpty())) {
+                                                        Row(
+                                                            modifier = Modifier
+                                                                .fillMaxWidth()
+                                                                .horizontalScroll(rememberScrollState()),
+                                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                        ) {
+                                                            if (msg.highlightedSquares.isNotEmpty()) {
+                                                                val isHighlighted = coachHighlightSquares.map { it.algebraic } == msg.highlightedSquares
+                                                                FilterChip(
+                                                                    selected = isHighlighted,
+                                                                    onClick = { viewModel.selectCoachHighlightSquares(msg.highlightedSquares) },
+                                                                    label = {
+                                                                        Text(
+                                                                            "Squares: ${msg.highlightedSquares.take(4).joinToString(",")}",
+                                                                            style = MaterialTheme.typography.labelSmall
+                                                                        )
+                                                                    }
+                                                                )
+                                                            }
+                                                            msg.concepts.forEach { concept ->
+                                                                Surface(
+                                                                    shape = RoundedCornerShape(6.dp),
+                                                                    color = cs.primaryContainer
+                                                                ) {
+                                                                    Text(
+                                                                        text = concept,
+                                                                        style = MaterialTheme.typography.labelSmall,
+                                                                        color = cs.onPrimaryContainer,
+                                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                    if (!msg.isUserQuery && !msg.factCheckWarning.isNullOrBlank()) {
+                                                        Surface(
+                                                            shape = RoundedCornerShape(6.dp),
+                                                            color = cs.errorContainer
+                                                        ) {
+                                                            Text(
+                                                                text = "Check: ${msg.factCheckWarning}",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = cs.onErrorContainer,
+                                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                            )
+                                                        }
+                                                    }
                                                     if (!msg.isUserQuery && msg.runtimeSource.isNotBlank()) {
                                                         Text(msg.runtimeSource, style = MaterialTheme.typography.labelSmall,
                                                             color = cs.onSurfaceVariant)
@@ -1319,7 +1446,19 @@ fun AnalysisStudioScreen(
             onRetryMaia = { viewModel.retryNeuralMaia() },
             onToggleThreat = { viewModel.toggleShowThreatArrow() },
             onToggleHeatmap = { viewModel.toggleShowHeatmap() },
+            onToggleHangingPieces = { viewModel.setShowHangingPieces(!settings.showHangingPieces) },
             onToggleSquares = { viewModel.setRenderMoveAsSquare(!settings.renderMoveAsSquare) },
+            onToggleOnlySuggestPiece = { viewModel.setOnlySuggestPiece(!settings.onlySuggestPiece) },
+            onToggleMovesOnDemand = { viewModel.setMovesOnDemand(!settings.movesOnDemand) },
+            onToggleOnlyOwnTurn = { viewModel.setOnlyCalculateOwnTurn(!settings.onlyCalculateOwnTurn) },
+            onToggleReverseSide = { viewModel.setReverseSideMode(!settings.reverseSideMode) },
+            onSelectMoveDelayMs = { viewModel.setMoveDisplayDelayMs(it) },
+            onSelectConcealTrigger = { viewModel.setConcealTrigger(it) },
+            openingBookInfo = openingBookInfo,
+            onToggleBookArrows = { viewModel.setShowOpeningBookArrows(!settings.showOpeningBookArrows) },
+            onChangeBookArrowOpacity = { viewModel.setBookArrowOpacity(it) },
+            onImportOpeningBook = { name, bytes -> viewModel.importOpeningBookBytes(name, bytes) },
+            onClearOpeningBook = { viewModel.clearOpeningBook() },
             onToggleGhostMode = { viewModel.toggleGhostMode() },
             onToggleDynamicColor = { viewModel.setUseDynamicColor(it) },
             onOpenImportPgnFen = { showImportSheet = true },

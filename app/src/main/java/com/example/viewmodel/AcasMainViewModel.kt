@@ -10,7 +10,15 @@ import com.example.chess.BotTimeControl
 import com.example.chess.CapturedDelta
 import com.example.chess.ChessBoardEngine
 import com.example.chess.FenValidation
+import com.example.chess.BoardTacticalAnalyzer
+import com.example.chess.BookMoveEntry
+import com.example.chess.ConcealTrigger
 import com.example.chess.FusionBlender
+import com.example.chess.HangingPieceMarker
+import com.example.chess.HintFilters
+import com.example.chess.LiveMoveFeedback
+import com.example.chess.PolyglotOpeningBook
+import com.example.coach.CoachIntelligence
 import com.example.chess.ChessBotProfile
 import com.example.chess.ChessBotRoster
 import com.example.chess.ChessMove
@@ -178,6 +186,14 @@ data class StudioUiState(
 )
 
 @Immutable
+data class OpeningBookUiInfo(
+    val name: String,
+    val formatLabel: String,
+    val entryCount: Int,
+    val path: String
+)
+
+@Immutable
 data class LiveArenaUiState(
     val activeSite: LiveChessSite = LiveChessSite.LICHESS,
     val currentUrl: String = LiveChessSite.LICHESS.playUrl,
@@ -185,12 +201,18 @@ data class LiveArenaUiState(
     val detectedHost: String = "lichess.org",
     val detectedFen: String = ChessBoardEngine.STANDARD_START_FEN,
     val orientationWhite: Boolean = true,
+    /** Decoupled true player color (Lichess/PlayStrategy/Pychess round color survives flipping the board). */
+    val playerColorWhite: Boolean? = null,
     val evaluation: EngineEvaluation? = null,
     val barEvaluation: EngineEvaluation? = null,
     val isEvaluating: Boolean = false,
     val isHudExpanded: Boolean = true,
     /** Why the neural helper has no arrow for this board, or null when it is fine. */
-    val maiaStatusLine: String? = null
+    val maiaStatusLine: String? = null,
+    val liveMoveFeedback: LiveMoveFeedback? = null,
+    val liveOpeningLabel: String = "",
+    val bookMoves: List<BookMoveEntry> = emptyList(),
+    val hangingMarkers: List<HangingPieceMarker> = emptyList()
 )
 
 @Immutable
@@ -308,6 +330,24 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     private val _liveState = MutableStateFlow(LiveArenaUiState())
     val liveState: StateFlow<LiveArenaUiState> = _liveState.asStateFlow()
 
+    // Tier 2: quick temporary assistance conceal state (independent of saved Ghost Mode)
+    private val _assistanceConcealed = MutableStateFlow(false)
+    val assistanceConcealed: StateFlow<Boolean> = _assistanceConcealed.asStateFlow()
+
+    // Tier 2: loaded Polyglot (.bin) or annotated (.epd) external opening book
+    @Volatile
+    private var activeOpeningBook: PolyglotOpeningBook? = null
+    private val _openingBookInfo = MutableStateFlow<OpeningBookUiInfo?>(null)
+    val openingBookInfo: StateFlow<OpeningBookUiInfo?> = _openingBookInfo.asStateFlow()
+
+    // Tier 2: Pena-style contextual board square highlights from active AI Coach message
+    private val _coachHighlightSquares = MutableStateFlow<List<Square>>(emptyList())
+    val coachHighlightSquares: StateFlow<List<Square>> = _coachHighlightSquares.asStateFlow()
+
+    // Track previous live position/eval for instant Live Move Feedback badges
+    private var lastLiveEvaluatedPos: ChessPosition? = null
+    private var lastLiveEvaluatedEval: EngineEvaluation? = null
+
     private val _eloEyeState = MutableStateFlow(EloEyeRunState())
     val eloEyeState: StateFlow<EloEyeRunState> = _eloEyeState.asStateFlow()
 
@@ -402,6 +442,20 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             if (neuralMaia.selected()) {
                 neuralMaia.warmUp(force = false) { status ->
                     maiaAvailability.value = status.availability
+                }
+            }
+            if (initialSettings.openingBookPath.isNotBlank()) {
+                val bookFile = java.io.File(initialSettings.openingBookPath)
+                if (bookFile.exists()) {
+                    PolyglotOpeningBook.loadFile(bookFile).onSuccess { book ->
+                        activeOpeningBook = book
+                        _openingBookInfo.value = OpeningBookUiInfo(
+                            name = book.name,
+                            formatLabel = book.format.label,
+                            entryCount = book.entryCount,
+                            path = bookFile.absolutePath
+                        )
+                    }
                 }
             }
             evaluateStudioPosition(speakAlert = false)
@@ -1153,6 +1207,17 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         _liveState.update { it.copy(isEvaluating = false) }
     }
 
+    fun onWebViewPlayerColor(colorChar: String) {
+        val isWhite = when (colorChar.lowercase()) {
+            "w" -> true
+            "b" -> false
+            else -> return
+        }
+        if (_liveState.value.playerColorWhite != isWhite) {
+            _liveState.update { it.copy(playerColorWhite = isWhite) }
+        }
+    }
+
     fun onWebViewBoardState(fen: String, orientationChar: String, host: String) {
         // Everything here originates in third-party site JavaScript: validate strictly
         // with the shared FenValidation parser, reconcile side-to-move if a check frame
@@ -1164,8 +1229,12 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         val reconciled = FenValidation.reconcileObservedPosition(parsed) ?: return
         val canonicalFen = reconciled.toFen()
         val orientWhite = orientationChar != "b"
-        val prevFen = _liveState.value.detectedFen
-        if (canonicalFen == prevFen && _liveState.value.orientationWhite == orientWhite && _liveState.value.boardDetected) {
+        val prev = _liveState.value
+        if (canonicalFen == prev.detectedFen && prev.boardDetected) {
+            // Decouple visual board flip from match restart / engine search cancellation (A.C.A.S. PR #136)
+            if (prev.orientationWhite != orientWhite) {
+                _liveState.update { it.copy(orientationWhite = orientWhite) }
+            }
             return
         }
         evaluateLiveFen(canonicalFen, orientWhite, host.take(120), speakAlert = settings.value.autoSpeakCoach)
@@ -1177,14 +1246,39 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         host: String,
         speakAlert: Boolean
     ) {
-        val prevEvalCpWhite = _liveState.value.barEvaluation?.scoreCpWhite ?: 0
+        val prevState = _liveState.value
+        val prevEvalCpWhite = prevState.barEvaluation?.scoreCpWhite ?: 0
+        val parsedImmediate = runCatching { ChessBoardEngine.fromFen(fen, ChessVariant.STANDARD) }.getOrNull()
+        val isNewStartPos = fen.startsWith("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR")
+        if (isNewStartPos && !prevState.detectedFen.startsWith("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR")) {
+            // Per-match Pena-style coach isolation + reset live move feedback on fresh match
+            lastLiveEvaluatedPos = null
+            lastLiveEvaluatedEval = null
+            clearCoachConversation()
+        }
+        val effectivePlayerWhite = prevState.playerColorWhite ?: orientationWhite
+        val viewerColor = if (effectivePlayerWhite) PieceColor.WHITE else PieceColor.BLACK
+        val immediateBook = if (parsedImmediate != null && settings.value.showOpeningBookArrows) {
+            activeOpeningBook?.lookup(parsedImmediate).orEmpty()
+        } else emptyList()
+        val immediateHanging = if (parsedImmediate != null && settings.value.showHangingPieces) {
+            BoardTacticalAnalyzer.findHangingPieces(parsedImmediate, viewerColor)
+        } else emptyList()
+        val immediateOpening = parsedImmediate?.let { p ->
+            OpeningExplorer.recognize(emptyList(), p)?.let { "${it.eco} · ${it.name}" }
+        } ?: if (isNewStartPos) "" else prevState.liveOpeningLabel
+
         _liveState.update {
             it.copy(
                 boardDetected = true,
                 detectedFen = fen,
                 orientationWhite = orientationWhite,
                 detectedHost = host.ifBlank { it.activeSite.displayName },
-                isEvaluating = true
+                isEvaluating = true,
+                bookMoves = immediateBook,
+                hangingMarkers = immediateHanging,
+                liveOpeningLabel = immediateOpening,
+                liveMoveFeedback = if (isNewStartPos) null else it.liveMoveFeedback
             )
         }
 
@@ -1196,16 +1290,27 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         liveEvalJob = viewModelScope.launch {
             val s = settings.value
             val pos = ChessBoardEngine.fromFen(fen, ChessVariant.STANDARD)
-            val basePerspective = if (orientationWhite) PieceColor.WHITE else PieceColor.BLACK
+            val basePerspective = if (_liveState.value.playerColorWhite ?: orientationWhite) PieceColor.WHITE else PieceColor.BLACK
             val perspective = if (s.reverseSideMode) basePerspective.opposite() else basePerspective
 
+            // Infer last played move between prior live position and current position for Live Move Feedback
+            val inferredMove = lastLiveEvaluatedPos?.let { prevPos ->
+                if (prevPos.toFen() != fen) {
+                    ChessBoardEngine.generateLegalMoves(prevPos).firstOrNull { mv ->
+                        ChessBoardEngine.applyMove(prevPos, mv)?.toFen()?.substringBefore(' ') == fen.substringBefore(' ')
+                    }?.let { mv ->
+                        Triple(prevPos.sideToMove, mv, ChessBoardEngine.moveToSan(prevPos, mv))
+                    }
+                } else null
+            }
+            val priorEvalSnapshot = lastLiveEvaluatedEval
 
             if (s.moveDisplayDelayMs > 0) {
                 delay(s.moveDisplayDelayMs.toLong())
             }
 
-            val bookHit = repository.lookupBookMoveUci(fen)
-            if (fen.startsWith("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR")) {
+            val bookHit = immediateBook.firstOrNull()?.uci ?: repository.lookupBookMoveUci(fen)
+            if (isNewStartPos) {
                 livePositionHistory.clear()
             }
             // A repeated analysis of the same observed FEN must not count the current
@@ -1362,6 +1467,28 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
 
             val eval = finalEval ?: return@launch
             if (_liveState.value.detectedFen != fen) return@launch
+            // Compute instant Live Move Feedback badge (A.C.A.S. v2.6)
+            val computedFeedback = if (s.showMoveQualityBadges && inferredMove != null && priorEvalSnapshot != null) {
+                val (mover, mv, san) = inferredMove
+                BoardTacticalAnalyzer.classifyLiveMove(mover, priorEvalSnapshot, eval, mv.uci)?.let { (q, loss) ->
+                    LiveMoveFeedback(
+                        moveUci = mv.uci,
+                        moveSan = san,
+                        targetSquare = mv.to,
+                        quality = q,
+                        cpLoss = loss
+                    )
+                }
+            } else null
+            if (!eval.isMaiaPrimary && eval.depth > 0) {
+                lastLiveEvaluatedPos = pos
+                lastLiveEvaluatedEval = eval
+            }
+            if (computedFeedback != null) {
+                _liveState.update {
+                    if (it.detectedFen != fen) it else it.copy(liveMoveFeedback = computedFeedback)
+                }
+            }
             if (neuralMaia.selected() && eval.pvLines.isNotEmpty()) {
                 val finalAnchor = neuralAnchorBestMoveUci(pos, eval, perspective)
                 if (neuralLivePredictionFen != fen || neuralLiveRequestedAnchor != finalAnchor) {
@@ -1777,6 +1904,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun resetStudioBoard() {
+        clearCoachConversation()
         selectVariant(_studioState.value.variant)
     }
 
@@ -2898,10 +3026,13 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             var replyText: String? = null
             var runtimeSource = "Offline rule-based coach"
             var suggestedTools: List<CoachToolAction> = listOf(CoachToolAction.HIGHLIGHT_BEST_ARROW)
+            val promptQuestion = if (s.coachHideMoves) {
+                CoachIntelligence.MOVE_HIDING_PROMPT_PREFIX + clean
+            } else clean
 
             if (useCustomApi) {
                 _coachQuestionStatus.value = "Contacting custom coach…"
-                val customResult = customLlmClient.answerUserQuestion(clean, payload, persona, detail, llmConfig)
+                val customResult = customLlmClient.answerUserQuestion(promptQuestion, payload, persona, detail, llmConfig)
                 if (customResult.isSuccess) {
                     val (apiText, apiLabel) = customResult.getOrThrow()
                     replyText = apiText
@@ -2914,7 +3045,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 try {
                     _coachQuestionStatus.value = "Waiting for on-device model…"
                     replyText = localGgufCoach.answer(installedLlm, persona,
-                        localCoachContext(payload) + "User question: $clean", llmConfig) { phase ->
+                        localCoachContext(payload) + "User question: $promptQuestion", llmConfig) { phase ->
                         _coachQuestionStatus.value = when (phase) {
                             LocalGgufPhase.LOADING -> "Loading on-device model…"
                             LocalGgufPhase.GENERATING -> "Coach is thinking on-device…"
@@ -2932,7 +3063,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
 
             if (replyText.isNullOrBlank() && useCloudGemini) {
                 _coachQuestionStatus.value = "Contacting cloud coach…"
-                val cloudResult = geminiCoach.answerUserQuestion(clean, payload, persona, detail, llmConfig)
+                val cloudResult = geminiCoach.answerUserQuestion(promptQuestion, payload, persona, detail, llmConfig)
                 if (cloudResult.isSuccess) {
                     val (cloudText, cloudLabel) = cloudResult.getOrThrow()
                     replyText = cloudText
@@ -2959,7 +3090,21 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             }
 
             currentCoroutineContext().ensureActive()
-            val finalReply = replyText
+            val rawReply = replyText
+            val activeStudio = _studioState.value
+            val activeEval = activeStudio.evaluation?.takeIf { it.fen == activeStudio.position.toFen() }
+            val topPv = activeEval?.pvLines?.firstOrNull()
+            val factWarning = CoachIntelligence.factCheckCoachReply(rawReply, activeStudio.position, activeEval)
+            val concepts = CoachIntelligence.extractConceptCitations(rawReply)
+            val finalReply = if (s.coachHideMoves) {
+                CoachIntelligence.redactExactMoves(
+                    text = rawReply,
+                    bestMoveSan = topPv?.movesSan?.firstOrNull(),
+                    bestMoveUci = topPv?.movesUci?.firstOrNull()
+                )
+            } else rawReply
+            val citedSquares = if (s.coachHideMoves) emptyList() else CoachIntelligence.extractHighlightedSquares(finalReply)
+            _coachHighlightSquares.value = CoachIntelligence.squaresFromLabels(citedSquares)
             _coachMessages.update { msgs ->
                 (msgs + CoachMessage(
                     personaId = persona.id,
@@ -2968,7 +3113,11 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                     runtimeSource = runtimeSource,
                     payloadJson = payload?.toCompactJson(),
                     isUserQuery = false,
-                    suggestedTools = suggestedTools
+                    suggestedTools = if (s.coachHideMoves) emptyList() else suggestedTools,
+                    highlightedSquares = citedSquares,
+                    concepts = concepts,
+                    factCheckWarning = factWarning,
+                    movesHidden = s.coachHideMoves
                 )).takeLast(16)
             }
             _latestCoachAlert.value = finalReply
@@ -2981,7 +3130,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                     speakerId = persona.neuralSpeakerId
                 )
             }
-            suggestedTools.firstOrNull()?.let { executeCoachTool(it, silent = true) }
+            suggestedTools.firstOrNull()?.let { if (!s.coachHideMoves) executeCoachTool(it, silent = true) }
            } finally {
             _coachQuestionStatus.value = null
            }
@@ -3401,6 +3550,119 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
 
     fun setRenderMoveAsSquare(enabled: Boolean) {
         viewModelScope.launch { prefsStore.setRenderMoveAsSquare(enabled) }
+    }
+
+    fun setOnlySuggestPiece(enabled: Boolean) {
+        viewModelScope.launch { prefsStore.setOnlySuggestPiece(enabled) }
+    }
+
+    fun setMovesOnDemand(enabled: Boolean) {
+        viewModelScope.launch { prefsStore.setMovesOnDemand(enabled) }
+    }
+
+    fun setConcealTrigger(trigger: ConcealTrigger) {
+        viewModelScope.launch { prefsStore.setConcealTrigger(trigger) }
+    }
+
+    fun toggleConcealAssistance() {
+        _assistanceConcealed.update { !it }
+    }
+
+    fun setAssistanceConcealed(concealed: Boolean) {
+        _assistanceConcealed.value = concealed
+    }
+
+    fun setShowHangingPieces(enabled: Boolean) {
+        viewModelScope.launch { prefsStore.setShowHangingPieces(enabled) }
+        val live = _liveState.value
+        if (live.boardDetected) {
+            val pos = runCatching { ChessBoardEngine.fromFen(live.detectedFen, ChessVariant.STANDARD) }.getOrNull()
+            val viewer = if (live.playerColorWhite ?: live.orientationWhite) PieceColor.WHITE else PieceColor.BLACK
+            _liveState.update {
+                it.copy(
+                    hangingMarkers = if (enabled && pos != null) BoardTacticalAnalyzer.findHangingPieces(pos, viewer) else emptyList()
+                )
+            }
+        }
+    }
+
+    fun setShowOpeningBookArrows(enabled: Boolean) {
+        viewModelScope.launch { prefsStore.setShowOpeningBookArrows(enabled) }
+        val live = _liveState.value
+        if (live.boardDetected) {
+            val pos = runCatching { ChessBoardEngine.fromFen(live.detectedFen, ChessVariant.STANDARD) }.getOrNull()
+            _liveState.update {
+                it.copy(bookMoves = if (enabled && pos != null) activeOpeningBook?.lookup(pos).orEmpty() else emptyList())
+            }
+        }
+    }
+
+    fun setBookArrowOpacity(v: Float) {
+        viewModelScope.launch { prefsStore.setBookArrowOpacity(v) }
+    }
+
+    fun setCoachHideMoves(enabled: Boolean) {
+        viewModelScope.launch { prefsStore.setCoachHideMoves(enabled) }
+        if (enabled) _coachHighlightSquares.value = emptyList()
+    }
+
+    fun selectCoachHighlightSquares(labels: List<String>) {
+        val next = CoachIntelligence.squaresFromLabels(labels)
+        _coachHighlightSquares.update { cur -> if (cur == next) emptyList() else next }
+    }
+
+    fun clearCoachConversation() {
+        _coachMessages.value = emptyList()
+        _coachHighlightSquares.value = emptyList()
+    }
+
+    fun lookupStudioOpeningBook(pos: ChessPosition): List<BookMoveEntry> {
+        if (!settings.value.showOpeningBookArrows) return emptyList()
+        return activeOpeningBook?.lookup(pos).orEmpty()
+    }
+
+    fun importOpeningBookBytes(rawName: String, bytes: ByteArray): Result<String> {
+        val cleanName = rawName.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "opening_book.bin" }
+        val isEpd = cleanName.endsWith(".epd", ignoreCase = true)
+        val parsed = if (isEpd) {
+            PolyglotOpeningBook.fromEpdText(cleanName, bytes.toString(Charsets.UTF_8))
+        } else {
+            PolyglotOpeningBook.fromBinBytes(cleanName, bytes)
+        }
+        return parsed.map { book ->
+            val dir = java.io.File(getApplication<Application>().filesDir, "opening_books").apply { mkdirs() }
+            val dest = java.io.File(dir, cleanName)
+            dest.writeBytes(bytes)
+            activeOpeningBook = book
+            _openingBookInfo.value = OpeningBookUiInfo(
+                name = book.name,
+                formatLabel = book.format.label,
+                entryCount = book.entryCount,
+                path = dest.absolutePath
+            )
+            viewModelScope.launch { prefsStore.setOpeningBookPath(dest.absolutePath) }
+            val live = _liveState.value
+            if (live.boardDetected && settings.value.showOpeningBookArrows) {
+                val pos = runCatching { ChessBoardEngine.fromFen(live.detectedFen, ChessVariant.STANDARD) }.getOrNull()
+                if (pos != null) {
+                    _liveState.update { it.copy(bookMoves = book.lookup(pos)) }
+                }
+            }
+            _statusBanner.value = "Loaded ${book.format.label}: ${book.name} (${book.entryCount} entries)"
+            book.name
+        }
+    }
+
+    fun clearOpeningBook() {
+        val oldPath = _openingBookInfo.value?.path.orEmpty()
+        activeOpeningBook = null
+        _openingBookInfo.value = null
+        _liveState.update { it.copy(bookMoves = emptyList()) }
+        viewModelScope.launch {
+            prefsStore.setOpeningBookPath("")
+            if (oldPath.isNotBlank()) runCatching { java.io.File(oldPath).delete() }
+        }
+        _statusBanner.value = "Opening book cleared."
     }
 
     fun setOnlyCalculateOwnTurn(enabled: Boolean) {
