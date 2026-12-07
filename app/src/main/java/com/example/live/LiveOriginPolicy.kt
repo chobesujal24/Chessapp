@@ -27,8 +27,8 @@ object LiveOriginPolicy {
 
     /**
      * Explicit origin allowlist rules for [androidx.webkit.WebViewCompat.addWebMessageListener].
-     * Per Android WebView security guidance, apex (`https://domain`) and wildcard subdomain
-     * (`https://*.domain`) entries are declared separately with no cleartext `http://` rules.
+     * Per Android WebView security guidance, apex and wildcard-subdomain HTTPS entries are
+     * declared separately with no cleartext HTTP rules.
      */
     val ALLOWED_WEB_MESSAGE_ORIGIN_RULES: Set<String> = buildSet {
         for (domain in BRIDGE_TRUSTED_DOMAINS) {
