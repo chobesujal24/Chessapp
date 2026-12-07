@@ -92,8 +92,8 @@ data class UpdateUiState(
 
 /**
  * Two-Tier In-App Update Engine:
- * - Tier 1 (Instant Hot-Patch OTA): Atomically updates bridge_script.js, openings.json, and coach_prompts.json
- *   inside filesDir/ota/ with SHA-256 verification and live reload without reinstalling the APK.
+ * - Tier 1 (Instant Hot-Patch OTA): Updates bridge_script.js and openings.json
+ *   inside filesDir/ota/ and reloads them without reinstalling the APK.
  * - Tier 2 (Full APK Update): Downloads APK to cacheDir/updates/, verifies SHA-256, checks unknown-sources
  *   install permission on API 26+, and builds a FileProvider install Intent for Android's PackageInstaller.
  */
@@ -297,15 +297,17 @@ class AppUpdateManager(
                 mkdirs()
             }
             try {
+                // No coach-prompt loader exists. Reject the whole patch rather than
+                // advancing its version while silently ignoring one of its assets.
+                require(manifest.coachPromptsUrl.isBlank()) {
+                    "This app version does not support coach-prompt quick updates."
+                }
                 val tasks = mutableListOf<Triple<String, String, String>>()
                 if (manifest.bridgeScriptUrl.isNotBlank()) {
                     tasks.add(Triple("bridge_script.js", manifest.bridgeScriptUrl, manifest.bridgeScriptSha256))
                 }
                 if (manifest.openingBookUrl.isNotBlank()) {
                     tasks.add(Triple("openings.json", manifest.openingBookUrl, manifest.openingBookSha256))
-                }
-                if (manifest.coachPromptsUrl.isNotBlank()) {
-                    tasks.add(Triple("coach_prompts.json", manifest.coachPromptsUrl, manifest.coachPromptsSha256))
                 }
                 if (tasks.isEmpty()) {
                     val msg = "Hot-patch manifest contains no downloadable assets."
@@ -340,15 +342,18 @@ class AppUpdateManager(
                         src.delete()
                     }
                 }
+                val bridgeFile = File(otaDir, "bridge_script.js")
+                if (tasks.any { it.first == "bridge_script.js" }) {
+                    check(AcasWebBridgeScripts.loadOtaBridgeOverride(bridgeFile)) { "Could not load the downloaded bridge script." }
+                }
+                val openingsFile = File(otaDir, "openings.json")
+                if (tasks.any { it.first == "openings.json" }) {
+                    check(OpeningExplorer.reloadFromOtaFile(openingsFile)) { "Could not load the downloaded opening book." }
+                }
                 File(otaDir, "ota_version.txt").writeText(manifest.hotPatchVersion.toString())
                 tmpDir.deleteRecursively()
 
-                val bridgeFile = File(otaDir, "bridge_script.js")
-                if (bridgeFile.exists()) AcasWebBridgeScripts.loadOtaBridgeOverride(bridgeFile)
-                val openingsFile = File(otaDir, "openings.json")
-                if (openingsFile.exists()) OpeningExplorer.reloadFromOtaFile(openingsFile)
-
-                val notes = manifest.hotPatchNotes.ifBlank { "Live bridge scripts & opening book updated." }
+                val notes = manifest.hotPatchNotes.ifBlank { "Downloaded quick-update assets loaded." }
                 _state.update {
                     it.copy(
                         status = AppUpdateState.HotPatchApplied(manifest.hotPatchVersion, notes),
@@ -358,7 +363,7 @@ class AppUpdateManager(
                         isDownloading = false,
                         downloadProgress = 1f,
                         errorMessage = null,
-                        statusMessage = "Hot-Patch v${manifest.hotPatchVersion} applied live!"
+                        statusMessage = "Quick update v${manifest.hotPatchVersion} loaded. Reload live boards to use a new bridge script."
                     )
                 }
             } catch (ce: CancellationException) {

@@ -1,5 +1,10 @@
 package com.example.live
 
+import com.example.chess.BookMoveEntry
+import com.example.chess.HangingPieceMarker
+import com.example.chess.LiveMoveFeedback
+import com.example.chess.MoveQuality
+import com.example.chess.PieceSafetyState
 import com.example.chess.formatMaiaBadge
 import com.example.chess.predictionArrows
 import com.example.chess.EngineEvaluation
@@ -34,6 +39,36 @@ enum class LiveChessSite(
         displayName = "Pychess.org",
         playUrl = "https://www.pychess.org/",
         botPracticeUrl = "https://www.pychess.org/variants"
+    ),
+    PLAYSTRATEGY(
+        id = "playstrategy",
+        displayName = "PlayStrategy",
+        playUrl = "https://playstrategy.org/",
+        botPracticeUrl = "https://playstrategy.org/analysis"
+    ),
+    CHESSTEMPO(
+        id = "chesstempo",
+        displayName = "ChessTempo",
+        playUrl = "https://chesstempo.com/play-chess-online/",
+        botPracticeUrl = "https://chesstempo.com/chess-tactics/"
+    ),
+    CHESS_ORG(
+        id = "chessorg",
+        displayName = "Chess.org",
+        playUrl = "https://chess.org/",
+        botPracticeUrl = "https://chess.org/"
+    ),
+    PAPERGAMES(
+        id = "papergames",
+        displayName = "Papergames",
+        playUrl = "https://papergames.io/en/chess",
+        botPracticeUrl = "https://papergames.io/en/chess"
+    ),
+    CHESS_NET(
+        id = "chessnet",
+        displayName = "Chess.net",
+        playUrl = "https://www.chess.net/",
+        botPracticeUrl = "https://www.chess.net/"
     );
 
     companion object {
@@ -183,6 +218,9 @@ object AcasWebBridgeScripts {
           let pendingBoardPart = '';
           let lastFinishedSignature = '';
           let recordedSanMoves = [];
+          let lockedGameKey = '';
+          let lockedPlayerColor = '';
+          let lastReportedPlayerColor = '';
 
           function queryRoot(el) {
             return (el && el.shadowRoot) ? el.shadowRoot : el;
@@ -198,7 +236,11 @@ object AcasWebBridgeScripts {
               '#board-single',
               'cg-board',
               '.cg-wrap cg-board',
-              '.main-board cg-board'
+              '.main-board cg-board',
+              '.ct-board-squares',
+              '.ct-board',
+              '[class*="chessground"] cg-board',
+              '.game-board cg-board'
             ];
             for (const sel of selectors) {
               const el = document.querySelector(sel);
@@ -220,9 +262,12 @@ object AcasWebBridgeScripts {
           function detectOrientation(boardEl) {
             if (!boardEl) return 'w';
             const root = queryRoot(boardEl);
-            if (boardEl.classList.contains('flipped')) return 'b';
-            const cgWrap = boardEl.closest ? boardEl.closest('.cg-wrap') : null;
-            if (cgWrap && cgWrap.classList.contains('orientation-black')) return 'b';
+            if (boardEl.classList.contains('flipped') || boardEl.classList.contains('ct-board-flipped')) return 'b';
+            const cgWrap = boardEl.closest ? boardEl.closest('.cg-wrap, .ct-board-container') : null;
+            if (cgWrap) {
+              if (cgWrap.classList.contains('orientation-black') || cgWrap.classList.contains('ct-flipped')) return 'b';
+              if (cgWrap.classList.contains('orientation-white')) return 'w';
+            }
             const coords = root.querySelectorAll('.coordinate-light, .coordinate-dark, coords.ranks coord');
             if (coords.length > 0) {
               const firstTxt = (coords[0].textContent || '').trim();
@@ -230,6 +275,91 @@ object AcasWebBridgeScripts {
               if (firstTxt === '8') return 'w';
             }
             return 'w';
+          }
+
+          // Decouples true player color from visual board orientation (e.g. Lichess flip via 'f').
+          // Works even when coordinate labels are hidden in site preferences.
+          function detectPlayerColor(boardEl, orientation) {
+            const host = (location.hostname || '').toLowerCase();
+            const gameKey = host + ':' + (location.pathname || '/');
+            if (gameKey !== lockedGameKey) {
+              lockedGameKey = gameKey;
+              lockedPlayerColor = '';
+            }
+            // Lichess / PlayStrategy / Pychess logged-in round tag
+            if (host.includes('lichess') || host.includes('playstrategy') || host.includes('pychess')) {
+              const userTag = document.querySelector('#user_tag');
+              const myName = userTag ? (userTag.textContent || '').trim().toLowerCase() : '';
+              if (myName) {
+                const whiteUser = document.querySelector('.ruser-white .user-link, .game__meta__players .player.color-icon.white .user-link');
+                const blackUser = document.querySelector('.ruser-black .user-link, .game__meta__players .player.color-icon.black .user-link');
+                if (whiteUser && (whiteUser.textContent || '').toLowerCase().includes(myName)) {
+                  lockedPlayerColor = 'w';
+                  return 'w';
+                }
+                if (blackUser && (blackUser.textContent || '').toLowerCase().includes(myName)) {
+                  lockedPlayerColor = 'b';
+                  return 'b';
+                }
+              }
+              // Lichess URL suffix /black explicitly identifies Black's side even after flipping
+              if (location.pathname.endsWith('/black')) {
+                lockedPlayerColor = 'b';
+                return 'b';
+              }
+              if (location.pathname.endsWith('/white')) {
+                lockedPlayerColor = 'w';
+                return 'w';
+              }
+              // In active rounds, lock initial orientation so pressing 'f' doesn't reassign player color
+              const isRound = !!document.querySelector('.round__app');
+              if (isRound) {
+                if (!lockedPlayerColor) lockedPlayerColor = orientation;
+                return lockedPlayerColor;
+              }
+            }
+            return orientation;
+          }
+
+          function parseChessTempoBoard(boardEl, orientation) {
+            if (!boardEl || (!boardEl.classList.contains('ct-board-squares') && !boardEl.classList.contains('ct-board'))) {
+              return null;
+            }
+            const rect = boardEl.getBoundingClientRect();
+            if (rect.width < 80 || rect.height < 80) return null;
+            const sqW = rect.width / 8;
+            const sqH = rect.height / 8;
+            const grid = Array.from({ length: 8 }, () => Array(8).fill(null));
+            const pieces = boardEl.querySelectorAll('.ct-piece, img[class*="piece"]');
+            const roleMap = { pawn: 'p', knight: 'n', bishop: 'b', rook: 'r', queen: 'q', king: 'k', p: 'p', n: 'n', b: 'b', r: 'r', q: 'q', k: 'k' };
+            let count = 0, hasWK = false, hasBK = false;
+            pieces.forEach(p => {
+              const cls = (p.className || '').toLowerCase();
+              const isW = cls.includes('white') || /\bct-piece-w/.test(cls) || /\bw[pnbrqk]\b/.test(cls);
+              const isB = cls.includes('black') || /\bct-piece-b/.test(cls) || /\bb[pnbrqk]\b/.test(cls);
+              if (!isW && !isB) return;
+              let sym = null;
+              for (const k of ['queen','rook','bishop','knight','pawn','king']) {
+                if (cls.includes(k)) { sym = roleMap[k]; break; }
+              }
+              if (!sym) {
+                const m = cls.match(/\b[wb]([pnbrqk])\b/);
+                if (m) sym = m[1];
+              }
+              if (!sym) return;
+              const pr = p.getBoundingClientRect();
+              const col = Math.floor(((pr.left + pr.width / 2) - rect.left) / sqW);
+              const row = Math.floor(((pr.top + pr.height / 2) - rect.top) / sqH);
+              if (col < 0 || col > 7 || row < 0 || row > 7) return;
+              const file = orientation === 'w' ? col : 7 - col;
+              const rank = orientation === 'w' ? 7 - row : row;
+              const ch = isW ? sym.toUpperCase() : sym.toLowerCase();
+              grid[rank][file] = ch;
+              if (ch === 'K') hasWK = true;
+              if (ch === 'k') hasBK = true;
+              count++;
+            });
+            return (count >= 2 && hasWK && hasBK) ? grid : null;
           }
 
           function parseChessComBoard(boardEl) {
@@ -418,7 +548,7 @@ object AcasWebBridgeScripts {
               if (fromDiff) return fromDiff;
             }
 
-            const activeClock = document.querySelector('.clock-player-turn, .rclock-turn');
+            const activeClock = document.querySelector('.clock-player-turn, .rclock-turn, .rclock.running');
             if (activeClock) {
               const cls = activeClock.className || '';
               if (cls.includes('clock-white') || cls.includes('rclock-white')) return 'w';
@@ -426,7 +556,7 @@ object AcasWebBridgeScripts {
             }
 
             const moveNodes = document.querySelectorAll(
-              'wc-simple-move-list .main-line-ply, vertical-move-list .node, .move-list .node, l4x kwdb, .tview2 move'
+              'wc-simple-move-list .main-line-ply, vertical-move-list .node, .move-list .node, l4x kwdb, .tview2 move, .ct-move-list .ct-move'
             );
             if (moveNodes.length > 0) {
               return (moveNodes.length % 2 === 0) ? 'w' : 'b';
@@ -545,12 +675,81 @@ object AcasWebBridgeScripts {
                 });
               }
 
+              if (Array.isArray(data.bookArrows)) {
+                data.bookArrows.forEach(ba => {
+                  const a = sqToCenter(ba.from, orient);
+                  const b = sqToCenter(ba.to, orient);
+                  if (!a || !b) return;
+                  if (data.onlySuggestPiece) {
+                    const ring = document.createElementNS(ns, 'circle');
+                    ring.setAttribute('cx', a.x.toFixed(1));
+                    ring.setAttribute('cy', a.y.toFixed(1));
+                    ring.setAttribute('r', '42');
+                    ring.setAttribute('fill', 'none');
+                    ring.setAttribute('stroke', ba.color || 'rgba(255,255,255,0.88)');
+                    ring.setAttribute('stroke-width', '6');
+                    ring.setAttribute('stroke-dasharray', '10 6');
+                    frag.appendChild(ring);
+                    return;
+                  }
+                  const d = buildAcasStraightArrowPath(a, b, ba.width || 16, 36, 26);
+                  if (!d) return;
+                  const path = document.createElementNS(ns, 'path');
+                  path.setAttribute('d', d);
+                  path.setAttribute('fill', ba.color || 'rgba(255,255,255,0.88)');
+                  path.setAttribute('stroke', 'rgba(15,23,42,0.72)');
+                  path.setAttribute('stroke-width', '2.5');
+                  path.setAttribute('stroke-linejoin', 'round');
+                  frag.appendChild(path);
+                  if (data.showBadges && ba.badge) {
+                    const pill = document.createElementNS(ns, 'rect');
+                    const lbl = String(ba.badge);
+                    const pw = Math.max(30, lbl.length * 9 + 12);
+                    const px = Math.min(796 - pw / 2, Math.max(4 + pw / 2, b.x - 24));
+                    const py = Math.min(784, Math.max(16, b.y + 26));
+                    pill.setAttribute('x', (px - pw / 2).toFixed(1));
+                    pill.setAttribute('y', (py - 11).toFixed(1));
+                    pill.setAttribute('width', pw);
+                    pill.setAttribute('height', '22');
+                    pill.setAttribute('rx', '11');
+                    pill.setAttribute('fill', 'rgba(255,255,255,0.95)');
+                    pill.setAttribute('stroke', 'rgba(15,23,42,0.75)');
+                    pill.setAttribute('stroke-width', '1.8');
+                    frag.appendChild(pill);
+                    const bt = document.createElementNS(ns, 'text');
+                    bt.setAttribute('x', px.toFixed(1));
+                    bt.setAttribute('y', (py + 4).toFixed(1));
+                    bt.setAttribute('text-anchor', 'middle');
+                    bt.setAttribute('font-size', '12');
+                    bt.setAttribute('font-weight', '800');
+                    bt.setAttribute('fill', '#0F172A');
+                    bt.textContent = lbl;
+                    frag.appendChild(bt);
+                  }
+                });
+              }
+
               const badgeCountBySquare = {};
               if (Array.isArray(data.arrows)) {
                 data.arrows.forEach((arr, idx) => {
                   const a = sqToCenter(arr.from, orient);
                   const b = sqToCenter(arr.to, orient);
                   if (!a || !b) return;
+
+                  if (data.onlySuggestPiece) {
+                    const ring = document.createElementNS(ns, 'rect');
+                    ring.setAttribute('x', a.col * 100 + 5);
+                    ring.setAttribute('y', a.row * 100 + 5);
+                    ring.setAttribute('width', '90');
+                    ring.setAttribute('height', '90');
+                    ring.setAttribute('rx', '16');
+                    ring.setAttribute('fill', arr.tailColor || arr.color);
+                    ring.setAttribute('fill-opacity', '0.26');
+                    ring.setAttribute('stroke', arr.color);
+                    ring.setAttribute('stroke-width', '7');
+                    frag.appendChild(ring);
+                    return;
+                  }
 
                   if (data.renderAsSquare || data.arrowStyle === 'colored_squares') {
                     const rFrom = document.createElementNS(ns, 'rect');
@@ -742,6 +941,58 @@ object AcasWebBridgeScripts {
                   }
                 });
               }
+
+              if (Array.isArray(data.hangingMarkers)) {
+                data.hangingMarkers.forEach(hm => {
+                  const pt = sqToCenter(hm.sq, orient);
+                  if (!pt) return;
+                  const cx = pt.col * 100 + 18;
+                  const cy = pt.row * 100 + 18;
+                  const c = document.createElementNS(ns, 'circle');
+                  c.setAttribute('cx', cx);
+                  c.setAttribute('cy', cy);
+                  c.setAttribute('r', '14');
+                  c.setAttribute('fill', hm.color || '#EF4444');
+                  c.setAttribute('stroke', '#FFFFFF');
+                  c.setAttribute('stroke-width', '2.5');
+                  frag.appendChild(c);
+                  const txt = document.createElementNS(ns, 'text');
+                  txt.setAttribute('x', cx);
+                  txt.setAttribute('y', cy + 5);
+                  txt.setAttribute('text-anchor', 'middle');
+                  txt.setAttribute('font-size', '16');
+                  txt.setAttribute('font-weight', '900');
+                  txt.setAttribute('fill', '#FFFFFF');
+                  txt.textContent = hm.label || '!';
+                  frag.appendChild(txt);
+                });
+              }
+
+              if (data.moveFeedback && data.moveFeedback.sq) {
+                const pt = sqToCenter(data.moveFeedback.sq, orient);
+                if (pt) {
+                  const cx = pt.col * 100 + 82;
+                  const cy = pt.row * 100 + 18;
+                  const c = document.createElementNS(ns, 'circle');
+                  c.setAttribute('cx', cx);
+                  c.setAttribute('cy', cy);
+                  c.setAttribute('r', '16');
+                  c.setAttribute('fill', data.moveFeedback.color || '#22C55E');
+                  c.setAttribute('stroke', '#FFFFFF');
+                  c.setAttribute('stroke-width', '2.6');
+                  frag.appendChild(c);
+                  const txt = document.createElementNS(ns, 'text');
+                  txt.setAttribute('x', cx);
+                  txt.setAttribute('y', cy + 5);
+                  txt.setAttribute('text-anchor', 'middle');
+                  txt.setAttribute('font-size', '14');
+                  txt.setAttribute('font-weight', '900');
+                  txt.setAttribute('fill', '#FFFFFF');
+                  txt.textContent = data.moveFeedback.symbol || '✓';
+                  frag.appendChild(txt);
+                }
+              }
+
               if (hasDefs) svg.appendChild(defs);
               svg.appendChild(frag);
             } catch (e) {}
@@ -829,7 +1080,14 @@ object AcasWebBridgeScripts {
             attachBoardObserver(boardEl);
             ensureSvgOverlay(boardEl);
             const orientation = detectOrientation(boardEl);
-            const grid = parseChessComBoard(boardEl) || parseChessgroundBoard(boardEl, orientation);
+            const playerColor = detectPlayerColor(boardEl, orientation);
+            if (playerColor !== lastReportedPlayerColor) {
+              lastReportedPlayerColor = playerColor;
+              if (window.AcasCommLink && typeof window.AcasCommLink.onPlayerColor === 'function') {
+                window.AcasCommLink.onPlayerColor(playerColor);
+              }
+            }
+            const grid = parseChessComBoard(boardEl) || parseChessTempoBoard(boardEl, orientation) || parseChessgroundBoard(boardEl, orientation);
             if (!grid) {
               if (window.AcasCommLink) {
                 window.AcasCommLink.onBoardStatus(true, location.hostname || '', orientation);
@@ -854,12 +1112,14 @@ object AcasWebBridgeScripts {
               : '-';
             const fullFen = boardPart + ' ' + stm + ' ' + castling + ' ' + epSq + ' 0 1';
 
+            const boardChanged = boardPart !== lastBoardPart;
             if (fullFen !== lastFenSent || orientation !== lastOrientation) {
               lastFenSent = fullFen;
               lastBoardPart = boardPart;
               lastGrid = grid;
               lastOrientation = orientation;
-              if (boardPart === 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR') {
+              // Never wipe recorded moves simply because the user flipped board orientation
+              if (boardChanged && boardPart === 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR') {
                 lastFinishedSignature = '';
                 recordedSanMoves = [];
               }
@@ -982,6 +1242,7 @@ object AcasWebBridgeScripts {
         showPremoveArrow: Boolean = true,
         showOpponentMoveGuess: Boolean = true,
         renderMoveAsSquare: Boolean = false,
+        onlySuggestPiece: Boolean = false,
         showArrowEvalLabels: Boolean = true,
         arrowPaletteId: String,
         arrowStyleId: String = "acas_gradient",
@@ -989,7 +1250,11 @@ object AcasWebBridgeScripts {
         arrowThicknessScale: Float = 1.0f,
         maxPvArrows: Int = 2,
         curvedKnightArrows: Boolean = true,
-        showArrowRankBadges: Boolean = true
+        showArrowRankBadges: Boolean = true,
+        bookMoves: List<BookMoveEntry> = emptyList(),
+        bookArrowOpacity: Float = 0.88f,
+        hangingMarkers: List<HangingPieceMarker> = emptyList(),
+        liveMoveFeedback: LiveMoveFeedback? = null
     ): String {
         val palette = AcasArrowPalettes.firstOrNull { it.id == arrowPaletteId } ?: AcasArrowPalettes.first()
         val root = JSONObject()
@@ -998,6 +1263,7 @@ object AcasWebBridgeScripts {
         root.put("orientation", if (orientationWhite) "w" else "b")
         root.put("arrowStyle", arrowStyleId)
         root.put("renderAsSquare", renderMoveAsSquare)
+        root.put("onlySuggestPiece", onlySuggestPiece)
         root.put("curvedKnight", curvedKnightArrows)
         root.put("showBadges", showArrowRankBadges || showArrowEvalLabels)
         if (!expectedFen.isNullOrBlank()) {
@@ -1099,6 +1365,64 @@ object AcasWebBridgeScripts {
             }
         }
         root.put("heatmap", heatArr)
+
+        val bookArr = JSONArray()
+        if (!ghostMode && bookMoves.isNotEmpty()) {
+            val clampedBookAlpha = bookArrowOpacity.coerceIn(0.25f, 1.0f)
+            bookMoves.take(3).asReversed().forEachIndexed { revIdx, bm ->
+                if (bm.uci.length >= 4 && bm.uci[1] != '@') {
+                    val isTop = revIdx == (bookMoves.take(3).size - 1)
+                    val a = String.format(Locale.US, "%.2f", if (isTop) clampedBookAlpha else clampedBookAlpha * 0.72f)
+                    val obj = JSONObject()
+                    obj.put("from", bm.uci.substring(0, 2))
+                    obj.put("to", bm.uci.substring(2, 4))
+                    obj.put("color", "rgba(255,255,255,$a)")
+                    obj.put("width", if (isTop) 18 else 13)
+                    obj.put("badge", bm.badgeText)
+                    bookArr.put(obj)
+                }
+            }
+        }
+        root.put("bookArrows", bookArr)
+
+        val hangArr = JSONArray()
+        if (!ghostMode && hangingMarkers.isNotEmpty()) {
+            hangingMarkers.forEach { hm ->
+                val obj = JSONObject()
+                obj.put("sq", hm.square.algebraic)
+                obj.put("label", hm.label)
+                obj.put(
+                    "color",
+                    when (hm.state) {
+                        PieceSafetyState.HANGING_FRIENDLY -> "#EF4444"
+                        PieceSafetyState.HANGING_ENEMY -> "#F59E0B"
+                        PieceSafetyState.WINNING_CAPTURE -> "#10B981"
+                    }
+                )
+                hangArr.put(obj)
+            }
+        }
+        root.put("hangingMarkers", hangArr)
+
+        if (!ghostMode && liveMoveFeedback != null) {
+            val fb = JSONObject()
+            fb.put("sq", liveMoveFeedback.targetSquare.algebraic)
+            val (sym, col) = when (liveMoveFeedback.quality) {
+                MoveQuality.BRILLIANT -> "!!" to "#1BADA6"
+                MoveQuality.GREAT -> "!" to "#5C8BB0"
+                MoveQuality.BEST -> "★" to "#81B64C"
+                MoveQuality.EXCELLENT -> "✓" to "#96BC4B"
+                MoveQuality.GOOD -> "○" to "#96AF8B"
+                MoveQuality.BOOK -> "B" to "#A88865"
+                MoveQuality.INACCURACY -> "?!" to "#F7C631"
+                MoveQuality.MISTAKE -> "?" to "#E58F2A"
+                MoveQuality.MISS -> "×" to "#FF7769"
+                MoveQuality.BLUNDER -> "??" to "#CA3431"
+            }
+            fb.put("symbol", sym)
+            fb.put("color", col)
+            root.put("moveFeedback", fb)
+        }
 
         val escaped = JSONObject.quote(root.toString())
         return "if(window.__ACAS_RENDER__){window.__ACAS_RENDER__($escaped);}"

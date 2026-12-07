@@ -937,7 +937,7 @@ private fun GameReviewSummaryOverview(
                         val whiteLoss = GameReviewAnalyzer.averageCentipawnLoss(reviewState.reviewedMoves, PieceColor.WHITE)
                         val blackLoss = GameReviewAnalyzer.averageCentipawnLoss(reviewState.reviewedMoves, PieceColor.BLACK)
                         fun loss(value: Double?) = value?.let { String.format(Locale.US, "%.0f cp", it) } ?: "—"
-                        Text("Engine: $source · completed depth $depth · no depth cap, up to 15 seconds per position. A single line prioritizes search depth; second-best-gap based Great labels are unavailable. " +
+                        Text("Engine: $source · completed depth $depth · ${reviewState.speedPreset.label} (${reviewState.speedPreset.detail}), no depth cap. Two principal variations are requested; gap-based Great labels require both lines to complete at a comparable depth. " +
                             "Local accuracy uses a Lichess-inspired win-chance and weighted/harmonic formula; book moves count. " +
                             "Move labels are local approximations. Chess.com uses a different private model and may use a different engine or depth. " +
                             "Game rating is not supplied by the public API and is not inferred from accuracy.",

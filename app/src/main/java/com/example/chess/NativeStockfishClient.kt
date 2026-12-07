@@ -78,7 +78,14 @@ internal class NativeStockfishClient(private val context: Context?) {
                 val legal = ChessBoardEngine.generateLegalMoves(pos)
                 if (legal.isEmpty() || cancelled.get()) return@execute
                 val lite = StockfishProfiles.isLite(profile)
-                if (session?.lite != lite) { session?.shutdown(); session = null }
+                val sanitizedCustom = profile.customUciOptions.entries.mapNotNull { (k, v) ->
+                    UciSearchSettings.sanitizeCustomOption(k, v)
+                }.toMap()
+                // UCI has no general way to restore a removed option to its default.
+                // Recreate the engine so options cannot leak into another profile or review.
+                if (session?.lite != lite || session?.requiresCustomReset(sanitizedCustom.keys) == true) {
+                    session?.shutdown(); session = null
+                }
                 var current = session
                 if (current == null || !current.isAlive()) {
                     current?.shutdown()
@@ -97,7 +104,7 @@ internal class NativeStockfishClient(private val context: Context?) {
                 val limitStrength = profile.limitStrength
                 val uciElo = profile.uciElo.coerceIn(1320, 3190)
                 val chess960 = pos.variant == ChessVariant.CHESS960
-                if (engine.applyOptionsIfChanged(threads, hashMb, multiPv, skill, limitStrength, uciElo, chess960)) {
+                if (engine.applyOptionsIfChanged(threads, hashMb, multiPv, skill, limitStrength, uciElo, chess960, sanitizedCustom)) {
                     engine.send("isready")
                     engine.await("readyok", 90_000)
                 }
@@ -117,7 +124,7 @@ internal class NativeStockfishClient(private val context: Context?) {
                 synchronized(active) {
                     if (cancelled.get()) return@execute
                     active.set(engine)
-                    engine.send(UciSearchSettings.goCommand(profile.depth, profile.moveTimeMs))
+                    engine.send(UciSearchSettings.goCommand(profile.depth, profile.moveTimeMs, profile.searchNodes))
                 }
                 val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(40)
                 while (System.nanoTime() < deadline) {
@@ -176,6 +183,11 @@ internal class NativeStockfishClient(private val context: Context?) {
         private var lastLimitStrength: Boolean? = null
         private var lastElo = -1
         private var lastChess960: Boolean? = null
+        private var lastCustomOptions: Map<String, String> = emptyMap()
+
+        fun requiresCustomReset(nextKeys: Set<String>): Boolean = lastCustomOptions.keys.any { old ->
+            nextKeys.none { it.equals(old, ignoreCase = true) }
+        }
 
         fun applyOptionsIfChanged(
             threads: Int,
@@ -184,7 +196,8 @@ internal class NativeStockfishClient(private val context: Context?) {
             skill: Int,
             limitStrength: Boolean,
             uciElo: Int,
-            chess960: Boolean
+            chess960: Boolean,
+            customOptions: Map<String, String> = emptyMap()
         ): Boolean {
             var changed = false
             if (threads != lastThreads) { send("setoption name Threads value $threads"); lastThreads = threads; changed = true }
@@ -194,6 +207,15 @@ internal class NativeStockfishClient(private val context: Context?) {
             if (limitStrength != lastLimitStrength) { send("setoption name UCI_LimitStrength value $limitStrength"); lastLimitStrength = limitStrength; changed = true }
             if (limitStrength && uciElo != lastElo) { send("setoption name UCI_Elo value $uciElo"); lastElo = uciElo; changed = true }
             if (chess960 != lastChess960) { send("setoption name UCI_Chess960 value $chess960"); lastChess960 = chess960; changed = true }
+            if (customOptions != lastCustomOptions) {
+                customOptions.forEach { (k, v) ->
+                    if (lastCustomOptions[k] != v) {
+                        send("setoption name $k value $v")
+                        changed = true
+                    }
+                }
+                lastCustomOptions = customOptions
+            }
             return changed
         }
         fun start(network: File?) {

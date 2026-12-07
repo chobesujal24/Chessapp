@@ -102,14 +102,19 @@ fun OnboardingScreen(
                 ) {
                     Surface(
                         shape = RoundedCornerShape(16.dp),
+                        color = androidx.compose.ui.graphics.Color.White,
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.dp,
+                            if (palette.isDark) palette.outlineSubtle else androidx.compose.ui.graphics.Color(0x180F172A)
+                        ),
                         shadowElevation = if (palette.isDark) 0.dp else 3.dp,
                         modifier = Modifier.size(48.dp)
                     ) {
                         Image(
-                            painter = painterResource(id = R.drawable.ic_acas_logo_1796383616155),
+                            painter = painterResource(id = R.drawable.ic_acas_brand_mark),
                             contentDescription = "Acas App Logo",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize().padding(5.dp)
                         )
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {

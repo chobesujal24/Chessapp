@@ -21,7 +21,7 @@ This address redirects to the latest published GitHub Release. The repository mu
 
 The workflow assigns `versionCode = 1 + GitHub Actions run number` and `versionName = 1.0.<versionCode>`. If the installed APK already has a version code greater than or equal to the first generated code, set the repository Actions **variable** `RELEASE_VERSION_CODE_OFFSET` to at least the installed version code before running the workflow. Keep that offset fixed afterwards; decreasing it can prevent upgrades. The workflow checks that a new code is greater than the code in the latest release's manifest, but cannot inspect the version installed on your phone. A re-run of an already published run will not produce a new version; start a new workflow run instead.
 
-Each release contains `app-release.apk` and `manifest.json`. The manifest is generated from the APK's Gradle output metadata and actual bytes; the changelog uses the latest commit subject. The APK URL is tied to that release's unique tag. Publication starts as a draft, and the release becomes latest only after both assets are uploaded. If publication fails after creating the draft, inspect or delete the incomplete draft and start a new workflow run. If an existing latest release lacks `manifest.json`, the workflow stops for manual review instead of guessing its version.
+Each release contains `app-release.apk` and `manifest.json`. The manifest is generated from the APK's Gradle output metadata and actual bytes; the changelog uses `release-notes.txt` when present (otherwise it is empty). The APK URL is tied to that release's unique tag. Publication starts as a draft, and the release becomes latest only after both assets are uploaded. If publication fails after creating the draft, inspect or delete the incomplete draft and start a new workflow run. If an existing latest release lacks `manifest.json`, the workflow stops for manual review instead of guessing its version.
 
 ## Updating the phone
 
@@ -43,6 +43,18 @@ One option is [PocketPal AI](https://github.com/a-ghorbani/pocketpal-ai/blob/v1.
 
 The optional Android system Text-to-Speech fallback can also use an independently installed system engine such as [SherpaTTS](https://github.com/woheller69/ttsengine). The embedded neural runtime instead requires a complete Sherpa archive containing the model, tokens and espeak data; a lone ONNX file is insufficient. Neural pitch selection is not supported. Check model licenses and the third-party notices before distribution.
 
+
+### Local debug signing
+
+On a fresh clone, create the development-only debug key expected by the build:
+
+```sh
+keytool -genkeypair -keystore debug.keystore -storepass android -keypass android \
+  -alias androiddebugkey -dname "CN=Android Debug,O=Android,C=US" \
+  -keyalg RSA -keysize 2048 -validity 10000
+```
+
+This key is ignored by Git and cannot upgrade an installation signed with a different key.
 
 ### Building the native runtimes
 
@@ -79,7 +91,27 @@ Maia 3's original [ONNX model](https://github.com/Psyyke/A.C.A.S/blob/95c0d0014d
 
 For Maia 3, train on your own games, a preferred opening, pawn-square goals, or one of 18 curated personality presets with 20 editable trait weights. Full-transformer training requires WebGPU; the adapter can use CPU or WebGPU. Import PGN, supported site JSON or checked reusable data; choose validation split, seed, epochs and other training controls. Export prepared data, models and reports using Android's file picker, or import a compatible model. For original Maia, the game-based trainer fine-tunes the last policy convolution and exports Lc0 weights; it requires positions with eight history frames. Models and games are otherwise local. Held-out move matching is not a playing-strength rating. Training can consume substantial memory and time; keep the screen open.
 
-This remains an **experimental, incomplete upstream port**. Maia 2, Fusion, other upstream engine settings, original Maia custom goals beyond imitation, and some upstream data and report controls are not implemented. Android x86_64 emulator tests passed for Maia 3 base inference and a small CPU-adapter training run, including saving and using the trained model for a legal prediction. Original Maia inference and training, full-transformer WebGPU training, real game-service connections, and physical ARM/lifecycle behavior still need compatible-device validation. The separate style-profile editor is heuristic, not neural training.
+This remains an **experimental, incomplete upstream port**. Maia 2, other upstream engine settings, original Maia custom goals beyond imitation, and some upstream data and report controls are not implemented. Android x86_64 emulator tests passed for Maia 3 base inference and a small CPU-adapter training run, including saving and using the trained model for a legal prediction. Original Maia inference and training, full-transformer WebGPU training, real game-service connections, and physical ARM/lifecycle behavior still need compatible-device validation. The separate style-profile editor is heuristic, not neural training.
+
+### Review and overlay limitations
+
+Game Review supports Standard and Chess960 games. Its presets are time budgets,
+not guarantees of search depth. Fusion uses available local Stockfish candidates;
+a cloud, external or Kotlin fallback is not blended. The visual editor currently
+creates Standard positions. Lichess review sync fetches the latest 25 completed
+games; use PGN import for older games. Offline Maia requires a selected compatible
+model and supported runtime.
+
+Opening-book imports accept Standard Polyglot `.bin` and annotated `.epd` files
+up to 32 MiB; EPD is limited to 100,000 positions and 400,000 moves. EPD ordering
+is not a statistical win rate or move probability.
+Hanging-piece markers are geometric heuristics, not proof of a winning capture.
+Moves on Demand applies to Studio; live board selection is not yet wired. Additional
+live sites and player-color detection are experimental and may stop working when a
+site changes its board markup. Coach move hiding redacts known notation in answers
+and suppresses automatic spoken commentary, but cannot guarantee that a model will
+never describe a move in words. Other board and engine panels are separate from
+that chat setting. Use assistance only where service rules permit it.
 
 ### Board evaluation, arrows, and sound
 
@@ -87,10 +119,11 @@ AI Lab's enabled sources supply arrow analysis in this order: raw UCI WebSocket,
 Lichess cloud cache, local Stockfish, then local Kotlin search. The evaluation
 bar separately uses full-strength Stockfish 19 Full, one line and no depth cap,
 with a 2-second search budget. Game Review and its variation/retry analysis use
-Stockfish 19 Full independently of AI Lab, one line, no depth cap and a
-15-second budget per position. Actual completed depths depend on the device and
-position; the budget is not a guarantee of a particular or maximum depth.
-Reviews of long games can take tens of minutes; the single-line search cannot assign Great labels that require a second-best gap. Review reports an error rather than
+Stockfish 19 Full independently of AI Lab, with Fast (0.4 s), Balanced (1.5 s),
+Thorough (5 s), and Deep (15 s) per-position budgets and two requested lines.
+Actual completed depths depend on the device and position; the budget is not a
+guarantee of a particular or maximum depth. Great labels based on the gap need
+both lines to complete at a comparable depth. Review reports an error rather than
 silently treating a Kotlin fallback as Stockfish. The bar is unavailable for
 variants other than standard chess and Chess960 or if Full fails. AI Lab's
 selected source supplies arrow analysis; Studio and Live coach hints and Studio

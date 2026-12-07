@@ -51,7 +51,11 @@ data class CoachMessage(
     val runtimeSource: String,
     val payloadJson: String? = null,
     val isUserQuery: Boolean = false,
-    val suggestedTools: List<CoachToolAction> = emptyList()
+    val suggestedTools: List<CoachToolAction> = emptyList(),
+    val highlightedSquares: List<String> = emptyList(),
+    val concepts: List<String> = emptyList(),
+    val factCheckWarning: String? = null,
+    val movesHidden: Boolean = false
 )
 
 data class CoachStreamChunk(
@@ -229,7 +233,7 @@ class Lfm3ChessCoach {
                 val motifReadable = formatMotifs(payload.tacticalMotifs)
                 val pvStr = payload.pvLineSpoken.take(3).joinToString(", then ")
                 val evalDelta = payload.evalAfterCp - payload.evalBeforeCp
-                val swing = if (evalDelta >= 0) "+${"%.2f".format(evalDelta / 100.0)}" else "%.2f".format(evalDelta / 100.0)
+                val swing = if (evalDelta >= 0) "+${"%.2f".format(java.util.Locale.US, evalDelta / 100.0)}" else "%.2f".format(java.util.Locale.US, evalDelta / 100.0)
                 "${prefix}${payload.bestMoveSpoken} works because of $motifReadable (eval shift $swing). Main continuation: $pvStr." to
                     listOf(CoachToolAction.EXPLAIN_PV, CoachToolAction.HIGHLIGHT_BEST_ARROW)
             }
@@ -251,7 +255,7 @@ class Lfm3ChessCoach {
         val best = payload.bestMoveSpoken.ifBlank { payload.bestMoveSan }
         val maia = payload.maiaHumanPrediction
         val threat = payload.opponentThreat
-        val evalPawns = "%.1f".format(payload.evalAfterCp / 100.0)
+        val evalPawns = "%.1f".format(java.util.Locale.US, payload.evalAfterCp / 100.0)
 
         val sentence1 = when (persona.id) {
             "coach_danny" -> when (payload.moveQuality) {

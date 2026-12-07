@@ -600,7 +600,8 @@ object GameReviewAnalyzer {
         reviewedMove: ReviewedMove,
         attemptedMove: ChessMove,
         variant: ChessVariant,
-        coordinator: MultiEngineCoordinator
+        coordinator: MultiEngineCoordinator,
+        preset: GameReviewSpeedPreset = GameReviewSpeedPreset.BALANCED
     ): RetryFeedback = withContext(Dispatchers.Default) {
         val posBefore = ChessBoardEngine.fromFen(reviewedMove.fenBefore, variant)
         val san = ChessBoardEngine.moveToSan(posBefore, attemptedMove)
@@ -621,7 +622,7 @@ object GameReviewAnalyzer {
         }
 
         val posAfter = ChessBoardEngine.applyMoveUnchecked(posBefore, attemptedMove)
-        val evalAfter = evaluateReviewPosition(posAfter, coordinator)
+        val evalAfter = evaluateReviewPosition(posAfter, coordinator, preset = preset)
         val winAfterWhite = winProbabilityWhite(evalAfter.scoreCpWhite, evalAfter.mateIn)
         val isWhite = reviewedMove.mover == PieceColor.WHITE
         val winBeforeMover = if (isWhite) reviewedMove.winPctBeforeWhite else 100.0 - reviewedMove.winPctBeforeWhite

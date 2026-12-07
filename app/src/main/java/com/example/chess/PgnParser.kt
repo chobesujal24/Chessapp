@@ -68,7 +68,7 @@ object PgnParser {
         val startFen = headers["FEN"]?.takeIf { it.isNotBlank() }
         if (strict && variant == ChessVariant.CHESS960 && startFen == null) return null
         val startPos = if (startFen != null) {
-            if (strict) FenValidation.parse(startFen, variant) ?: return null
+            if (strict) FenValidation.parsePlayable(startFen, variant) ?: return null
             else ChessBoardEngine.fromFen(startFen, variant)
         } else {
             ChessBoardEngine.initialPosition(variant)
@@ -78,6 +78,7 @@ object PgnParser {
         val moveTextRaw = headerRegex.replace(cleaned, " ")
         val moveTokens = tokenizeMoveText(moveTextRaw)
 
+        if (strict && headers["Result"] != null && headers["Result"] !in resultTokens) return null
         var detectedResult = headers["Result"]?.takeIf { it.isNotBlank() } ?: "*"
         val plies = mutableListOf<ParsedPly>()
         val positions = mutableListOf(startPos)
@@ -86,6 +87,7 @@ object PgnParser {
         for ((tokenIndex, token) in moveTokens.withIndex()) {
             if (token in resultTokens) {
                 if (strict && tokenIndex != moveTokens.lastIndex) return null
+                if (strict && headers["Result"] != null && headers["Result"] != token) return null
                 if (detectedResult == "*") detectedResult = token
                 break
             }

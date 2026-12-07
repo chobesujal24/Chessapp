@@ -37,7 +37,6 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -222,7 +221,7 @@ fun AdvancedSettingsHub(
             }
 
             NeumorphicSliderRow(
-                label = "Max Predict Tokens",
+                label = "Max Predict Tokens (local and custom API cap: 1024)",
                 valueText = "${llm.maxPredictTokens} tok",
                 value = llm.maxPredictTokens.toFloat(),
                 range = 128f..2048f,
@@ -246,75 +245,16 @@ fun AdvancedSettingsHub(
             onToggle = { openHardwareCard = !openHardwareCard },
             testTag = "adv_card_llm_hardware"
         ) {
-            val ramMb = llm.estimatedRamMb()
-            val ramFrac = (ramMb / 3072f).coerceIn(0.12f, 1f)
-            val ramColor = when {
-                ramMb >= 2300 -> theme.danger
-                ramMb >= 1650 -> theme.tertiary
-                else -> theme.accentBright
-            }
-
-            NeumorphicWell(
-                modifier = Modifier.fillMaxWidth(),
-                cornerRadius = 14.dp,
-                contentPadding = PaddingValues(10.dp)
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Estimated LFM3-1.7B RAM Footprint", style = MaterialTheme.typography.labelSmall, color = theme.textSecondary)
-                        Text("~${ramMb} MB", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, color = ramColor)
-                    }
-                    LinearProgressIndicator(
-                        progress = { ramFrac },
-                        color = ramColor,
-                        trackColor = theme.surfaceHigh,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(6.dp)
-                            .clip(CircleShape)
-                    )
-                }
-            }
-
-            Text("Compute Acceleration Backend", style = MaterialTheme.typography.labelMedium, color = theme.textSecondary)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                listOf("CPU", "GPU", "VULKAN", "NNAPI").forEach { backend ->
-                    NeumorphicPill(
-                        label = backend,
-                        selected = llm.hardwareBackend.equals(backend, ignoreCase = true),
-                        accent = theme.secondary,
-                        onClick = { viewModel.updateLlmAdvancedConfig(llm.copy(hardwareBackend = backend)) }
-                    )
-                }
-            }
+            Text("CPU-only on supported 64-bit devices. Memory use depends on the selected model and device.",
+                style = MaterialTheme.typography.bodySmall, color = theme.textSecondary)
 
             NeumorphicSliderRow(
                 label = "CPU Threads",
-                valueText = "${llm.threads}",
-                value = llm.threads.toFloat(),
-                range = 1f..12f,
-                steps = 10,
+                valueText = "${llm.threads.coerceIn(1, 8)}",
+                value = llm.threads.coerceIn(1, 8).toFloat(),
+                range = 1f..8f,
+                steps = 6,
                 onValueChange = { viewModel.updateLlmAdvancedConfig(llm.copy(threads = it.roundToInt())) }
-            )
-            NeumorphicSliderRow(
-                label = "GPU Offload Layers",
-                valueText = "${llm.gpuLayers}",
-                value = llm.gpuLayers.toFloat(),
-                range = 0f..40f,
-                steps = 19,
-                onValueChange = { viewModel.updateLlmAdvancedConfig(llm.copy(gpuLayers = it.roundToInt())) }
             )
             NeumorphicSliderRow(
                 label = "Context Window (n_ctx)",
@@ -327,46 +267,6 @@ fun AdvancedSettingsHub(
                     viewModel.updateLlmAdvancedConfig(llm.copy(contextSize = snapped))
                 }
             )
-            NeumorphicSliderRow(
-                label = "Prompt Batch Size (n_batch)",
-                valueText = "${llm.batchSize}",
-                value = llm.batchSize.toFloat(),
-                range = 64f..1024f,
-                steps = 14,
-                onValueChange = {
-                    val snapped = ((it / 64f).roundToInt() * 64).coerceIn(64, 1024)
-                    viewModel.updateLlmAdvancedConfig(llm.copy(batchSize = snapped))
-                }
-            )
-
-            Text("KV Cache Quantization", style = MaterialTheme.typography.labelMedium, color = theme.textSecondary)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                listOf("Q8_0", "Q4_0", "F16").forEach { q ->
-                    NeumorphicPill(
-                        label = q,
-                        selected = llm.kvCacheQuant.equals(q, ignoreCase = true),
-                        accent = theme.accentBright,
-                        onClick = { viewModel.updateLlmAdvancedConfig(llm.copy(kvCacheQuant = q)) },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-            }
-
-            HubToggleRow(
-                title = "Memory-Map Weights (mmap)",
-                subtitle = "Zero-copy fast load & lower cold-start memory",
-                checked = llm.useMmap,
-                onCheckedChange = { viewModel.updateLlmAdvancedConfig(llm.copy(useMmap = it)) }
-            )
-            HubToggleRow(
-                title = "Lock Weights in RAM (mlock)",
-                subtitle = "Prevents OS swap eviction on high-RAM phones",
-                checked = llm.useMlock,
-                onCheckedChange = { viewModel.updateLlmAdvancedConfig(llm.copy(useMlock = it)) }
-            )
         }
 
         // -----------------------------------------------------------------
@@ -374,7 +274,7 @@ fun AdvancedSettingsHub(
         // -----------------------------------------------------------------
         CollapsibleHubCard(
             title = "LLM Sampling & Prompting",
-            subtitle = "Temp ${"%.2f".format(llm.temperature)} • Top-P ${"%.2f".format(llm.topP)} • Top-K ${llm.topK}",
+            subtitle = "Temperature and top-p apply to local GGUF and custom API; top-k is Gemini only",
             icon = Icons.Filled.Tune,
             accent = theme.tertiary,
             expanded = openSamplingCard,
@@ -383,7 +283,7 @@ fun AdvancedSettingsHub(
         ) {
             NeumorphicSliderRow(
                 label = "Temperature",
-                valueText = "%.2f".format(llm.temperature),
+                valueText = "%.2f".format(java.util.Locale.US, llm.temperature),
                 value = llm.temperature,
                 range = 0.0f..1.5f,
                 onValueChange = {
@@ -393,7 +293,7 @@ fun AdvancedSettingsHub(
             )
             NeumorphicSliderRow(
                 label = "Top-P (Nucleus)",
-                valueText = "%.2f".format(llm.topP),
+                valueText = "%.2f".format(java.util.Locale.US, llm.topP),
                 value = llm.topP,
                 range = 0.10f..1.0f,
                 onValueChange = {
@@ -402,33 +302,12 @@ fun AdvancedSettingsHub(
                 }
             )
             NeumorphicSliderRow(
-                label = "Top-K",
+                label = "Top-K (Gemini only)",
                 valueText = "${llm.topK}",
                 value = llm.topK.toFloat(),
                 range = 1f..100f,
                 onValueChange = { viewModel.updateLlmAdvancedConfig(llm.copy(topK = it.roundToInt())) }
             )
-            NeumorphicSliderRow(
-                label = "Min-P Filter",
-                valueText = "%.2f".format(llm.minP),
-                value = llm.minP,
-                range = 0.0f..0.50f,
-                onValueChange = {
-                    val v = (it * 20f).roundToInt() / 20f
-                    viewModel.updateLlmAdvancedConfig(llm.copy(minP = v))
-                }
-            )
-            NeumorphicSliderRow(
-                label = "Repeat Penalty",
-                valueText = "%.2f".format(llm.repeatPenalty),
-                value = llm.repeatPenalty,
-                range = 1.0f..1.50f,
-                onValueChange = {
-                    val v = (it * 20f).roundToInt() / 20f
-                    viewModel.updateLlmAdvancedConfig(llm.copy(repeatPenalty = v))
-                }
-            )
-
             Text("Custom System Prompt Addendum", style = MaterialTheme.typography.labelMedium, color = theme.textSecondary)
             GlassTextField(
                 value = llm.customSystemPrompt,
@@ -529,7 +408,7 @@ fun AdvancedSettingsHub(
 
             NeumorphicSliderRow(
                 label = "Speech Rate",
-                valueText = "${"%.2f".format(voice.speechRate)}x",
+                valueText = "${"%.2f".format(java.util.Locale.US, voice.speechRate)}x",
                 value = voice.speechRate,
                 range = 0.60f..1.80f,
                 onValueChange = {
@@ -539,7 +418,7 @@ fun AdvancedSettingsHub(
             )
             NeumorphicSliderRow(
                 label = "Voice Pitch",
-                valueText = "${"%.2f".format(voice.pitch)}x",
+                valueText = "${"%.2f".format(java.util.Locale.US, voice.pitch)}x",
                 value = voice.pitch,
                 range = 0.60f..1.60f,
                 onValueChange = {

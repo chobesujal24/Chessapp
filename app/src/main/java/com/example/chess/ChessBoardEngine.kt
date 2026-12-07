@@ -221,6 +221,10 @@ object ChessBoardEngine {
             return captures.ifEmpty { pseudo }
         }
         return pseudo.filter { move ->
+            // In orthodox king-safety variants checkmate ends play; the king is
+            // never a capturable piece, even when an imported position is invalid.
+            if (pos.variant != ChessVariant.ATOMIC && pos.pieceAt(move.to)?.type == PieceType.KING &&
+                pos.pieceAt(move.to)?.color == pos.sideToMove.opposite() && !move.isCastle) return@filter false
             val next = applyMoveUnchecked(pos, move)
             val movingColor = pos.sideToMove
             if (pos.variant == ChessVariant.ATOMIC) {
@@ -909,7 +913,9 @@ object ChessBoardEngine {
                 if (bOn8) {
                     return GameStatus(GameTermination.VARIANT_WIN, PieceColor.BLACK, "Black wins Racing Kings!", "0-1")
                 }
-                if (wOn8 && side == PieceColor.WHITE) {
+                if (wOn8 && (side == PieceColor.WHITE || generateLegalMoves(pos).none {
+                        pos.pieceAt(it.from)?.type == PieceType.KING && it.to.rank == 7
+                    })) {
                     return GameStatus(GameTermination.VARIANT_WIN, PieceColor.WHITE, "White wins Racing Kings!", "1-0")
                 }
             }
@@ -932,7 +938,8 @@ object ChessBoardEngine {
             }
         }
 
-        if (pos.halfMoveClock >= 100) {
+        // Crazyhouse does not use the 50-move or 75-move rule.
+        if (pos.variant != ChessVariant.CRAZYHOUSE && pos.halfMoveClock >= 100) {
             return GameStatus(GameTermination.FIFTY_MOVE_RULE, null, "Draw by 50-move rule", "1/2-1/2")
         }
 
@@ -988,7 +995,8 @@ object ChessBoardEngine {
         variant: ChessVariant = ChessVariant.STANDARD,
         result: String = "*",
         whiteName: String = "Player",
-        blackName: String = "Opponent"
+        blackName: String = "Opponent",
+        startPosition: ChessPosition? = null
     ): String {
         val sb = StringBuilder()
         sb.appendLine("[Event \"A.C.A.S Mobile Study\"]")
@@ -996,10 +1004,21 @@ object ChessBoardEngine {
         sb.appendLine("[White \"$whiteName\"]")
         sb.appendLine("[Black \"$blackName\"]")
         sb.appendLine("[Result \"$result\"]")
+        val start = startPosition
+        if (start != null && (variant == ChessVariant.CHESS960 ||
+                start.toFen() != initialPosition(variant).toFen())) {
+            sb.appendLine("[SetUp \"1\"]")
+            sb.appendLine("[FEN \"${start.toFen()}\"]")
+        }
         sb.appendLine()
+        var side = start?.sideToMove ?: PieceColor.WHITE
+        var moveNumber = start?.fullMoveNumber ?: 1
         moves.forEachIndexed { idx, rec ->
-            if (idx % 2 == 0) sb.append("${idx / 2 + 1}. ")
+            if (side == PieceColor.WHITE) sb.append("$moveNumber. ")
+            else if (idx == 0) sb.append("$moveNumber... ")
             sb.append(rec.san).append(' ')
+            if (side == PieceColor.BLACK) moveNumber++
+            side = side.opposite()
         }
         sb.append(result)
         return sb.toString().trim()

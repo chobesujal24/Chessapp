@@ -421,7 +421,7 @@ fun ChessComImportSheet(
                         }
                     } else {
                         Text(
-                            "Enter your Lichess handle once. Uses the public Lichess API with no login required.",
+                            "Fetches up to 25 recent completed games via the public Lichess API; no login required. Older games can be imported as PGN.",
                             style = MaterialTheme.typography.bodySmall,
                             color = cs.onSurfaceVariant
                         )

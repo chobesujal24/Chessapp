@@ -27,6 +27,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -231,7 +232,8 @@ private class AcasCommLinkJsBridge(
     private val mainHandler: Handler,
     private val onState: (fen: String, orientation: String, host: String) -> Unit,
     private val onStatus: (detected: Boolean, host: String, orientation: String) -> Unit,
-    private val onFinished: (payloadJson: String) -> Unit
+    private val onFinished: (payloadJson: String) -> Unit,
+    private val onPlayerColorDetected: (color: String) -> Unit
 ) {
     @JavascriptInterface
     fun onBoardState(fen: String, orientation: String, host: String) {
@@ -246,6 +248,11 @@ private class AcasCommLinkJsBridge(
     @JavascriptInterface
     fun onGameFinished(payloadJson: String) {
         mainHandler.post { onFinished(payloadJson) }
+    }
+
+    @JavascriptInterface
+    fun onPlayerColor(color: String) {
+        mainHandler.post { onPlayerColorDetected(color) }
     }
 }
 
@@ -265,6 +272,11 @@ fun LiveArenaScreen(
     val overlaySnap by viewModel.overlayHudSnapshot.collectAsStateWithLifecycle()
     val liveFinishedGame by viewModel.liveFinishedGame.collectAsStateWithLifecycle()
     val neuralMaiaSelection by viewModel.neuralMaiaSelection.collectAsStateWithLifecycle()
+    val assistanceConcealed by viewModel.assistanceConcealed.collectAsStateWithLifecycle()
+    val displayedPlayerWhite = (live.playerColorWhite ?: live.orientationWhite) != settings.reverseSideMode
+    val liveOwnTurnVisible = !settings.onlyCalculateOwnTurn ||
+        live.detectedFen.split(' ').getOrNull(1) == if (displayedPlayerWhite) "w" else "b"
+    val liveHintsVisible = !assistanceConcealed && liveOwnTurnVisible && !settings.onlySuggestPiece
     val cs = MaterialTheme.colorScheme
     val theme = LocalAcasTheme.current
     val persona = viewModel.currentPersona()
@@ -371,13 +383,25 @@ fun LiveArenaScreen(
         live.evaluation,
         live.detectedFen,
         live.orientationWhite,
+        live.playerColorWhite,
         live.boardDetected,
+        live.bookMoves,
+        live.hangingMarkers,
+        live.liveMoveFeedback,
+        assistanceConcealed,
         settings.ghostMode,
         settings.showSquareHeatmap,
         settings.showMaiaArrow,
         settings.showPremoveArrow,
         settings.showOpponentMoveGuess,
         settings.renderMoveAsSquare,
+        settings.onlySuggestPiece,
+        settings.onlyCalculateOwnTurn,
+        settings.reverseSideMode,
+        settings.showHangingPieces,
+        settings.showOpeningBookArrows,
+        settings.bookArrowOpacity,
+        settings.showMoveQualityBadges,
         settings.showArrowEvalLabels,
         settings.selectedArrowPaletteId,
         settings.selectedArrowStyleId,
@@ -391,11 +415,34 @@ fun LiveArenaScreen(
         isLiveSessionConnected
     ) {
         if (!isLiveSessionConnected || rendererCrashed || !pageLoaded) return@LaunchedEffect
+        val livePos = runCatching {
+            com.example.chess.ChessBoardEngine.fromFen(live.detectedFen, com.example.chess.ChessVariant.STANDARD)
+        }.getOrNull()
+        val effectivePlayerColor = if (live.playerColorWhite ?: live.orientationWhite) {
+            com.example.chess.PieceColor.WHITE
+        } else {
+            com.example.chess.PieceColor.BLACK
+        }
+        val displayPlayerColor = if (settings.reverseSideMode) effectivePlayerColor.opposite() else effectivePlayerColor
+        val filteredEval = if (livePos != null) {
+            com.example.chess.HintFilters.filterForDisplay(
+                evaluation = live.evaluation,
+                sideToMove = livePos.sideToMove,
+                playerColor = displayPlayerColor,
+                onlyOwnTurn = settings.onlyCalculateOwnTurn,
+                movesOnDemand = false,
+                selectedSquare = null,
+                concealed = assistanceConcealed,
+                delayPending = false
+            )
+        } else {
+            if (assistanceConcealed) null else live.evaluation
+        }
         val js = AcasWebBridgeScripts.buildRenderJsCall(
-            evaluation = live.evaluation,
+            evaluation = filteredEval,
             expectedFen = live.detectedFen,
             orientationWhite = live.orientationWhite,
-            ghostMode = settings.ghostMode,
+            ghostMode = settings.ghostMode || assistanceConcealed,
             showHeatmap = settings.showSquareHeatmap,
             showMaiaArrow = settings.showMaiaArrow,
             showPremoveArrow = settings.showPremoveArrow,
@@ -408,7 +455,13 @@ fun LiveArenaScreen(
             arrowThicknessScale = settings.arrowThicknessScale,
             maxPvArrows = settings.maxPvArrows,
             curvedKnightArrows = settings.curvedKnightArrows,
-            showArrowRankBadges = settings.showArrowRankBadges
+            showArrowRankBadges = settings.showArrowRankBadges,
+            onlySuggestPiece = settings.onlySuggestPiece,
+            bookMoves = if (settings.showOpeningBookArrows && !assistanceConcealed &&
+                (!settings.onlyCalculateOwnTurn || livePos?.sideToMove == displayPlayerColor)) live.bookMoves else emptyList(),
+            bookArrowOpacity = settings.bookArrowOpacity,
+            hangingMarkers = if (settings.showHangingPieces && !assistanceConcealed) live.hangingMarkers else emptyList(),
+            liveMoveFeedback = if (settings.showMoveQualityBadges && !assistanceConcealed) live.liveMoveFeedback else null
         )
         runCatching { webViewRef?.evaluateJavascript(js, null) }
     }
@@ -644,6 +697,65 @@ fun LiveArenaScreen(
                                         viewModel.setEvalBarSource(next)
                                     },
                                     modifier = Modifier.testTag("live_eval_bar_source_toggle")
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        if (assistanceConcealed) "Reveal Hints (Concealed)" else "Conceal Hints",
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        if (assistanceConcealed) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
+                                        contentDescription = null
+                                    )
+                                },
+                                onClick = {
+                                    showLiveMenu = false
+                                    viewModel.toggleConcealAssistance()
+                                },
+                                modifier = Modifier.testTag("live_conceal_toggle")
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        if (settings.onlySuggestPiece) "Hints: Piece Only → Full Arrow"
+                                        else "Hints: Full Arrow → Piece Only",
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                leadingIcon = { Icon(Icons.Filled.Visibility, contentDescription = null) },
+                                onClick = {
+                                    showLiveMenu = false
+                                    viewModel.setOnlySuggestPiece(!settings.onlySuggestPiece)
+                                },
+                                modifier = Modifier.testTag("live_piece_only_toggle")
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        if (settings.showHangingPieces) "Hide Hanging Piece Badges"
+                                        else "Show Hanging Piece Badges",
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                },
+                                leadingIcon = { Icon(Icons.Filled.BarChart, contentDescription = null) },
+                                onClick = {
+                                    showLiveMenu = false
+                                    viewModel.setShowHangingPieces(!settings.showHangingPieces)
+                                },
+                                modifier = Modifier.testTag("live_hanging_toggle")
+                            )
+                            if (live.liveOpeningLabel.isNotBlank()) {
+                                DropdownMenuItem(
+                                    text = { Text(live.liveOpeningLabel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    enabled = false,
+                                    onClick = {}
                                 )
                             }
                             if (!live.maiaStatusLine.isNullOrBlank()) {
@@ -883,6 +995,9 @@ fun LiveArenaScreen(
                                             },
                                             onFinished = { payload ->
                                                 viewModel.onWebViewGameFinished(payload)
+                                            },
+                                            onPlayerColorDetected = { color ->
+                                                viewModel.onWebViewPlayerColor(color)
                                             }
                                         ),
                                         "AcasCommLink"
@@ -981,7 +1096,7 @@ fun LiveArenaScreen(
                     }
 
                     // Draggable Modern M3 Floating Tactical Pill (strictly verified against fresh FEN)
-                    val isFreshLiveEval = live.evaluation != null && live.evaluation?.fen == live.detectedFen
+                    val isFreshLiveEval = liveHintsVisible && live.evaluation != null && live.evaluation?.fen == live.detectedFen
                     val liveEvalObj = if (isFreshLiveEval) live.evaluation else null
                     val liveBarObj = live.barEvaluation?.takeIf { it.fen == live.detectedFen }
                     val topPv = liveEvalObj?.pvLines?.firstOrNull()
@@ -1015,6 +1130,20 @@ fun LiveArenaScreen(
                         modifier = Modifier
                             .offset { IntOffset(pillOffsetX.roundToInt(), pillOffsetY.roundToInt()) }
                             .onSizeChanged { pillSize = it }
+                            .pointerInput(settings.concealTrigger) {
+                                detectTapGestures(
+                                    onDoubleTap = {
+                                        if (settings.concealTrigger == com.example.chess.ConcealTrigger.DOUBLE_TAP) {
+                                            viewModel.toggleConcealAssistance()
+                                        }
+                                    },
+                                    onLongPress = {
+                                        if (settings.concealTrigger == com.example.chess.ConcealTrigger.LONG_PRESS) {
+                                            viewModel.toggleConcealAssistance()
+                                        }
+                                    }
+                                )
+                            }
                             .pointerInput(Unit) {
                                 detectDragGestures { change, dragAmount ->
                                     change.consume()
@@ -1037,11 +1166,20 @@ fun LiveArenaScreen(
                                 modifier = Modifier
                                     .size(8.dp)
                                     .clip(CircleShape)
-                                    .background(if (live.boardDetected && isFreshLiveEval) cs.primary else cs.tertiary)
+                                    .background(
+                                        when {
+                                            assistanceConcealed -> cs.outline
+                                            live.boardDetected && isFreshLiveEval -> cs.primary
+                                            else -> cs.tertiary
+                                        }
+                                    )
                             )
                             Text(
                                 text = when {
+                                    assistanceConcealed -> "Concealed"
                                     !live.boardDetected -> "Waiting for board..."
+                                    settings.onlySuggestPiece -> "Piece-only hints"
+                                    !liveOwnTurnVisible -> "Hints paused"
                                     live.isEvaluating || !isFreshLiveEval -> "Analyzing..."
                                     settings.ghostMode -> "${locale.ghostMode} • $pillGhostScore"
                                     isPillMaiaPrimary -> "Maia • ${topPv?.movesSan?.firstOrNull() ?: "—"} (${topPv?.formattedScore ?: "—"})"
@@ -1056,7 +1194,24 @@ fun LiveArenaScreen(
                                 fontWeight = FontWeight.SemiBold,
                                 color = cs.onSurface
                             )
-                            if (!settings.ghostMode && !livePremoveSan.isNullOrBlank()) {
+                            if (!assistanceConcealed && settings.showMoveQualityBadges) {
+                                live.liveMoveFeedback?.let { fb ->
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = Color(fb.quality.colorHex).copy(alpha = 0.22f),
+                                        border = BorderStroke(0.7.dp, Color(fb.quality.colorHex).copy(alpha = 0.75f))
+                                    ) {
+                                        Text(
+                                            text = "${fb.moveSan} ${fb.quality.badge}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = cs.onSurface,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            if (!assistanceConcealed && !settings.ghostMode && !livePremoveSan.isNullOrBlank()) {
                                 Surface(
                                     shape = CircleShape,
                                     color = theme.premoveContainer,
@@ -1190,7 +1345,7 @@ fun LiveArenaScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        val isFresh = live.evaluation != null && live.evaluation?.fen == live.detectedFen
+                        val isFresh = liveHintsVisible && live.evaluation != null && live.evaluation?.fen == live.detectedFen
                         val isMaiaPrimary = isFresh && live.evaluation?.isMaiaPrimary == true
                         val isFusion = isFresh && live.evaluation?.isFusionBlended == true
                         val hasEngineLine = isFresh && (live.evaluation?.depth ?: 0) > 0
@@ -1206,6 +1361,9 @@ fun LiveArenaScreen(
                         Text(
                             text = when {
                                 !live.boardDetected -> "Ad-Shielded • ${live.activeSite.displayName}"
+                                assistanceConcealed -> "Assistance concealed"
+                                settings.onlySuggestPiece -> "Piece-only hints"
+                                !liveOwnTurnVisible -> "Hints paused"
                                 settings.ghostMode -> "${locale.ghostMode} • $hudGhostScore"
                                 isMaiaPrimary -> "Maia: ${top?.movesSan?.firstOrNull() ?: "—"} (${top?.formattedScore ?: "—"})"
                                 isFusion -> "Fusion: ${top?.movesSan?.firstOrNull() ?: "—"} (${top?.formattedScore ?: "—"})"
@@ -1236,6 +1394,8 @@ fun LiveArenaScreen(
                             !live.maiaStatusLine.isNullOrBlank()
                         Text(
                             text = when {
+                                assistanceConcealed || settings.onlySuggestPiece || !liveOwnTurnVisible ->
+                                    "${persona.name} (${persona.titleBadge})"
                                 settings.ghostMode ->
                                     "Audio alerts only  •  ${persona.name} (${persona.titleBadge})"
                                 !premoveSan.isNullOrBlank() && !secondaryReply.isNullOrBlank() ->
@@ -1340,7 +1500,7 @@ fun LiveArenaScreen(
                                 )
                                 Spacer(Modifier.width(10.dp))
                                 Text(
-                                    text = coachAlert,
+                                    text = if (liveHintsVisible) coachAlert else "Hints hidden",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = theme.textPrimary,
                                     maxLines = 2,

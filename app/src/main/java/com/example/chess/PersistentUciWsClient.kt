@@ -73,6 +73,31 @@ class PersistentUciWsClient(
         internal fun requiresOptionReset(previousKeys: Set<String>, currentKeys: Set<String>): Boolean =
             previousKeys.any { old -> currentKeys.none { it.equals(old, ignoreCase = true) } }
 
+        /**
+         * Accepts both raw UCI text lines and upstream A.C.A.S. external-engine JSON envelopes
+         * (`{"type":"uci","data":"info ..."}`, `{"uci":"..."}`, `{"line":"..."}`, `{"message":"..."}`).
+         */
+        internal fun unwrapIncomingUciLines(rawFrame: String): List<String> {
+            val trimmed = rawFrame.trim()
+            if (trimmed.isEmpty()) return emptyList()
+            if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
+                val extracted = runCatching {
+                    val obj = org.json.JSONObject(trimmed)
+                    when {
+                        obj.has("data") && obj.opt("data") is String -> obj.optString("data")
+                        obj.has("uci") -> obj.optString("uci")
+                        obj.has("line") -> obj.optString("line")
+                        obj.has("message") -> obj.optString("message")
+                        else -> ""
+                    }
+                }.getOrDefault("")
+                if (extracted.isNotBlank()) {
+                    return extracted.lines().map { it.trim() }.filter { it.isNotEmpty() }
+                }
+            }
+            return trimmed.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        }
+
         private val DEPTH_REGEX = Regex("\\bdepth\\s+(\\d+)")
         private val NODES_REGEX = Regex("\\bnodes\\s+(\\d+)")
         private val MULTIPV_REGEX = Regex("\\bmultipv\\s+(\\d+)")
@@ -295,8 +320,8 @@ class PersistentUciWsClient(
             variantOptionCommands(variant, lastAppliedVariant).forEach { socket.send(it) }
             contemptOptionCommand(contemptCp, lastAppliedContempt)?.let { socket.send(it) }
             profile.customUciOptions.forEach { (k, v) ->
-                if (k.isNotBlank() && v.isNotBlank()) {
-                    socket.send("setoption name ${k.trim()} value ${v.trim()}")
+                UciSearchSettings.sanitizeCustomOption(k, v)?.let { (sk, sv) ->
+                    socket.send("setoption name $sk value $sv")
                 }
             }
             lastAppliedOptionsKey = optKey
@@ -367,7 +392,7 @@ class PersistentUciWsClient(
                 val history = UciPositionHistory.from(pos, positionHistory)
                 val moves = if (history.moves.isEmpty()) "" else " moves ${history.moves.joinToString(" ")}"
                 ws.send("position fen ${history.rootFen}$moves")
-                ws.send(UciSearchSettings.goCommand(profile.depth, clampedBudget))
+                ws.send(UciSearchSettings.goCommand(profile.depth, clampedBudget, profile.searchNodes))
                 true
             }
         }
@@ -443,9 +468,7 @@ class PersistentUciWsClient(
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
-            for (rawLine in text.lines()) {
-                val line = rawLine.trim()
-                if (line.isEmpty()) continue
+            for (line in unwrapIncomingUciLines(text)) {
                 when {
                     line.startsWith("option name ") -> synchronized(stateLock) {
                         if (webSocket === activeSocket) {

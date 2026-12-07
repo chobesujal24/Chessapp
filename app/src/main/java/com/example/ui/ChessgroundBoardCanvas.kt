@@ -69,14 +69,17 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.chess.BookMoveEntry
 import com.example.chess.ChessBoardEngine
 import com.example.chess.ChessMove
 import com.example.chess.ChessPosition
 import com.example.chess.EngineEvaluation
 import com.example.chess.GameReviewAnalyzer
+import com.example.chess.HangingPieceMarker
 import com.example.chess.MoveQuality
 import com.example.chess.Piece
 import com.example.chess.PieceColor
+import com.example.chess.PieceSafetyState
 import com.example.chess.formatMaiaBadge
 import com.example.chess.formatMaiaWinProb
 import com.example.chess.predictionArrows
@@ -315,6 +318,11 @@ fun ChessgroundBoardCanvas(
     showPremoveArrow: Boolean = true,
     showOpponentMoveGuess: Boolean = true,
     renderMoveAsSquare: Boolean = false,
+    onlySuggestPiece: Boolean = false,
+    bookMoves: List<BookMoveEntry> = emptyList(),
+    bookArrowOpacity: Float = 0.88f,
+    hangingMarkers: List<HangingPieceMarker> = emptyList(),
+    coachHighlightSquares: List<Square> = emptyList(),
     queuedPremove: ChessMove? = null,
     showBoardCoordinates: Boolean = true,
     showLegalMoveDots: Boolean = true,
@@ -987,9 +995,91 @@ fun ChessgroundBoardCanvas(
                 }
             }
 
+            // 3.9 Pena-style contextual Coach highlight squares
+            if (coachHighlightSquares.isNotEmpty()) {
+                coachHighlightSquares.forEach { sq ->
+                    val c = squareCenter(sq, flipped, sqSize)
+                    val left = c.x - sqSize * 0.46f
+                    val top = c.y - sqSize * 0.46f
+                    val boxSide = sqSize * 0.92f
+                    drawRoundRect(
+                        color = Color(0x337C3AED),
+                        topLeft = Offset(left, top),
+                        size = Size(boxSide, boxSide),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(sqSize * 0.16f)
+                    )
+                    drawRoundRect(
+                        color = Color(0xD98B5CF6),
+                        topLeft = Offset(left, top),
+                        size = Size(boxSide, boxSide),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(sqSize * 0.16f),
+                        style = Stroke(width = sqSize * 0.065f)
+                    )
+                }
+            }
+
+            // 3.95 Polyglot / EPD White Opening Book Arrows (drawn beneath engine arrows)
+            if (!ghostMode && bookMoves.isNotEmpty()) {
+                val clampedAlpha = bookArrowOpacity.coerceIn(0.25f, 1.0f)
+                val visibleBook = bookMoves.take(3)
+                visibleBook.asReversed().forEachIndexed { revIdx, bm ->
+                    val bMove = ChessMove.fromUci(bm.uci) ?: return@forEachIndexed
+                    if (bMove.dropPiece != null) return@forEachIndexed
+                    val isTop = revIdx == visibleBook.lastIndex
+                    val a = if (isTop) clampedAlpha else (clampedAlpha * 0.70f)
+                    if (onlySuggestPiece) {
+                        val c = squareCenter(bMove.from, flipped, sqSize)
+                        drawCircle(
+                            color = Color.White.copy(alpha = a),
+                            radius = sqSize * 0.42f,
+                            center = c,
+                            style = Stroke(width = sqSize * 0.06f)
+                        )
+                    } else {
+                        drawAcasBoardArrow(
+                            from = bMove.from,
+                            to = bMove.to,
+                            flipped = flipped,
+                            sqSize = sqSize,
+                            color = Color.White.copy(alpha = a),
+                            strokeWidth = sqSize * (if (isTop) 0.16f else 0.12f) * arrowThicknessScale,
+                            style = ArrowShapeStyle.ACAS_FLAT,
+                            progress = 1f,
+                            curvedKnight = curvedKnightArrows,
+                            dashed = false,
+                            badgeText = if (showArrowRankBadges || showArrowEvalLabels) bm.badgeText else null,
+                            path = reusablePath,
+                            badgePaint = badgePaint
+                        )
+                    }
+                }
+            }
+
             // 4. MultiPV, Opponent Reply, Premove & Threat Arrows (PV #1 cleanly on top)
             var pv1DestSqIndex = -1
-            if (!ghostMode && isEvalFresh && evaluation != null && arrowProgress > 0.02f) {
+            if (!ghostMode && isEvalFresh && evaluation != null && arrowProgress > 0.02f && onlySuggestPiece) {
+                // Only Suggest Piece mode: highlight only the source square(s) without revealing target square
+                evaluation.pvLines.take(maxPvArrows.coerceIn(1, 3)).asReversed().forEach { pv ->
+                    val move = pv.movesUci.firstOrNull()?.let { ChessMove.fromUci(it) } ?: return@forEach
+                    val idx = (pv.rank - 1).coerceAtLeast(0)
+                    val baseCol = when (idx) { 0 -> arrowPalette.pv1; 1 -> arrowPalette.pv2; else -> arrowPalette.pv3 }
+                    val c = squareCenter(move.from, flipped, sqSize)
+                    val pad = sqSize * 0.45f
+                    drawRoundRect(
+                        color = baseCol.copy(alpha = (0.26f * arrowOpacity).coerceIn(0.12f, 0.40f)),
+                        topLeft = Offset(c.x - pad, c.y - pad),
+                        size = Size(pad * 2f, pad * 2f),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(sqSize * 0.16f)
+                    )
+                    drawRoundRect(
+                        color = baseCol.copy(alpha = (baseCol.alpha * arrowOpacity).coerceIn(0.45f, 1.0f)),
+                        topLeft = Offset(c.x - pad, c.y - pad),
+                        size = Size(pad * 2f, pad * 2f),
+                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(sqSize * 0.16f),
+                        style = Stroke(width = sqSize * 0.075f)
+                    )
+                }
+            } else if (!ghostMode && isEvalFresh && evaluation != null && arrowProgress > 0.02f) {
                 // Draw Opponent Reply, Premove, Threat, Secondary PVs first -> PV #1 last so it sits on top!
                 val predictions = predictionArrows(evaluation, showOpponentMoveGuess, showMaiaArrow)
                 val oppMove = predictions.opponent?.let { ChessMove.fromUci(it) }
@@ -1115,6 +1205,34 @@ fun ChessgroundBoardCanvas(
                             badgePaint = badgePaint
                         )
                     }
+                }
+            }
+
+            // 4.9 Hanging / Capturable Piece Tactical Markers (top-left corner dot badge)
+            if (!ghostMode && hangingMarkers.isNotEmpty() && !isSlidingPiece) {
+                val markerR = sqSize * 0.155f
+                hangingMarkers.forEach { hm ->
+                    val center = squareCenter(hm.square, flipped, sqSize)
+                    val mx = (center.x - sqSize * 0.34f).coerceIn(markerR + 2f, size.width - markerR - 2f)
+                    val my = (center.y - sqSize * 0.34f).coerceIn(markerR + 2f, size.height - markerR - 2f)
+                    val bg = when (hm.state) {
+                        PieceSafetyState.HANGING_FRIENDLY -> Color(0xFFEF4444)
+                        PieceSafetyState.HANGING_ENEMY -> Color(0xFFF59E0B)
+                        PieceSafetyState.WINNING_CAPTURE -> Color(0xFF10B981)
+                    }
+                    drawCircle(color = Color(0x55000000), radius = markerR + 1.5f, center = Offset(mx, my + 1f))
+                    drawCircle(color = bg, radius = markerR, center = Offset(mx, my))
+                    drawCircle(color = Color.White.copy(alpha = 0.92f), radius = markerR, center = Offset(mx, my), style = Stroke(width = 1.4f))
+                    badgePaint.color = android.graphics.Color.WHITE
+                    badgePaint.textSize = sqSize * 0.19f
+                    badgePaint.textAlign = android.graphics.Paint.Align.CENTER
+                    badgePaint.isFakeBoldText = true
+                    drawContext.canvas.nativeCanvas.drawText(
+                        hm.label,
+                        mx,
+                        my + badgePaint.textSize * 0.34f,
+                        badgePaint
+                    )
                 }
             }
 

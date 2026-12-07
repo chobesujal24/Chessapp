@@ -155,7 +155,7 @@ fun EnginesModelsScreen(
                 Column {
                     Text("AI Lab • Engines & LLMs", style = MaterialTheme.typography.titleLarge, color = theme.textPrimary)
                     Text(
-                        "Choose Neural Maia as your primary arrow engine (with % move probabilities) or as a companion overlay alongside Stockfish. Eval bars can run on objective Stockfish 19 Full (cp/mate + Best/Blunder labels) or Maia's own human win %. Game review always uses Stockfish 19 Full.",
+                        "Choose Neural Maia as your primary arrow engine or companion overlay. Fusion needs local Stockfish lines; higher-priority external or cloud sources and local fallback do not blend. Eval bars can use Stockfish 19 Full or Maia's human win %. Game review uses Stockfish 19 Full.",
                         style = MaterialTheme.typography.bodySmall,
                         color = theme.textSecondary
                     )
@@ -824,6 +824,7 @@ private fun NeuralMaiaEngineCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EngineProfileCard(
     profile: EngineProfile,
@@ -917,7 +918,7 @@ private fun EngineProfileCard(
                 }
                 if (profile.kind == EngineKind.EXTERNAL_WS) {
                     Text(
-                        "Requires a raw UCI-over-WebSocket server, not the upstream A.C.A.S desktop server. Use wss:// for remote connections.",
+                        "Connects to raw UCI-over-WebSocket or A.C.A.S. JSON-wrapped UCI engine servers. Use wss:// for remote connections.",
                         style = MaterialTheme.typography.bodySmall, color = theme.textSecondary
                     )
                     GlassTextField(
@@ -1028,10 +1029,33 @@ private fun EngineProfileCard(
                     }
                 )
 
+                if (profile.kind == EngineKind.NATIVE_STOCKFISH_UCI || profile.kind == EngineKind.EXTERNAL_WS) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            "Search Node Cap (go nodes N)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = theme.textPrimary
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            listOf(0L to "Auto", 50_000L to "50k", 250_000L to "250k", 1_000_000L to "1M", 5_000_000L to "5M").forEach { (n, lbl) ->
+                                FilterChip(
+                                    selected = profile.searchNodes == n,
+                                    onClick = { onUpdate(profile.copy(searchNodes = n)) },
+                                    label = { Text(lbl) },
+                                    modifier = Modifier.testTag("engine_nodes_${profile.id}_$lbl")
+                                )
+                            }
+                        }
+                    }
                 }
-                if (profile.kind == EngineKind.EXTERNAL_WS) {
-                // Custom Raw UCI Options
-                Text("Custom Raw UCI Options", style = MaterialTheme.typography.labelMedium, color = theme.secondary)
+                }
+                if (profile.kind == EngineKind.EXTERNAL_WS || profile.kind == EngineKind.NATIVE_STOCKFISH_UCI) {
+                // Custom UCI Options (Stockfish 19 + External WS; validated against control chars / unsafe keys)
+                Text("Custom UCI Options (setoption)", style = MaterialTheme.typography.labelMedium, color = theme.secondary)
+                Text("Threads, Hash, MultiPV, strength and variant are controlled above, not by custom options.", style = MaterialTheme.typography.bodySmall, color = theme.textSecondary)
                 profile.customUciOptions.forEach { (k, v) ->
                     NeumorphicWell(
                         cornerRadius = 12.dp,
@@ -1088,8 +1112,9 @@ private fun EngineProfileCard(
                         activeAccent = theme.accentPrimary,
                         size = 48.dp,
                         onClick = {
-                            if (customKey.isNotBlank() && customVal.isNotBlank()) {
-                                val updated = profile.customUciOptions + (customKey.trim() to customVal.trim())
+                            val sanitized = com.example.chess.UciSearchSettings.sanitizeCustomOption(customKey, customVal)
+                            if (sanitized != null) {
+                                val updated = profile.customUciOptions + sanitized
                                 onUpdate(profile.copy(customUciOptions = updated))
                                 customKey = ""
                                 customVal = ""
