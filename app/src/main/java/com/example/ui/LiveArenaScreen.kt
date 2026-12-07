@@ -102,7 +102,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import java.util.Collections
-import java.util.IdentityHashMap
+import java.util.WeakHashMap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -273,17 +273,22 @@ fun LiveArenaScreen(
     val liveFinishedGame by viewModel.liveFinishedGame.collectAsStateWithLifecycle()
     val neuralMaiaSelection by viewModel.neuralMaiaSelection.collectAsStateWithLifecycle()
     val assistanceConcealed by viewModel.assistanceConcealed.collectAsStateWithLifecycle()
+    val displayedPlayerWhite = (live.playerColorWhite ?: live.orientationWhite) != settings.reverseSideMode
+    val liveOwnTurnVisible = !settings.onlyCalculateOwnTurn ||
+        live.detectedFen.split(' ').getOrNull(1) == if (displayedPlayerWhite) "w" else "b"
+    val liveHintsVisible = !assistanceConcealed && liveOwnTurnVisible && !settings.onlySuggestPiece
     val cs = MaterialTheme.colorScheme
     val theme = LocalAcasTheme.current
     val persona = viewModel.currentPersona()
 
     val lifecycleOwner = LocalLifecycleOwner.current
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
-    val destroyedWebViews = remember { Collections.newSetFromMap(IdentityHashMap<WebView, Boolean>()) }
+    val destroyedWebViews = remember { Collections.newSetFromMap(WeakHashMap<WebView, Boolean>()) }
     var isLiveSessionConnected by remember { mutableStateOf(false) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var webViewGeneration by remember { mutableIntStateOf(0) }
     var rendererCrashed by remember { mutableStateOf(false) }
+    var rendererDidCrash by remember { mutableStateOf(false) }
     var liteShieldEnabled by remember { mutableStateOf(false) }
     val liteShieldAtomic = remember { AtomicBoolean(false) }
     var showLiveEvalBar by remember { mutableStateOf(true) }
@@ -393,6 +398,7 @@ fun LiveArenaScreen(
         settings.renderMoveAsSquare,
         settings.onlySuggestPiece,
         settings.onlyCalculateOwnTurn,
+        settings.reverseSideMode,
         settings.showHangingPieces,
         settings.showOpeningBookArrows,
         settings.bookArrowOpacity,
@@ -418,11 +424,12 @@ fun LiveArenaScreen(
         } else {
             com.example.chess.PieceColor.BLACK
         }
+        val displayPlayerColor = if (settings.reverseSideMode) effectivePlayerColor.opposite() else effectivePlayerColor
         val filteredEval = if (livePos != null) {
             com.example.chess.HintFilters.filterForDisplay(
                 evaluation = live.evaluation,
                 sideToMove = livePos.sideToMove,
-                playerColor = effectivePlayerColor,
+                playerColor = displayPlayerColor,
                 onlyOwnTurn = settings.onlyCalculateOwnTurn,
                 movesOnDemand = false,
                 selectedSquare = null,
@@ -451,7 +458,8 @@ fun LiveArenaScreen(
             curvedKnightArrows = settings.curvedKnightArrows,
             showArrowRankBadges = settings.showArrowRankBadges,
             onlySuggestPiece = settings.onlySuggestPiece,
-            bookMoves = if (settings.showOpeningBookArrows && !assistanceConcealed) live.bookMoves else emptyList(),
+            bookMoves = if (settings.showOpeningBookArrows && !assistanceConcealed &&
+                (!settings.onlyCalculateOwnTurn || livePos?.sideToMove == displayPlayerColor)) live.bookMoves else emptyList(),
             bookArrowOpacity = settings.bookArrowOpacity,
             hangingMarkers = if (settings.showHangingPieces && !assistanceConcealed) live.hangingMarkers else emptyList(),
             liveMoveFeedback = if (settings.showMoveQualityBadges && !assistanceConcealed) live.liveMoveFeedback else null
@@ -886,7 +894,8 @@ fun LiveArenaScreen(
                                 )
                             }
                             Text(
-                                text = "The browser renderer for ${live.activeSite.displayName} hit device memory limits, so A.C.A.S isolated it cleanly without closing the app.",
+                                text = if (rendererDidCrash) "The browser renderer for ${live.activeSite.displayName} crashed. Reload to try again."
+                                    else "The browser renderer for ${live.activeSite.displayName} was stopped by Android, possibly due to memory pressure. Reload to try again.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = theme.textSecondary
                             )
@@ -963,7 +972,7 @@ fun LiveArenaScreen(
                                         databaseEnabled = true
                                         setGeolocationEnabled(false)
                                         useWideViewPort = true
-                                        loadWithOverviewMode = true
+                                        loadWithOverviewMode = false
                                         mediaPlaybackRequiresUserGesture = false
                                         allowFileAccess = false
                                         allowContentAccess = false
@@ -1050,16 +1059,15 @@ fun LiveArenaScreen(
                                             // Android WebView) and record it so AndroidView.onRelease never
                                             // invokes pause/clearCache/destroy a second time on a dead renderer.
                                             if (view != null && destroyedWebViews.add(view)) {
-                                                runCatching {
-                                                    view.removeJavascriptInterface("AcasCommLink")
-                                                    (view.parent as? ViewGroup)?.removeView(view)
-                                                    view.destroy()
-                                                }
+                                                runCatching { view.removeJavascriptInterface("AcasCommLink") }
+                                                runCatching { (view.parent as? ViewGroup)?.removeView(view) }
+                                                runCatching { view.destroy() }
                                             }
                                             if (webViewRef == view) webViewRef = null
                                             pageLoaded = false
                                             lastLoadedUrl = ""
-                                            // Never auto-reload in a loop on renderer OOM; show clean recovery card
+                                            // Never auto-reload in a loop; show a recovery card instead.
+                                            rendererDidCrash = detail?.didCrash() == true
                                             rendererCrashed = true
                                             return true
                                         }
@@ -1070,15 +1078,13 @@ fun LiveArenaScreen(
                             },
                             onRelease = { wv ->
                                 if (destroyedWebViews.add(wv)) {
-                                    runCatching {
-                                        wv.onPause()
-                                        wv.stopLoading()
-                                        wv.clearCache(false)
-                                        wv.removeJavascriptInterface("AcasCommLink")
-                                        (wv.parent as? ViewGroup)?.removeView(wv)
-                                        wv.removeAllViews()
-                                        wv.destroy()
-                                    }
+                                    runCatching { wv.onPause() }
+                                    runCatching { wv.stopLoading() }
+                                    runCatching { wv.clearCache(false) }
+                                    runCatching { wv.removeJavascriptInterface("AcasCommLink") }
+                                    runCatching { (wv.parent as? ViewGroup)?.removeView(wv) }
+                                    runCatching { wv.removeAllViews() }
+                                    runCatching { wv.destroy() }
                                 }
                                 if (webViewRef == wv) {
                                     webViewRef = null
@@ -1089,7 +1095,7 @@ fun LiveArenaScreen(
                     }
 
                     // Draggable Modern M3 Floating Tactical Pill (strictly verified against fresh FEN)
-                    val isFreshLiveEval = live.evaluation != null && live.evaluation?.fen == live.detectedFen
+                    val isFreshLiveEval = liveHintsVisible && live.evaluation != null && live.evaluation?.fen == live.detectedFen
                     val liveEvalObj = if (isFreshLiveEval) live.evaluation else null
                     val liveBarObj = live.barEvaluation?.takeIf { it.fen == live.detectedFen }
                     val topPv = liveEvalObj?.pvLines?.firstOrNull()
@@ -1171,6 +1177,8 @@ fun LiveArenaScreen(
                                 text = when {
                                     assistanceConcealed -> "Concealed"
                                     !live.boardDetected -> "Waiting for board..."
+                                    settings.onlySuggestPiece -> "Piece-only hints"
+                                    !liveOwnTurnVisible -> "Hints paused"
                                     live.isEvaluating || !isFreshLiveEval -> "Analyzing..."
                                     settings.ghostMode -> "${locale.ghostMode} • $pillGhostScore"
                                     isPillMaiaPrimary -> "Maia • ${topPv?.movesSan?.firstOrNull() ?: "—"} (${topPv?.formattedScore ?: "—"})"
@@ -1336,7 +1344,7 @@ fun LiveArenaScreen(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        val isFresh = live.evaluation != null && live.evaluation?.fen == live.detectedFen
+                        val isFresh = liveHintsVisible && live.evaluation != null && live.evaluation?.fen == live.detectedFen
                         val isMaiaPrimary = isFresh && live.evaluation?.isMaiaPrimary == true
                         val isFusion = isFresh && live.evaluation?.isFusionBlended == true
                         val hasEngineLine = isFresh && (live.evaluation?.depth ?: 0) > 0
@@ -1352,6 +1360,9 @@ fun LiveArenaScreen(
                         Text(
                             text = when {
                                 !live.boardDetected -> "Ad-Shielded • ${live.activeSite.displayName}"
+                                assistanceConcealed -> "Assistance concealed"
+                                settings.onlySuggestPiece -> "Piece-only hints"
+                                !liveOwnTurnVisible -> "Hints paused"
                                 settings.ghostMode -> "${locale.ghostMode} • $hudGhostScore"
                                 isMaiaPrimary -> "Maia: ${top?.movesSan?.firstOrNull() ?: "—"} (${top?.formattedScore ?: "—"})"
                                 isFusion -> "Fusion: ${top?.movesSan?.firstOrNull() ?: "—"} (${top?.formattedScore ?: "—"})"
@@ -1382,6 +1393,8 @@ fun LiveArenaScreen(
                             !live.maiaStatusLine.isNullOrBlank()
                         Text(
                             text = when {
+                                assistanceConcealed || settings.onlySuggestPiece || !liveOwnTurnVisible ->
+                                    "${persona.name} (${persona.titleBadge})"
                                 settings.ghostMode ->
                                     "Audio alerts only  •  ${persona.name} (${persona.titleBadge})"
                                 !premoveSan.isNullOrBlank() && !secondaryReply.isNullOrBlank() ->
@@ -1486,7 +1499,7 @@ fun LiveArenaScreen(
                                 )
                                 Spacer(Modifier.width(10.dp))
                                 Text(
-                                    text = coachAlert,
+                                    text = if (liveHintsVisible) coachAlert else "Hints hidden",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = theme.textPrimary,
                                     maxLines = 2,

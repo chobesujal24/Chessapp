@@ -10,6 +10,11 @@ internal object UciSearchSettings {
     const val MIN_NODES = 1_000L
     const val MAX_NODES = 50_000_000L
 
+    // These are controlled by the profile and must not override its search settings.
+    private val MANAGED_OPTION_NAMES = setOf(
+        "multipv", "threads", "hash", "skill level", "uci_limitstrength", "uci_elo", "uci_chess960", "uci_variant"
+    )
+
     private val FORBIDDEN_OPTION_NAMES = setOf(
         "evalfile",
         "evalfilesmall",
@@ -47,7 +52,8 @@ internal object UciSearchSettings {
         if (name.any { it == '\r' || it == '\n' || it == '\u0000' }) return null
         if (value.any { it == '\r' || it == '\n' || it == '\u0000' }) return null
         if (name.contains(" value ", ignoreCase = true)) return null
-        if (name.lowercase() in FORBIDDEN_OPTION_NAMES) return null
+        val normalizedName = name.lowercase(java.util.Locale.ROOT)
+        if (normalizedName in FORBIDDEN_OPTION_NAMES || normalizedName in MANAGED_OPTION_NAMES) return null
         return name to value
     }
 

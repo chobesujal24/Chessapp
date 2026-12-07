@@ -60,6 +60,16 @@ internal object FenValidation {
         return pos
     }
 
+    /** Validate a complete setup before using it as an imported playable position.
+     * Live DOM observations intentionally use parse() separately so their turn can be reconciled. */
+    fun parsePlayable(fen: String, variant: ChessVariant): ChessPosition? {
+        val pos = parse(fen, variant) ?: return null
+        if (variant == ChessVariant.STANDARD || variant == ChessVariant.CHESS960) {
+            if (diagnoseForStockfish(pos) != null) return null
+        }
+        return pos
+    }
+
     /**
      * Returns null when [pos] passes every structural check enforced by Stockfish 19's
      * Position::set(), or a clear user-facing diagnostic message explaining why it is invalid.

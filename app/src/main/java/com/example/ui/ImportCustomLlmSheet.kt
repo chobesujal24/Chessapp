@@ -168,7 +168,7 @@ fun ImportCustomLlmSheet(
                         color = cs.onSurface
                     )
                     Text(
-                        text = "Connect an OpenAI-compatible API or save local files (local inference unavailable)",
+                        text = "Connect an OpenAI-compatible API or run supported GGUF models locally on 64-bit devices",
                         style = MaterialTheme.typography.bodySmall,
                         color = cs.onSurfaceVariant
                     )

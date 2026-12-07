@@ -173,6 +173,8 @@ data class StudioUiState(
     val queuedPremove: ChessMove? = null,
     val coachRetryPrompt: String? = null,
     val gameStatus: GameStatus = GameStatus(),
+    // Preserve a PGN result (e.g. resignation) while the imported line is unchanged.
+    val importedPgnResult: String? = null,
     val gameResultText: String? = null,
     val botTimeControl: BotTimeControl = BotTimeControl.UNLIMITED,
     val whiteClockMs: Long = 0L,
@@ -183,7 +185,10 @@ data class StudioUiState(
     val maiaHumanPauses: Boolean = true,
     /** Why the neural helper has no arrow for this position, or null when it is fine. */
     val maiaStatusLine: String? = null
-)
+) {
+    val pgnResult: String get() = if (gameStatus.isOver) gameStatus.pgnResult else importedPgnResult ?: "*"
+    val startPosition: ChessPosition get() = positionHistory.firstOrNull() ?: position
+}
 
 @Immutable
 data class OpeningBookUiInfo(
@@ -337,6 +342,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     // Tier 2: loaded Polyglot (.bin) or annotated (.epd) external opening book
     @Volatile
     private var activeOpeningBook: PolyglotOpeningBook? = null
+    private val openingBookGeneration = java.util.concurrent.atomic.AtomicLong(0L)
     private val _openingBookInfo = MutableStateFlow<OpeningBookUiInfo?>(null)
     val openingBookInfo: StateFlow<OpeningBookUiInfo?> = _openingBookInfo.asStateFlow()
 
@@ -404,9 +410,13 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     private var studioEvalJob: Job? = null
     private var studioBotJob: Job? = null
     private var studioClockJob: Job? = null
+    private var studioClockLastTickMs: Long = 0L
     private var liveEvalJob: Job? = null
     private var coachStreamJob: Job? = null
     private val coachQuestionMutex = Mutex()
+    private var coachConversationGeneration = 0L
+    private var latestStudioCoachPayload: CoachPayload? = null
+    private var latestStudioCoachFen: String? = null
     private var eloEyeJob: Job? = null
     private var gameReviewJob: Job? = null
     private var lastReviewedGame: ParsedPgnGame? = null
@@ -421,6 +431,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     private val livePositionHistory = ArrayDeque<ChessPosition>()
 
     init {
+        val restoreBookGeneration = openingBookGeneration.get()
         viewModelScope.launch {
             // Ask the device how much engine it can afford before anything loads a profile.
             prefsStore.adoptDeviceBudgetOnce()
@@ -447,7 +458,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             if (initialSettings.openingBookPath.isNotBlank()) {
                 val bookFile = java.io.File(initialSettings.openingBookPath)
                 if (bookFile.exists()) {
-                    PolyglotOpeningBook.loadFile(bookFile).onSuccess { book ->
+                    withContext(Dispatchers.IO) { PolyglotOpeningBook.loadFile(bookFile) }.onSuccess { book ->
+                        if (restoreBookGeneration != openingBookGeneration.get()) return@onSuccess
                         activeOpeningBook = book
                         _openingBookInfo.value = OpeningBookUiInfo(
                             name = book.name,
@@ -897,7 +909,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         applyFusion: Boolean
     ): EngineEvaluation {
         val top = predicted.primary
-        val blendedLines = if (applyFusion && predicted.predictsCurrent && pvLines.isNotEmpty()) {
+        val blendedLines = if (applyFusion && predicted.predictsCurrent && pvLines.isNotEmpty() &&
+            activeEngineNames.any { it == StockfishProfiles.FULL_NAME || it == StockfishProfiles.LITE_NAME }) {
             val candidates = predicted.topMoves.map { item ->
                 MaiaMoveCandidate(uci = item.move.uci, san = item.san, probability = item.confidence)
             }
@@ -1162,12 +1175,16 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         liveEvalJob?.cancel()
         liveBarJob?.cancel()
         liveBarTarget = null
+        lastLiveEvaluatedPos = null
+        lastLiveEvaluatedEval = null
+        livePositionHistory.clear()
         val targetUrl = if (botPractice) site.botPracticeUrl else site.playUrl
         _liveState.update {
             it.copy(
                 activeSite = site,
                 currentUrl = targetUrl,
                 boardDetected = false,
+                playerColorWhite = null,
                 detectedHost = site.displayName,
                 evaluation = null,
                 barEvaluation = null,
@@ -1258,9 +1275,6 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         }
         val effectivePlayerWhite = prevState.playerColorWhite ?: orientationWhite
         val viewerColor = if (effectivePlayerWhite) PieceColor.WHITE else PieceColor.BLACK
-        val immediateBook = if (parsedImmediate != null && settings.value.showOpeningBookArrows) {
-            activeOpeningBook?.lookup(parsedImmediate).orEmpty()
-        } else emptyList()
         val immediateHanging = if (parsedImmediate != null && settings.value.showHangingPieces) {
             BoardTacticalAnalyzer.findHangingPieces(parsedImmediate, viewerColor)
         } else emptyList()
@@ -1275,10 +1289,10 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 orientationWhite = orientationWhite,
                 detectedHost = host.ifBlank { it.activeSite.displayName },
                 isEvaluating = true,
-                bookMoves = immediateBook,
+                bookMoves = emptyList(),
                 hangingMarkers = immediateHanging,
                 liveOpeningLabel = immediateOpening,
-                liveMoveFeedback = if (isNewStartPos) null else it.liveMoveFeedback
+                liveMoveFeedback = null
             )
         }
 
@@ -1309,6 +1323,14 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 delay(s.moveDisplayDelayMs.toLong())
             }
 
+            val book = activeOpeningBook
+            val immediateBook = if (book != null && s.showOpeningBookArrows) {
+                withContext(Dispatchers.Default) { book.lookup(pos) }
+            } else emptyList()
+            if (_liveState.value.detectedFen != fen) return@launch
+            if (book === activeOpeningBook && settings.value.showOpeningBookArrows) {
+                _liveState.update { if (it.detectedFen == fen) it.copy(bookMoves = immediateBook) else it }
+            }
             val bookHit = immediateBook.firstOrNull()?.uci ?: repository.lookupBookMoveUci(fen)
             if (isNewStartPos) {
                 livePositionHistory.clear()
@@ -1574,45 +1596,44 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         return "${bot.name} (${bot.rating})"
     }
 
+    // Called on the main dispatcher both by the ticker and immediately before a move,
+    // so the time since the last tick is charged to the player who actually used it.
+    private fun settleStudioClock(): Boolean {
+        val cur = _studioState.value
+        if (cur.playMode == StudioPlayMode.ANALYZE || !cur.botTimeControl.isTimed ||
+            cur.gameResultText != null || studioClockJob?.isActive != true) return cur.gameResultText == null
+        val now = android.os.SystemClock.elapsedRealtime()
+        val delta = (now - studioClockLastTickMs).coerceAtLeast(0L)
+        studioClockLastTickMs = now
+        val whiteTurn = cur.position.sideToMove == PieceColor.WHITE
+        val nextWhite = if (whiteTurn) (cur.whiteClockMs - delta).coerceAtLeast(0L) else cur.whiteClockMs
+        val nextBlack = if (!whiteTurn) (cur.blackClockMs - delta).coerceAtLeast(0L) else cur.blackClockMs
+        if ((whiteTurn && nextWhite == 0L) || (!whiteTurn && nextBlack == 0L)) {
+            val winner = if (whiteTurn) PieceColor.BLACK else PieceColor.WHITE
+            val res = if (winner == PieceColor.WHITE) "1-0" else "0-1"
+            val msg = "${winner.displayName()} wins on time!"
+            studioBotJob?.cancel()
+            _studioState.update {
+                it.copy(whiteClockMs = nextWhite, blackClockMs = nextBlack,
+                    isBotThinking = false, queuedPremove = null,
+                    gameStatus = GameStatus(GameTermination.TIMEOUT, winner, msg, res),
+                    gameResultText = msg, botStatusLine = msg)
+            }
+            return false
+        }
+        _studioState.update { it.copy(whiteClockMs = nextWhite, blackClockMs = nextBlack) }
+        return true
+    }
+
     private fun restartStudioClockIfNeeded() {
         studioClockJob?.cancel()
         val snap = _studioState.value
         if (snap.playMode == StudioPlayMode.ANALYZE || !snap.botTimeControl.isTimed || snap.gameResultText != null) return
-        if (snap.moveHistory.isEmpty()) return
+        studioClockLastTickMs = android.os.SystemClock.elapsedRealtime()
         studioClockJob = viewModelScope.launch {
-            var lastTickMs = System.currentTimeMillis()
             while (true) {
                 delay(200L)
-                val now = System.currentTimeMillis()
-                val delta = (now - lastTickMs).coerceIn(0L, 2_000L)
-                lastTickMs = now
-                val cur = _studioState.value
-                if (cur.playMode == StudioPlayMode.ANALYZE || !cur.botTimeControl.isTimed || cur.gameResultText != null) break
-                val whiteTurn = cur.position.sideToMove == PieceColor.WHITE
-                val nextWhite = if (whiteTurn) (cur.whiteClockMs - delta).coerceAtLeast(0L) else cur.whiteClockMs
-                val nextBlack = if (!whiteTurn) (cur.blackClockMs - delta).coerceAtLeast(0L) else cur.blackClockMs
-                val timedOutWhite = whiteTurn && nextWhite == 0L
-                val timedOutBlack = !whiteTurn && nextBlack == 0L
-                if (timedOutWhite || timedOutBlack) {
-                    val winner = if (timedOutWhite) PieceColor.BLACK else PieceColor.WHITE
-                    val res = if (winner == PieceColor.WHITE) "1-0" else "0-1"
-                    val msg = "${winner.displayName()} wins on time!"
-                    studioBotJob?.cancel()
-                    _studioState.update {
-                        it.copy(
-                            whiteClockMs = nextWhite,
-                            blackClockMs = nextBlack,
-                            isBotThinking = false,
-                            queuedPremove = null,
-                            gameStatus = GameStatus(GameTermination.TIMEOUT, winner, msg, res),
-                            gameResultText = msg,
-                            botStatusLine = msg
-                        )
-                    }
-                    break
-                } else {
-                    _studioState.update { it.copy(whiteClockMs = nextWhite, blackClockMs = nextBlack) }
-                }
+                if (!settleStudioClock()) break
             }
         }
     }
@@ -1832,6 +1853,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun retryLastBlunder() {
+        settleStudioClock()
         studioBotJob?.cancel()
         val st = _studioState.value
         val isBotMatch = st.playMode != StudioPlayMode.ANALYZE
@@ -1861,6 +1883,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 queuedPremove = null,
                 coachRetryPrompt = null,
                 gameStatus = GameStatus(),
+                importedPgnResult = null,
                 gameResultText = null,
                 botStatusLine = "${currentPersona().name}: Good call taking that back—find the stronger move!",
                 opening = OpeningExplorer.recognize(moveHist.map { m -> m.uci }, curPos),
@@ -1868,6 +1891,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             )
         }
         soundEngine.play(ChessSoundEvent.MOVE, settings.value.selectedSoundPackId)
+        restartStudioClockIfNeeded()
         evaluateStudioPosition(speakAlert = false)
         triggerBotTurnIfNeeded()
     }
@@ -1926,7 +1950,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     fun loadFenIntoStudio(fen: String): Boolean {
         val trimmed = fen.trim()
         val variant = _studioState.value.variant
-        val parsed = FenValidation.parse(trimmed, variant) ?: run {
+        val parsed = FenValidation.parsePlayable(trimmed, variant) ?: run {
             _statusBanner.value = "Invalid FEN for the selected variant. The current board was not changed."
             return false
         }
@@ -1946,6 +1970,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 queuedPremove = null,
                 coachRetryPrompt = null,
                 gameStatus = status,
+                importedPgnResult = null,
                 gameResultText = if (status.isOver) status.message else null,
                 isBotThinking = false,
                 opening = OpeningExplorer.recognize(emptyList(), parsed),
@@ -2114,6 +2139,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun undoStudioMove() {
+        settleStudioClock()
         studioBotJob?.cancel()
         val st = _studioState.value
         if (st.positionHistory.isEmpty()) return
@@ -2144,6 +2170,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 queuedPremove = null,
                 coachRetryPrompt = null,
                 gameStatus = GameStatus(),
+                importedPgnResult = null,
                 gameResultText = null,
                 isBotThinking = false,
                 opening = openingRec,
@@ -2152,6 +2179,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         }
         soundEngine.play(ChessSoundEvent.MOVE, settings.value.selectedSoundPackId)
         updateThreatAsync(previous)
+        restartStudioClockIfNeeded()
         evaluateStudioPosition(speakAlert = false)
         triggerBotTurnIfNeeded()
     }
@@ -2192,6 +2220,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun executeStudioMove(move: ChessMove, fromBot: Boolean = false) {
+        if (!settleStudioClock()) return
         val st = _studioState.value
         val prevPos = st.position
         val prevEval = st.barEvaluation?.takeIf { studioBarJob?.isActive != true && it.fen == prevPos.toFen() && it.variant == prevPos.variant }
@@ -2236,7 +2265,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             fromBot -> ChessBotRoster.banterForMove(bot, san, isCapture, gaveCheck, updatedMoves.size)
             else -> st.botStatusLine
         }
-        val incMs = if (st.playMode != StudioPlayMode.ANALYZE && st.botTimeControl.isTimed && st.moveHistory.isNotEmpty()) {
+        val incMs = if (st.playMode != StudioPlayMode.ANALYZE && st.botTimeControl.isTimed) {
             st.botTimeControl.incrementMs
         } else 0L
         val moverWasWhite = st.position.sideToMove == PieceColor.WHITE
@@ -2260,6 +2289,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 botStatusLine = botLine,
                 coachRetryPrompt = if (fromBot) it.coachRetryPrompt else null,
                 gameStatus = gameStatus,
+                importedPgnResult = null,
                 gameResultText = gameResult,
                 whiteClockMs = nextWhiteClock,
                 blackClockMs = nextBlackClock,
@@ -2305,6 +2335,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     private fun triggerBotTurnIfNeeded() {
         val st = _studioState.value
         if (st.playMode == StudioPlayMode.ANALYZE || st.gameResultText != null) return
+        if (studioClockJob?.isActive != true) restartStudioClockIfNeeded()
         val playerColor = if (st.playerColorWhite) PieceColor.WHITE else PieceColor.BLACK
         if (st.position.sideToMove == playerColor) return
 
@@ -2336,7 +2367,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                     forceCurrent = true
                 )
                 val cur = _studioState.value
-                if (cur.playMode == StudioPlayMode.ANALYZE || cur.gameResultText != null || cur.position.sideToMove == playerColor) {
+                if (cur.playMode == StudioPlayMode.ANALYZE || cur.gameResultText != null || cur.position.sideToMove == playerColor ||
+                    cur.position != st.position || cur.selectedBotId != st.selectedBotId || cur.playerColorWhite != st.playerColorWhite) {
                     return@launch
                 }
                 if (predicted == null || predicted.topMoves.isEmpty()) {
@@ -2364,7 +2396,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 val remaining = targetDelay - (System.currentTimeMillis() - startedAt)
                 if (remaining > 0L) delay(remaining)
                 val stillValid = _studioState.value
-                if (stillValid.playMode == StudioPlayMode.ANALYZE || stillValid.gameResultText != null || stillValid.position.sideToMove == playerColor) {
+                if (stillValid.playMode == StudioPlayMode.ANALYZE || stillValid.gameResultText != null || stillValid.position.sideToMove == playerColor ||
+                    stillValid.position != st.position || stillValid.selectedBotId != st.selectedBotId || stillValid.playerColorWhite != st.playerColorWhite) {
                     return@launch
                 }
                 val pct = (chosenEntry.confidence.coerceIn(0f, 1f) * 100f).roundToInt()
@@ -2385,8 +2418,9 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             delay(if (bot.rating <= 800) 420L else 560L)
 
             val cur = _studioState.value
-            if (cur.playMode == StudioPlayMode.ANALYZE || cur.gameResultText != null) return@launch
-            if (cur.position.sideToMove == playerColor) return@launch
+            if (cur.playMode == StudioPlayMode.ANALYZE || cur.gameResultText != null ||
+                cur.position.sideToMove == playerColor || cur.position != st.position ||
+                cur.selectedBotId != st.selectedBotId || cur.playerColorWhite != st.playerColorWhite) return@launch
 
             var strongEngineUnavailable = false
             val chosenMove: ChessMove? = withContext(Dispatchers.Default) {
@@ -2422,6 +2456,10 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 }
             }
 
+            val afterSearch = _studioState.value
+            if (afterSearch.playMode == StudioPlayMode.ANALYZE || afterSearch.gameResultText != null ||
+                afterSearch.position != cur.position || afterSearch.selectedBotId != st.selectedBotId ||
+                afterSearch.playerColorWhite != st.playerColorWhite || afterSearch.position.sideToMove == playerColor) return@launch
             if (chosenMove == null) {
                 _studioState.update {
                     it.copy(isBotThinking = false, botStatusLine = if (strongEngineUnavailable)
@@ -2517,6 +2555,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                         moveQuality = if (bookHit != null) MoveQuality.BOOK else MoveQuality.GOOD
                     )
                     _latestPayload.value = payload
+                    latestStudioCoachPayload = payload
+                    latestStudioCoachFen = pos.toFen()
                     streamCoachFromPayload(
                         payload = payload,
                         forceSpeak = speakAlert && s.voiceAdvanced.autoSpeakMove,
@@ -2586,6 +2626,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                     moveQuality = quality ?: MoveQuality.GOOD
                 )
                 _latestPayload.value = payload
+                latestStudioCoachPayload = payload
+                latestStudioCoachFen = pos.toFen()
                 streamCoachFromPayload(
                     payload = payload,
                     forceSpeak = speakAlert && if (quality == MoveQuality.BLUNDER) s.voiceAdvanced.autoSpeakBlunder else s.voiceAdvanced.autoSpeakMove,
@@ -2746,6 +2788,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 moveQuality = quality ?: MoveQuality.GOOD
             )
             _latestPayload.value = payload
+            latestStudioCoachPayload = payload
+            latestStudioCoachFen = pos.toFen()
             streamCoachFromPayload(
                 payload = payload,
                 forceSpeak = speakAlert && if (quality == MoveQuality.BLUNDER) s.voiceAdvanced.autoSpeakBlunder else s.voiceAdvanced.autoSpeakMove,
@@ -2762,8 +2806,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
 
     fun saveStudioGameToArchive() {
         val st = _studioState.value
-        val resultTag = st.gameStatus.pgnResult
-        val pgn = ChessBoardEngine.buildPgn(st.moveHistory, st.variant, resultTag)
+        val resultTag = st.pgnResult
+        val pgn = ChessBoardEngine.buildPgn(st.moveHistory, st.variant, resultTag, startPosition = st.startPosition)
         val scoredMoves = st.moveHistory.filter { it.qualityConfirmed }
         val goodMoves = scoredMoves.count {
             it.quality in setOf(MoveQuality.BRILLIANT, MoveQuality.GREAT, MoveQuality.BEST,
@@ -2827,6 +2871,11 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         coachStreamJob?.cancel()
         val persona = currentPersona()
         val s = settings.value
+        if (s.coachHideMoves) {
+            // Streaming chunks can reveal a move before a later redaction is possible.
+            _latestCoachAlert.value = "Move-hiding is on. Ask the coach for a hint."
+            return
+        }
         val detail = CoachDetailLevel.fromId(s.coachDetailLevelId)
         val llmConfig = s.llmAdvanced
         val pitch = effectivePitchFor(persona)
@@ -2995,7 +3044,11 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         if (clean.isBlank()) return
         val persona = currentPersona()
         val s = settings.value
-        val payload = _latestPayload.value
+        val questionPosition = _studioState.value.position
+        val questionFen = questionPosition.toFen()
+        val payload = latestStudioCoachPayload.takeIf { latestStudioCoachFen == questionFen }
+        val questionEval = _studioState.value.evaluation?.takeIf { it.fen == questionFen }
+        val questionGeneration = coachConversationGeneration
         val detail = CoachDetailLevel.fromId(s.coachDetailLevelId)
         val llmConfig = s.llmAdvanced
 
@@ -3013,6 +3066,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
           coachQuestionMutex.withLock {
            try {
+            if (questionGeneration != coachConversationGeneration) return@withLock
             _coachQuestionStatus.value = "Thinking…"
             val installedLlm = modelManager.findBestInstalledLlmPath(s.activeLfm3ModelPath)
             val useCustomApi = llmConfig.coachBackendMode != "local_lfm3" && llmConfig.customApiEnabled &&
@@ -3090,20 +3144,24 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             }
 
             currentCoroutineContext().ensureActive()
+            if (questionGeneration != coachConversationGeneration || _studioState.value.position.toFen() != questionFen) return@withLock
             val rawReply = replyText
-            val activeStudio = _studioState.value
-            val activeEval = activeStudio.evaluation?.takeIf { it.fen == activeStudio.position.toFen() }
-            val topPv = activeEval?.pvLines?.firstOrNull()
-            val factWarning = CoachIntelligence.factCheckCoachReply(rawReply, activeStudio.position, activeEval)
+            var hideMoves = s.coachHideMoves || settings.value.coachHideMoves
+            val topPv = questionEval?.pvLines?.firstOrNull()
+            val factWarning = if (hideMoves) null else withContext(Dispatchers.Default) {
+                CoachIntelligence.factCheckCoachReply(rawReply, questionPosition, questionEval)
+            }
+            if (questionGeneration != coachConversationGeneration || _studioState.value.position.toFen() != questionFen) return@withLock
+            hideMoves = hideMoves || settings.value.coachHideMoves
             val concepts = CoachIntelligence.extractConceptCitations(rawReply)
-            val finalReply = if (s.coachHideMoves) {
+            val finalReply = if (hideMoves) {
                 CoachIntelligence.redactExactMoves(
                     text = rawReply,
-                    bestMoveSan = topPv?.movesSan?.firstOrNull(),
+                    bestMoveSan = topPv?.movesSan?.firstOrNull() ?: payload?.bestMoveSan,
                     bestMoveUci = topPv?.movesUci?.firstOrNull()
                 )
             } else rawReply
-            val citedSquares = if (s.coachHideMoves) emptyList() else CoachIntelligence.extractHighlightedSquares(finalReply)
+            val citedSquares = if (hideMoves) emptyList() else CoachIntelligence.extractHighlightedSquares(finalReply)
             _coachHighlightSquares.value = CoachIntelligence.squaresFromLabels(citedSquares)
             _coachMessages.update { msgs ->
                 (msgs + CoachMessage(
@@ -3111,13 +3169,13 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                     personaName = persona.name,
                     text = finalReply,
                     runtimeSource = runtimeSource,
-                    payloadJson = payload?.toCompactJson(),
+                    payloadJson = if (hideMoves) null else payload?.toCompactJson(),
                     isUserQuery = false,
-                    suggestedTools = if (s.coachHideMoves) emptyList() else suggestedTools,
+                    suggestedTools = if (hideMoves) emptyList() else suggestedTools,
                     highlightedSquares = citedSquares,
                     concepts = concepts,
-                    factCheckWarning = factWarning,
-                    movesHidden = s.coachHideMoves
+                    factCheckWarning = if (hideMoves) null else factWarning,
+                    movesHidden = hideMoves
                 )).takeLast(16)
             }
             _latestCoachAlert.value = finalReply
@@ -3130,7 +3188,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                     speakerId = persona.neuralSpeakerId
                 )
             }
-            suggestedTools.firstOrNull()?.let { if (!s.coachHideMoves) executeCoachTool(it, silent = true) }
+            suggestedTools.firstOrNull()?.let { if (!hideMoves) executeCoachTool(it, silent = true) }
            } finally {
             _coachQuestionStatus.value = null
            }
@@ -3587,12 +3645,19 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun setShowOpeningBookArrows(enabled: Boolean) {
-        viewModelScope.launch { prefsStore.setShowOpeningBookArrows(enabled) }
-        val live = _liveState.value
-        if (live.boardDetected) {
-            val pos = runCatching { ChessBoardEngine.fromFen(live.detectedFen, ChessVariant.STANDARD) }.getOrNull()
-            _liveState.update {
-                it.copy(bookMoves = if (enabled && pos != null) activeOpeningBook?.lookup(pos).orEmpty() else emptyList())
+        viewModelScope.launch {
+            prefsStore.setShowOpeningBookArrows(enabled)
+            val live = _liveState.value
+            val book = activeOpeningBook
+            if (!enabled) {
+                _liveState.update { it.copy(bookMoves = emptyList()) }
+            } else if (live.boardDetected && book != null) {
+                val pos = runCatching { ChessBoardEngine.fromFen(live.detectedFen, ChessVariant.STANDARD) }.getOrNull()
+                val moves = if (pos != null) withContext(Dispatchers.Default) { book.lookup(pos) } else emptyList()
+                _liveState.update {
+                    if (it.detectedFen == live.detectedFen && book === activeOpeningBook && settings.value.showOpeningBookArrows)
+                        it.copy(bookMoves = moves) else it
+                }
             }
         }
     }
@@ -3603,7 +3668,12 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
 
     fun setCoachHideMoves(enabled: Boolean) {
         viewModelScope.launch { prefsStore.setCoachHideMoves(enabled) }
-        if (enabled) _coachHighlightSquares.value = emptyList()
+        if (enabled) {
+            coachStreamJob?.cancel()
+            voiceEngine.stop()
+            _latestCoachAlert.value = "Move-hiding is on. Ask the coach for a hint."
+            _coachHighlightSquares.value = emptyList()
+        }
     }
 
     fun selectCoachHighlightSquares(labels: List<String>) {
@@ -3612,6 +3682,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun clearCoachConversation() {
+        coachConversationGeneration++
         _coachMessages.value = emptyList()
         _coachHighlightSquares.value = emptyList()
     }
@@ -3622,17 +3693,28 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun importOpeningBookBytes(rawName: String, bytes: ByteArray): Result<String> {
+        val importGeneration = openingBookGeneration.incrementAndGet()
         val cleanName = rawName.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "opening_book.bin" }
+        if (bytes.size > PolyglotOpeningBook.MAX_BOOK_BYTES) {
+            return Result.failure(IllegalArgumentException("Opening book exceeds 32 MB limit."))
+        }
         val isEpd = cleanName.endsWith(".epd", ignoreCase = true)
         val parsed = if (isEpd) {
             PolyglotOpeningBook.fromEpdText(cleanName, bytes.toString(Charsets.UTF_8))
         } else {
             PolyglotOpeningBook.fromBinBytes(cleanName, bytes)
         }
-        return parsed.map { book ->
+        return parsed.mapCatching { book ->
             val dir = java.io.File(getApplication<Application>().filesDir, "opening_books").apply { mkdirs() }
             val dest = java.io.File(dir, cleanName)
-            dest.writeBytes(bytes)
+            val temporary = java.io.File.createTempFile("book-", ".part", dir)
+            try {
+                temporary.writeBytes(bytes)
+                check(importGeneration == openingBookGeneration.get()) { "Opening book import was superseded." }
+                check(temporary.renameTo(dest)) { "Could not save opening book." }
+            } finally {
+                temporary.delete()
+            }
             activeOpeningBook = book
             _openingBookInfo.value = OpeningBookUiInfo(
                 name = book.name,
@@ -3654,6 +3736,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun clearOpeningBook() {
+        openingBookGeneration.incrementAndGet()
         val oldPath = _openingBookInfo.value?.path.orEmpty()
         activeOpeningBook = null
         _openingBookInfo.value = null
@@ -3770,7 +3853,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                     progressMoves = ply,
                     totalMoves = totalPlies,
                     liveEstimatedElo = liveElo,
-                    statusLine = "Ply $ply/$totalPlies: $san • Running Est. $liveElo ELO"
+                    statusLine = "Ply $ply/$totalPlies: $san • simulation score $liveElo"
                 )
                 pos = nextPos
                 delay(110L)
@@ -3796,9 +3879,9 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 progressMoves = completedPlies,
                 totalMoves = totalPlies,
                 liveEstimatedElo = finalElo,
-                statusLine = "Benchmark complete: Est. $finalElo ELO ($finalAccuracy% accuracy vs heuristic tier $tierElo)."
+                statusLine = "Simulation complete: score $finalElo (heuristic tier $tierElo; not a player rating)."
             )
-            _statusBanner.value = "EloEye logged: $finalElo ELO"
+            _statusBanner.value = "EloEye simulation logged: score $finalElo (not a player rating)"
         }
     }
 
@@ -3976,7 +4059,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             positionHistory = studio.positionHistory,
             currentPosition = studio.position,
             variant = studio.variant,
-            result = studio.gameStatus.pgnResult,
+            result = studio.pgnResult,
             whiteName = if (studio.playMode != StudioPlayMode.ANALYZE && !studio.playerColorWhite) {
                 if (studio.playMode == StudioPlayMode.PLAY_COACH) currentPersona().name else currentStudioBot().name
             } else "White",
@@ -4159,6 +4242,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             selectedBotId = _studioState.value.selectedBotId,
             playerColorWhite = _studioState.value.playerColorWhite,
             gameStatus = status,
+            importedPgnResult = parsed.result.takeIf { it != "*" },
             gameResultText = if (status.isOver) status.message else null
         )
         evaluateStudioPosition(speakAlert = false)
@@ -4483,7 +4567,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         reviewVariationEvalJob?.cancel()
         val targetFen = pos.toFen()
         reviewVariationEvalJob = viewModelScope.launch {
-            val eval = try { GameReviewAnalyzer.evaluateReviewPosition(pos, engineCoordinator) }
+            val eval = try { GameReviewAnalyzer.evaluateReviewPosition(pos, engineCoordinator, preset = _gameReviewState.value.speedPreset) }
             catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 _gameReviewState.update { current ->
@@ -4521,7 +4605,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 reviewedMove = reviewed,
                 attemptedMove = candidate,
                 variant = st.variant,
-                coordinator = engineCoordinator
+                coordinator = engineCoordinator,
+                preset = st.speedPreset
             ) } catch (e: CancellationException) { throw e } catch (e: Exception) {
                 _statusBanner.value = e.message ?: "Retry evaluation failed."
                 return@launch

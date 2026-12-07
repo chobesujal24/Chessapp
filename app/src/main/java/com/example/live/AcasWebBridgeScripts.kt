@@ -108,26 +108,53 @@ object AcasWebBridgeScripts {
     val RENDERER_STABILITY_SHIM: String = """
         (function() {
           try {
+            const host = (location.hostname || '').toLowerCase();
+            const isChessCom = host === 'chess.com' || host.endsWith('.chess.com');
+            // A page without a mobile viewport otherwise renders in WebView's ~980px
+            // desktop viewport; the portrait board CSS below would never match.
+            if (isChessCom) {
+              let viewport = document.querySelector('meta[name="viewport"]');
+              if (!viewport) {
+                viewport = document.createElement('meta');
+                viewport.name = 'viewport';
+                (document.head || document.documentElement).appendChild(viewport);
+              }
+              if (!/(?:^|,)\s*width\s*=\s*device-width\s*(?:,|$)/i.test(viewport.content || '')) {
+                viewport.content = 'width=device-width, initial-scale=1';
+              }
+            }
+            if (isChessCom && !window.__ACAS_BOARD_FIT__) {
+              window.__ACAS_BOARD_FIT__ = true;
+              const updateBoardFit = () => {
+                const root = document.documentElement;
+                if (!root) return;
+                const width = window.innerWidth;
+                const height = window.innerHeight;
+                const fit = width > 0 && width <= 760 && height > width;
+                root.classList.toggle('acas-portrait-board-fit', fit);
+                if (fit) {
+                  root.style.setProperty('--acas-viewport-width', width + 'px');
+                  root.style.setProperty('--acas-board-size', Math.max(0, Math.min(width, height - 104)) + 'px');
+                }
+              };
+              window.addEventListener('resize', updateBoardFit, { passive: true });
+              updateBoardFit();
+            }
             if (!document.getElementById('acas-lite-css')) {
               const st = document.createElement('style');
               st.id = 'acas-lite-css';
-              const host = (location.hostname || '').toLowerCase();
               let css = 'iframe[src*="doubleclick"], iframe[src*="googlesyndication"], [class*="sidebar-ad"], .ad-banner-container { display: none !important; }';
-              if (host === 'chess.com' || host.endsWith('.chess.com')) {
+              if (isChessCom) {
                 css += `
-                  @media (orientation: portrait) and (max-width: 760px) {
-                    :root {
-                      --acas-board-size: min(100vw, calc(100vh - 104px));
-                    }
-                    html, body {
-                      max-width: 100vw !important;
+                    html.acas-portrait-board-fit, html.acas-portrait-board-fit body {
+                      max-width: var(--acas-viewport-width) !important;
                       overflow-x: hidden !important;
                       overflow-y: auto !important;
                     }
-                    .board-layout-main,
-                    #board-layout-main {
-                      width: 100vw !important;
-                      max-width: 100vw !important;
+                    html.acas-portrait-board-fit .board-layout-main,
+                    html.acas-portrait-board-fit #board-layout-main {
+                      width: var(--acas-viewport-width) !important;
+                      max-width: var(--acas-viewport-width) !important;
                       min-width: 0 !important;
                       margin-left: 0 !important;
                       margin-right: 0 !important;
@@ -136,15 +163,15 @@ object AcasWebBridgeScripts {
                       --boardWidth: var(--acas-board-size) !important;
                       --boardHeight: var(--acas-board-size) !important;
                       --boardMinWidth: var(--acas-board-size) !important;
-                      --boardMaxWidth: 100vw !important;
+                      --boardMaxWidth: var(--acas-viewport-width) !important;
                       --modifiedBoardWidth: var(--acas-board-size) !important;
                       --boardSize: var(--acas-board-size) !important;
                     }
-                    .board-layout-chessboard,
-                    #board-layout-chessboard {
+                    html.acas-portrait-board-fit .board-layout-chessboard,
+                    html.acas-portrait-board-fit #board-layout-chessboard {
                       width: var(--acas-board-size) !important;
                       height: var(--acas-board-size) !important;
-                      max-width: 100vw !important;
+                      max-width: var(--acas-viewport-width) !important;
                       max-height: var(--acas-board-size) !important;
                       min-width: 0 !important;
                       margin: 0 auto !important;
@@ -154,27 +181,27 @@ object AcasWebBridgeScripts {
                       --modifiedBoardWidth: var(--acas-board-size) !important;
                       --boardSize: var(--acas-board-size) !important;
                     }
-                    .board-layout-chessboard wc-chess-board,
-                    .board-layout-chessboard chess-board,
-                    #board-layout-chessboard wc-chess-board,
-                    #board-layout-chessboard chess-board,
-                    #board-play-computer,
-                    #board-single,
-                    #board-vs-personalities,
-                    #board-analysis-board {
+                    html.acas-portrait-board-fit .board-layout-chessboard wc-chess-board,
+                    html.acas-portrait-board-fit .board-layout-chessboard chess-board,
+                    html.acas-portrait-board-fit #board-layout-chessboard wc-chess-board,
+                    html.acas-portrait-board-fit #board-layout-chessboard chess-board,
+                    html.acas-portrait-board-fit #board-play-computer,
+                    html.acas-portrait-board-fit #board-single,
+                    html.acas-portrait-board-fit #board-vs-personalities,
+                    html.acas-portrait-board-fit #board-analysis-board {
                       width: var(--acas-board-size) !important;
                       height: var(--acas-board-size) !important;
-                      max-width: 100vw !important;
+                      max-width: var(--acas-viewport-width) !important;
                       max-height: var(--acas-board-size) !important;
                       min-width: 0 !important;
                       aspect-ratio: 1 / 1 !important;
                       margin: 0 auto !important;
                     }
-                    .board-layout-player,
-                    #board-layout-player-top,
-                    #board-layout-player-bottom {
-                      width: 100vw !important;
-                      max-width: 100vw !important;
+                    html.acas-portrait-board-fit .board-layout-player,
+                    html.acas-portrait-board-fit #board-layout-player-top,
+                    html.acas-portrait-board-fit #board-layout-player-bottom {
+                      width: var(--acas-viewport-width) !important;
+                      max-width: var(--acas-viewport-width) !important;
                       min-width: 0 !important;
                       margin-left: 0 !important;
                       margin-right: 0 !important;
@@ -182,14 +209,13 @@ object AcasWebBridgeScripts {
                       padding-right: 8px !important;
                       box-sizing: border-box !important;
                     }
-                    .board-layout-sidebar,
-                    #board-layout-sidebar {
-                      width: 100vw !important;
-                      max-width: 100vw !important;
+                    html.acas-portrait-board-fit .board-layout-sidebar,
+                    html.acas-portrait-board-fit #board-layout-sidebar {
+                      width: var(--acas-viewport-width) !important;
+                      max-width: var(--acas-viewport-width) !important;
                       margin-left: 0 !important;
                       margin-right: 0 !important;
                     }
-                  }
                 `;
               }
               st.textContent = css;

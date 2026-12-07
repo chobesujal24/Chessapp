@@ -1,13 +1,11 @@
 package com.example.chess
 
-import kotlin.math.abs
-
 enum class PieceSafetyState {
     /** Friendly piece attacked and undefended (or attacked by a strictly cheaper enemy piece). */
     HANGING_FRIENDLY,
-    /** Enemy piece attacked and undefended (free capture!). */
+    /** Enemy piece geometrically attacked and undefended; pins may prevent capture. */
     HANGING_ENEMY,
-    /** Enemy piece attacked by a strictly cheaper friendly piece (winning trade!). */
+    /** Enemy piece attacked by a cheaper friendly piece; not a full exchange analysis. */
     WINNING_CAPTURE
 }
 
@@ -162,6 +160,10 @@ object BoardTacticalAnalyzer {
         if (prevEval == null || currEval == null) return null
         if (prevEval.isMaiaPrimary || currEval.isMaiaPrimary) return null
         if (prevEval.depth <= 0 || currEval.depth <= 0) return null
+        // Mixing scores from unrelated engines creates misleading move badges.
+        if (prevEval.activeEngineNames.isNotEmpty() && currEval.activeEngineNames.isNotEmpty() &&
+            prevEval.activeEngineNames != currEval.activeEngineNames &&
+            currEval.activeEngineNames != listOf("Local rules")) return null
 
         val sign = if (moverColor == PieceColor.WHITE) 1 else -1
         val prevBestUci = prevEval.pvLines.firstOrNull()?.movesUci?.firstOrNull()
@@ -189,8 +191,12 @@ object BoardTacticalAnalyzer {
 
     private fun normalizedMoverScore(scoreCpWhite: Int, mateIn: Int?, sign: Int): Int {
         if (mateIn != null) {
-            val moverMate = mateIn * sign
-            return if (moverMate > 0) 10_000 - abs(moverMate) * 10 else -10_000 + abs(moverMate) * 10
+            // Terminal checkmate is represented as mateIn == 0; the sign comes
+            // from the white-centric terminal score rather than from zero.
+            if (mateIn == 0) return if (scoreCpWhite * sign > 0) 10_000 else -10_000
+            val moverMate = mateIn.toLong() * sign
+            val distance = kotlin.math.abs(moverMate).coerceAtMost(999L).toInt()
+            return if (moverMate > 0) 10_000 - distance * 10 else -10_000 + distance * 10
         }
         return (scoreCpWhite * sign).coerceIn(-1500, 1500)
     }

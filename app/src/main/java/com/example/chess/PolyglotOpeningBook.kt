@@ -42,7 +42,8 @@ class PolyglotOpeningBook private constructor(
     )
 
     fun lookup(pos: ChessPosition, maxMoves: Int = 5): List<BookMoveEntry> {
-        if (pos.variant != ChessVariant.STANDARD && pos.variant != ChessVariant.CHESS960) {
+        // Polyglot uses orthodox castling rights; it does not encode Chess960 rook files.
+        if (pos.variant != ChessVariant.STANDARD) {
             return emptyList()
         }
         val legal = ChessBoardEngine.generateLegalMoves(pos)
@@ -62,33 +63,32 @@ class PolyglotOpeningBook private constructor(
         if (firstIdx >= totalRecords || readKey(data, firstIdx) != key) return emptyList()
 
         val legalByUci = legal.associateBy { it.uci.lowercase() }
-        val matched = mutableListOf<Pair<ChessMove, Int>>()
+        // Aggregate as we scan instead of allocating one object for every record.
+        // A legal move may occur many times and total weights can exceed Int.MAX_VALUE.
+        val grouped = LinkedHashMap<String, Pair<ChessMove, Long>>()
         var i = firstIdx
         while (i < totalRecords && readKey(data, i) == key) {
             val rawMove = readUShort(data, i * RECORD_SIZE + 8)
-            val weight = readUShort(data, i * RECORD_SIZE + 10).coerceAtLeast(1)
-            val uci = decodePolyglotMove(rawMove, pos)
-            val move = legalByUci[uci]
-            if (move != null) {
-                matched.add(move to weight)
+            val weight = readUShort(data, i * RECORD_SIZE + 10)
+            if (weight > 0) {
+                val uci = decodePolyglotMove(rawMove, pos)
+                val move = legalByUci[uci]
+                if (move != null) {
+                    val previous = grouped[move.uci]?.second ?: 0L
+                    grouped[move.uci] = move to (previous + weight.toLong())
+                }
             }
             i++
         }
-        if (matched.isEmpty()) return emptyList()
-
-        val grouped = LinkedHashMap<String, Pair<ChessMove, Int>>()
-        for ((m, w) in matched) {
-            val prev = grouped[m.uci]
-            grouped[m.uci] = m to ((prev?.second ?: 0) + w)
-        }
+        if (grouped.isEmpty()) return emptyList()
         val sorted = grouped.values.sortedByDescending { it.second }
-        val totalWeight = sorted.sumOf { it.second.toLong() }.coerceAtLeast(1L).toFloat()
+        val totalWeight = sorted.sumOf { it.second }.toDouble()
         return sorted.take(maxMoves.coerceIn(1, 12)).map { (move, w) ->
             BookMoveEntry(
                 uci = move.uci,
                 san = ChessBoardEngine.moveToSan(pos, move),
-                weight = w,
-                probability = (w / totalWeight).coerceIn(0f, 1f)
+                weight = w.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+                probability = (w / totalWeight).toFloat().coerceIn(0f, 1f)
             )
         }
     }
@@ -111,13 +111,13 @@ class PolyglotOpeningBook private constructor(
         }
         if (resolved.isEmpty()) return emptyList()
         val sorted = resolved.sortedByDescending { it.second }
-        val totalW = sorted.sumOf { it.second.toLong() }.coerceAtLeast(1L).toFloat()
         return sorted.take(maxMoves.coerceIn(1, 12)).map { (move, w, note) ->
             BookMoveEntry(
                 uci = move.uci,
                 san = ChessBoardEngine.moveToSan(pos, move),
                 weight = w,
-                probability = (w / totalW).coerceIn(0f, 1f),
+                // EPD bm/pv order is not a statistical distribution.
+                probability = 0f,
                 annotation = note
             )
         }
@@ -126,6 +126,9 @@ class PolyglotOpeningBook private constructor(
     companion object {
         const val RECORD_SIZE = 16
         const val MAX_BOOK_BYTES = 32 * 1024 * 1024 // 32 MB safety cap
+        private const val MAX_EPD_LINES = 100_000
+        private const val MAX_EPD_MOVES = 400_000
+        private const val MAX_EPD_LINE_CHARS = 8192
         private val COMMENT_REGEX = Regex("\\bc0\\s+\"([^\"]*)\"")
         private val WS_REGEX = Regex("""\s+""")
 
@@ -156,10 +159,14 @@ class PolyglotOpeningBook private constructor(
 
         fun fromEpdText(name: String, text: String): Result<PolyglotOpeningBook> = runCatching {
             val map = HashMap<String, MutableList<RawEpdMove>>()
+            require(text.length <= MAX_BOOK_BYTES) { "Opening book exceeds 32 MB limit." }
             var moveCount = 0
+            var lineCount = 0
             for (rawLine in text.lineSequence()) {
+                require(rawLine.length <= MAX_EPD_LINE_CHARS) { "EPD line exceeds 8192 characters." }
                 val line = rawLine.trim()
                 if (line.isEmpty() || line.startsWith("#") || line.startsWith("//")) continue
+                require(++lineCount <= MAX_EPD_LINES) { "EPD book exceeds 100,000 positions." }
                 val tokens = line.split(WS_REGEX, limit = 5)
                 if (tokens.size < 5) continue
                 val key = "${tokens[0]} ${tokens[1]} ${tokens[2]} ${tokens[3]}"
@@ -175,7 +182,7 @@ class PolyglotOpeningBook private constructor(
                             moves.forEachIndexed { idx, tok ->
                                 if (tok.isNotBlank()) {
                                     bucket.add(RawEpdMove(tok, (100 - idx * 15).coerceAtLeast(25), comment))
-                                    moveCount++
+                                    require(++moveCount <= MAX_EPD_MOVES) { "EPD book exceeds 400,000 moves." }
                                 }
                             }
                         }
@@ -183,14 +190,14 @@ class PolyglotOpeningBook private constructor(
                             val tok = cleanOp.removePrefix("pm ").trim().substringBefore(' ')
                             if (tok.isNotBlank()) {
                                 bucket.add(RawEpdMove(tok, 60, comment))
-                                moveCount++
+                                require(++moveCount <= MAX_EPD_MOVES) { "EPD book exceeds 400,000 moves." }
                             }
                         }
                         cleanOp.startsWith("pv ") -> {
                             val tok = cleanOp.removePrefix("pv ").trim().substringBefore(' ')
                             if (tok.isNotBlank()) {
                                 bucket.add(RawEpdMove(tok, 45, comment))
-                                moveCount++
+                                require(++moveCount <= MAX_EPD_MOVES) { "EPD book exceeds 400,000 moves." }
                             }
                         }
                     }
@@ -349,14 +356,33 @@ class PolyglotOpeningBook private constructor(
             return lo
         }
 
+        // In-place heapsort on one byte copy avoids millions of boxed Int indices
+        // (and their temporary sort array) for large, unsorted books.
         private fun sortBinRecords(bytes: ByteArray, count: Int): ByteArray {
-            val indices = Array(count) { it }
-            indices.sortWith { a, b ->
-                java.lang.Long.compareUnsigned(readKey(bytes, a), readKey(bytes, b))
+            val out = bytes.copyOf()
+            val temp = ByteArray(RECORD_SIZE)
+            fun swap(a: Int, b: Int) {
+                if (a == b) return
+                val x = a * RECORD_SIZE
+                val y = b * RECORD_SIZE
+                System.arraycopy(out, x, temp, 0, RECORD_SIZE)
+                System.arraycopy(out, y, out, x, RECORD_SIZE)
+                System.arraycopy(temp, 0, out, y, RECORD_SIZE)
             }
-            val out = ByteArray(bytes.size)
-            for (i in 0 until count) {
-                System.arraycopy(bytes, indices[i] * RECORD_SIZE, out, i * RECORD_SIZE, RECORD_SIZE)
+            fun siftDown(start: Int, end: Int) {
+                var root = start
+                while (root < end / 2) {
+                    var child = root * 2 + 1
+                    if (child + 1 < end && java.lang.Long.compareUnsigned(readKey(out, child), readKey(out, child + 1)) < 0) child++
+                    if (java.lang.Long.compareUnsigned(readKey(out, root), readKey(out, child)) >= 0) return
+                    swap(root, child)
+                    root = child
+                }
+            }
+            for (i in count / 2 - 1 downTo 0) siftDown(i, count)
+            for (end in count - 1 downTo 1) {
+                swap(0, end)
+                siftDown(0, end)
             }
             return out
         }

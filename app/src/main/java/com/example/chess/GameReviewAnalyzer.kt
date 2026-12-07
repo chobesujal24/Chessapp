@@ -43,6 +43,7 @@ enum class GameReviewSpeedPreset(
     val moveTimeMs: Int,
     val multiPv: Int = 2
 ) {
+    QUICK("Quick", "0.15s / position · lower depth", moveTimeMs = 150, multiPv = 2),
     FAST("Fast", "0.4s / ply", moveTimeMs = 400, multiPv = 2),
     BALANCED("Balanced", "1.5s / ply", moveTimeMs = 1500, multiPv = 2),
     THOROUGH("Thorough", "5s / ply", moveTimeMs = 5000, multiPv = 2),
@@ -346,9 +347,8 @@ object GameReviewAnalyzer {
         preset: GameReviewSpeedPreset = GameReviewSpeedPreset.BALANCED
     ): EngineEvaluation {
         require(pos.variant in setOf(ChessVariant.STANDARD, ChessVariant.CHESS960)) { "Stockfish review supports standard chess and Chess960 only." }
-        val result = coordinator.evaluatePosition(
-            pos = pos, profiles = reviewEngineProfileFor(preset), perspective = pos.sideToMove,
-            moveOverheadMs = 10, positionHistory = history
+        val result = coordinator.evaluateForGameReview(
+            pos = pos, profile = reviewEngineProfileFor(preset).single(), history = history
         )
         require(result.activeEngineNames.any { it == StockfishProfiles.FULL_NAME || it == "Local rules" }) { "Stockfish 19 Full is unavailable; review was stopped." }
         return result
@@ -452,10 +452,23 @@ object GameReviewAnalyzer {
             val winBeforeWhite = winProbabilityWhite(evalBeforeCp, mateBefore)
             val winAfterWhite = winProbabilityWhite(evalAfterCp, mateAfter)
 
+            fun mateWinner(mate: Int?, cp: Int): PieceColor? = when {
+                mate == null -> null
+                mate > 0 || (mate == 0 && cp > 0) -> PieceColor.WHITE
+                mate < 0 || (mate == 0 && cp < 0) -> PieceColor.BLACK
+                else -> null
+            }
+            val winnerBefore = mateWinner(mateBefore, evalBeforeCp)
+            val winnerAfter = mateWinner(mateAfter, evalAfterCp)
+            val missedForcedMate = winnerBefore == ply.mover && winnerAfter != ply.mover
+            val allowedForcedMate = winnerAfter == ply.mover.opposite() && winnerBefore != ply.mover.opposite()
+            // A later search may discover a forced mate the previous search missed.
+            // Do not blindly give a top move zero loss when that happens.
+            val topMoveWithoutMateSwing = isTopEngineMove && !missedForcedMate && !allowedForcedMate
             val isWhiteMove = ply.mover == PieceColor.WHITE
             val rawWinBeforeMover = if (isWhiteMove) winBeforeWhite else 100.0 - winBeforeWhite
             val rawWinAfterMover = if (isWhiteMove) winAfterWhite else 100.0 - winAfterWhite
-            val effectiveWinAfterMover = if (isTopEngineMove) {
+            val effectiveWinAfterMover = if (topMoveWithoutMateSwing) {
                 maxOf(rawWinBeforeMover, rawWinAfterMover)
             } else {
                 rawWinAfterMover
@@ -480,24 +493,13 @@ object GameReviewAnalyzer {
                 OpeningExplorer.isKnownBookPrefix(uciPrefix)
 
             val isSacrifice = isMaterialSacrifice(posBefore, posAfter, ply.move, ply.mover)
-            fun mateWinner(mate: Int?, cp: Int): PieceColor? = when {
-                mate == null -> null
-                mate > 0 || (mate == 0 && cp > 0) -> PieceColor.WHITE
-                mate < 0 || (mate == 0 && cp < 0) -> PieceColor.BLACK
-                else -> null
-            }
-            val winnerBefore = mateWinner(mateBefore, evalBeforeCp)
-            val winnerAfter = mateWinner(mateAfter, evalAfterCp)
-            val missedForcedMate = winnerBefore == ply.mover && winnerAfter != ply.mover
-            val allowedForcedMate = winnerAfter == ply.mover.opposite() && winnerBefore != ply.mover.opposite()
-
             val prevWasOppError = prevQuality == MoveQuality.MISTAKE ||
                 prevQuality == MoveQuality.BLUNDER ||
                 prevQuality == MoveQuality.MISS
 
             val quality = classifyPly(
                 isBookMove = isBookMove,
-                isTopEngineMove = isTopEngineMove,
+                isTopEngineMove = topMoveWithoutMateSwing,
                 isSacrifice = isSacrifice,
                 winPctBeforeMover = rawWinBeforeMover,
                 winPctAfterMover = effectiveWinAfterMover,
@@ -507,7 +509,7 @@ object GameReviewAnalyzer {
                 allowedForcedMate = allowedForcedMate
             )
 
-            val epl = if (isTopEngineMove) 0.0 else ((rawWinBeforeMover - effectiveWinAfterMover) / 100.0).coerceIn(0.0, 1.0)
+            val epl = if (topMoveWithoutMateSwing) 0.0 else ((rawWinBeforeMover - effectiveWinAfterMover) / 100.0).coerceIn(0.0, 1.0)
             val moveAcc = moveAccuracyFromEpl(epl)
 
             val (headline, explanation) = buildCoachCommentary(
@@ -600,7 +602,8 @@ object GameReviewAnalyzer {
         reviewedMove: ReviewedMove,
         attemptedMove: ChessMove,
         variant: ChessVariant,
-        coordinator: MultiEngineCoordinator
+        coordinator: MultiEngineCoordinator,
+        preset: GameReviewSpeedPreset = GameReviewSpeedPreset.BALANCED
     ): RetryFeedback = withContext(Dispatchers.Default) {
         val posBefore = ChessBoardEngine.fromFen(reviewedMove.fenBefore, variant)
         val san = ChessBoardEngine.moveToSan(posBefore, attemptedMove)
@@ -621,7 +624,7 @@ object GameReviewAnalyzer {
         }
 
         val posAfter = ChessBoardEngine.applyMoveUnchecked(posBefore, attemptedMove)
-        val evalAfter = evaluateReviewPosition(posAfter, coordinator)
+        val evalAfter = evaluateReviewPosition(posAfter, coordinator, preset = preset)
         val winAfterWhite = winProbabilityWhite(evalAfter.scoreCpWhite, evalAfter.mateIn)
         val isWhite = reviewedMove.mover == PieceColor.WHITE
         val winBeforeMover = if (isWhite) reviewedMove.winPctBeforeWhite else 100.0 - reviewedMove.winPctBeforeWhite
@@ -729,16 +732,16 @@ object GameReviewAnalyzer {
         }
 
         val body = when (quality) {
-            MoveQuality.BRILLIANT -> "An audacious piece sacrifice that seizes the initiative and keeps the evaluation at $scoreStr."
-            MoveQuality.GREAT -> "You found the only strong move in a critical position ($scoreStr)."
-            MoveQuality.BEST -> "Spot-on play. ${ply.san} is the engine's top choice ($scoreStr)."
+            MoveQuality.BRILLIANT -> "A possible material sacrifice that the engine evaluates at $scoreStr. Verify the continuation at greater depth."
+            MoveQuality.GREAT -> "A strong move with a large gap to the engine’s next line ($scoreStr)."
+            MoveQuality.BEST -> if (bestSan == ply.san) "The engine’s top choice at this search depth ($scoreStr)." else "Close to the engine’s top choice, $bestSan ($scoreStr)."
             MoveQuality.EXCELLENT -> "Very accurate move ($scoreStr). ${if (bestSan != ply.san) "$bestSan was slightly sharper." else ""}".trim()
             MoveQuality.GOOD -> "Solid continuation ($scoreStr), though $bestSan kept a bit more pressure."
             MoveQuality.BOOK -> if (!openingName.isNullOrBlank()) "Standard opening theory in the $openingName." else "Mainline opening theory."
             MoveQuality.INACCURACY -> "Allows the opponent some counterplay ($scoreStr). $bestSan was more precise."
             MoveQuality.MISTAKE -> "Gives away significant advantage (${formatCp(evalBeforeCp, null)} → $scoreStr). $bestSan was stronger."
-            MoveQuality.MISS -> "Missed a concrete tactical chance! Playing $bestSan would have punished your opponent's error."
-            MoveQuality.BLUNDER -> "A decisive error (${formatCp(evalBeforeCp, null)} → $scoreStr). $bestSan was needed to stay in the game."
+            MoveQuality.MISS -> "The engine preferred $bestSan; review the line for the missed opportunity ($scoreStr)."
+            MoveQuality.BLUNDER -> "The evaluation dropped (${formatCp(evalBeforeCp, null)} → $scoreStr). The engine preferred $bestSan."
         }
         return headline to body
     }

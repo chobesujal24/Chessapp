@@ -199,7 +199,7 @@ enum class NeuralMaiaRole(val label: String, val summary: String) {
     ),
     FUSION(
         label = "Fusion (Maia + SF)",
-        summary = "Filters out Stockfish blunders beyond your tolerance, then ranks the safe moves by Maia human probability."
+        summary = "Ranks local Stockfish candidates within your tolerance by Maia probability. Other engine sources do not blend; safety depends on completed search."
     ),
     OVERLAY(
         label = "Companion overlay",

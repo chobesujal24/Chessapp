@@ -6,10 +6,7 @@ import java.io.File
 data class OpeningContinuation(
     val uci: String,
     val san: String,
-    val name: String,
-    val whiteWinPct: Int,
-    val drawPct: Int,
-    val blackWinPct: Int
+    val name: String
 )
 
 data class OpeningRecognition(
@@ -125,55 +122,55 @@ object OpeningExplorer {
 
     private val continuationTree: Map<List<String>, List<OpeningContinuation>> = mapOf(
         emptyList<String>() to listOf(
-            OpeningContinuation("e2e4", "e4", "King's Pawn", 38, 32, 30),
-            OpeningContinuation("d2d4", "d4", "Queen's Pawn", 40, 34, 26),
-            OpeningContinuation("g1f3", "Nf3", "Réti System", 39, 36, 25),
-            OpeningContinuation("c2c4", "c4", "English Opening", 39, 34, 27)
+            OpeningContinuation("e2e4", "e4", "King's Pawn"),
+            OpeningContinuation("d2d4", "d4", "Queen's Pawn"),
+            OpeningContinuation("g1f3", "Nf3", "Réti System"),
+            OpeningContinuation("c2c4", "c4", "English Opening")
         ),
         listOf("e2e4") to listOf(
-            OpeningContinuation("c7c5", "c5", "Sicilian Defense", 36, 32, 32),
-            OpeningContinuation("e7e5", "e5", "Open Game", 38, 35, 27),
-            OpeningContinuation("e7e6", "e6", "French Defense", 39, 33, 28),
-            OpeningContinuation("c7c6", "c6", "Caro-Kann", 37, 36, 27)
+            OpeningContinuation("c7c5", "c5", "Sicilian Defense"),
+            OpeningContinuation("e7e5", "e5", "Open Game"),
+            OpeningContinuation("e7e6", "e6", "French Defense"),
+            OpeningContinuation("c7c6", "c6", "Caro-Kann")
         ),
         listOf("e2e4", "e7e5") to listOf(
-            OpeningContinuation("g1f3", "Nf3", "King's Knight", 39, 35, 26),
-            OpeningContinuation("b1c3", "Nc3", "Vienna Game", 37, 32, 31),
-            OpeningContinuation("f2f4", "f4", "King's Gambit", 41, 22, 37)
+            OpeningContinuation("g1f3", "Nf3", "King's Knight"),
+            OpeningContinuation("b1c3", "Nc3", "Vienna Game"),
+            OpeningContinuation("f2f4", "f4", "King's Gambit")
         ),
         listOf("e2e4", "e7e5", "g1f3") to listOf(
-            OpeningContinuation("b8c6", "Nc6", "Main Line", 38, 36, 26),
-            OpeningContinuation("g8f6", "Nf6", "Petrov's Defense", 34, 44, 22)
+            OpeningContinuation("b8c6", "Nc6", "Main Line"),
+            OpeningContinuation("g8f6", "Nf6", "Petrov's Defense")
         ),
         listOf("e2e4", "e7e5", "g1f3", "b8c6") to listOf(
-            OpeningContinuation("f1b5", "Bb5", "Ruy Lopez", 40, 36, 24),
-            OpeningContinuation("f1c4", "Bc4", "Italian Game", 39, 34, 27),
-            OpeningContinuation("d2d4", "d4", "Scotch Game", 38, 35, 27)
+            OpeningContinuation("f1b5", "Bb5", "Ruy Lopez"),
+            OpeningContinuation("f1c4", "Bc4", "Italian Game"),
+            OpeningContinuation("d2d4", "d4", "Scotch Game")
         ),
         listOf("e2e4", "c7c5") to listOf(
-            OpeningContinuation("g1f3", "Nf3", "Open Sicilian", 38, 32, 30),
-            OpeningContinuation("b1c3", "Nc3", "Closed Sicilian", 36, 33, 31),
-            OpeningContinuation("c2c3", "c3", "Alapin Sicilian", 37, 34, 29)
+            OpeningContinuation("g1f3", "Nf3", "Open Sicilian"),
+            OpeningContinuation("b1c3", "Nc3", "Closed Sicilian"),
+            OpeningContinuation("c2c3", "c3", "Alapin Sicilian")
         ),
         listOf("d2d4") to listOf(
-            OpeningContinuation("g8f6", "Nf6", "Indian Defenses", 38, 36, 26),
-            OpeningContinuation("d7d5", "d5", "Classical d5", 39, 36, 25),
-            OpeningContinuation("f7f5", "f5", "Dutch Defense", 43, 28, 29)
+            OpeningContinuation("g8f6", "Nf6", "Indian Defenses"),
+            OpeningContinuation("d7d5", "d5", "Classical d5"),
+            OpeningContinuation("f7f5", "f5", "Dutch Defense")
         ),
         listOf("d2d4", "d7d5") to listOf(
-            OpeningContinuation("c2c4", "c4", "Queen's Gambit", 41, 36, 23),
-            OpeningContinuation("c1f4", "Bf4", "London System", 38, 35, 27),
-            OpeningContinuation("g1f3", "Nf3", "Zukertort", 38, 36, 26)
+            OpeningContinuation("c2c4", "c4", "Queen's Gambit"),
+            OpeningContinuation("c1f4", "Bf4", "London System"),
+            OpeningContinuation("g1f3", "Nf3", "Zukertort")
         ),
         listOf("d2d4", "d7d5", "c2c4") to listOf(
-            OpeningContinuation("e7e6", "e6", "Queen's Gambit Declined", 39, 39, 22),
-            OpeningContinuation("c7c6", "c6", "Slav Defense", 38, 38, 24),
-            OpeningContinuation("d5c4", "dxc4", "Queen's Gambit Accepted", 42, 34, 24)
+            OpeningContinuation("e7e6", "e6", "Queen's Gambit Declined"),
+            OpeningContinuation("c7c6", "c6", "Slav Defense"),
+            OpeningContinuation("d5c4", "dxc4", "Queen's Gambit Accepted")
         ),
         listOf("d2d4", "g8f6") to listOf(
-            OpeningContinuation("c2c4", "c4", "Main Line c4", 40, 35, 25),
-            OpeningContinuation("c1f4", "Bf4", "London System", 37, 36, 27),
-            OpeningContinuation("g1f3", "Nf3", "Torre / Colle", 38, 37, 25)
+            OpeningContinuation("c2c4", "c4", "Main Line c4"),
+            OpeningContinuation("c1f4", "Bf4", "London System"),
+            OpeningContinuation("g1f3", "Nf3", "Torre / Colle")
         )
     )
 

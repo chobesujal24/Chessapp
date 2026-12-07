@@ -155,7 +155,7 @@ fun EnginesModelsScreen(
                 Column {
                     Text("AI Lab • Engines & LLMs", style = MaterialTheme.typography.titleLarge, color = theme.textPrimary)
                     Text(
-                        "Choose Neural Maia as your primary arrow engine (with % move probabilities) or as a companion overlay alongside Stockfish. Eval bars can run on objective Stockfish 19 Full (cp/mate + Best/Blunder labels) or Maia's own human win %. Game review always uses Stockfish 19 Full.",
+                        "Choose Neural Maia as your primary arrow engine or companion overlay. Fusion needs local Stockfish lines; higher-priority external or cloud sources and local fallback do not blend. Eval bars can use Stockfish 19 Full or Maia's human win %. Game review uses Stockfish 19 Full.",
                         style = MaterialTheme.typography.bodySmall,
                         color = theme.textSecondary
                     )
@@ -1055,6 +1055,7 @@ private fun EngineProfileCard(
                 if (profile.kind == EngineKind.EXTERNAL_WS || profile.kind == EngineKind.NATIVE_STOCKFISH_UCI) {
                 // Custom UCI Options (Stockfish 19 + External WS; validated against control chars / unsafe keys)
                 Text("Custom UCI Options (setoption)", style = MaterialTheme.typography.labelMedium, color = theme.secondary)
+                Text("Threads, Hash, MultiPV, strength and variant are controlled above, not by custom options.", style = MaterialTheme.typography.bodySmall, color = theme.textSecondary)
                 profile.customUciOptions.forEach { (k, v) ->
                     NeumorphicWell(
                         cornerRadius = 12.dp,

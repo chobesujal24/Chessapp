@@ -78,7 +78,14 @@ internal class NativeStockfishClient(private val context: Context?) {
                 val legal = ChessBoardEngine.generateLegalMoves(pos)
                 if (legal.isEmpty() || cancelled.get()) return@execute
                 val lite = StockfishProfiles.isLite(profile)
-                if (session?.lite != lite) { session?.shutdown(); session = null }
+                val sanitizedCustom = profile.customUciOptions.entries.mapNotNull { (k, v) ->
+                    UciSearchSettings.sanitizeCustomOption(k, v)
+                }.toMap()
+                // UCI has no general way to restore a removed option to its default.
+                // Recreate the engine so options cannot leak into another profile or review.
+                if (session?.lite != lite || session?.requiresCustomReset(sanitizedCustom.keys) == true) {
+                    session?.shutdown(); session = null
+                }
                 var current = session
                 if (current == null || !current.isAlive()) {
                     current?.shutdown()
@@ -97,9 +104,6 @@ internal class NativeStockfishClient(private val context: Context?) {
                 val limitStrength = profile.limitStrength
                 val uciElo = profile.uciElo.coerceIn(1320, 3190)
                 val chess960 = pos.variant == ChessVariant.CHESS960
-                val sanitizedCustom = profile.customUciOptions.entries.mapNotNull { (k, v) ->
-                    UciSearchSettings.sanitizeCustomOption(k, v)
-                }.toMap()
                 if (engine.applyOptionsIfChanged(threads, hashMb, multiPv, skill, limitStrength, uciElo, chess960, sanitizedCustom)) {
                     engine.send("isready")
                     engine.await("readyok", 90_000)
@@ -180,6 +184,10 @@ internal class NativeStockfishClient(private val context: Context?) {
         private var lastElo = -1
         private var lastChess960: Boolean? = null
         private var lastCustomOptions: Map<String, String> = emptyMap()
+
+        fun requiresCustomReset(nextKeys: Set<String>): Boolean = lastCustomOptions.keys.any { old ->
+            nextKeys.none { it.equals(old, ignoreCase = true) }
+        }
 
         fun applyOptionsIfChanged(
             threads: Int,

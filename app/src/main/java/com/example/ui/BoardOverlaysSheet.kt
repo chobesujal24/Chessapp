@@ -52,6 +52,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,6 +70,9 @@ import com.example.chess.PolyglotOpeningBook
 import com.example.data.AcasSettings
 import com.example.maia.NeuralMaiaSelection
 import com.example.viewmodel.OpeningBookUiInfo
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -304,7 +308,7 @@ fun BoardOverlaysSheet(
                     FilterChip(
                         selected = settings.showHangingPieces,
                         onClick = onToggleHangingPieces,
-                        label = { Text("Hanging Pieces (!)") },
+                        label = { Text("Hanging Pieces (heuristic)") },
                         leadingIcon = { Icon(Icons.Filled.WarningAmber, contentDescription = null, modifier = Modifier.size(16.dp)) },
                         modifier = Modifier.testTag("overlay_hanging_pieces")
                     )
@@ -317,7 +321,7 @@ fun BoardOverlaysSheet(
                     FilterChip(
                         selected = settings.movesOnDemand,
                         onClick = onToggleMovesOnDemand,
-                        label = { Text("Moves On Demand") },
+                        label = { Text("Moves On Demand (Studio)") },
                         leadingIcon = { Icon(Icons.Filled.TouchApp, contentDescription = null, modifier = Modifier.size(16.dp)) },
                         modifier = Modifier.testTag("overlay_moves_on_demand")
                     )
@@ -384,11 +388,15 @@ fun BoardOverlaysSheet(
             // Tier 2 (#8): External Polyglot (.bin) / Annotated (.epd) Opening Book
             val ctx = LocalContext.current
             var bookError by remember { mutableStateOf<String?>(null) }
+            var bookImporting by remember { mutableStateOf(false) }
+            val bookScope = rememberCoroutineScope()
             val bookLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.OpenDocument()
             ) { uri ->
                 if (uri == null) return@rememberLauncherForActivityResult
-                runCatching {
+                bookScope.launch {
+                  bookImporting = true
+                  val result = withContext(Dispatchers.IO) { runCatching {
                     var displayName = "opening_book.bin"
                     ctx.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
                         if (c.moveToFirst()) {
@@ -413,12 +421,16 @@ fun BoardOverlaysSheet(
                         out.toByteArray()
                     }
                     onImportOpeningBook(displayName, bytes).getOrThrow()
-                }.fold(
+                  } }
+                  bookImporting = false
+                  result.fold(
                     onSuccess = { bookError = null },
                     onFailure = { bookError = it.message ?: "Invalid .bin / .epd file." }
-                )
+                  )
+                }
             }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (bookImporting) Text("Loading opening book…", style = MaterialTheme.typography.bodySmall)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -459,7 +471,7 @@ fun BoardOverlaysSheet(
                                 color = cs.onSurfaceVariant
                             )
                         }
-                        IconButton(onClick = onClearOpeningBook, modifier = Modifier.testTag("overlay_clear_book")) {
+                        IconButton(onClick = onClearOpeningBook, enabled = !bookImporting, modifier = Modifier.testTag("overlay_clear_book")) {
                             Icon(Icons.Filled.Close, contentDescription = "Unload Opening Book")
                         }
                     }
@@ -483,6 +495,7 @@ fun BoardOverlaysSheet(
                 }
                 OutlinedButton(
                     onClick = { bookLauncher.launch(arrayOf("*/*")) },
+                    enabled = !bookImporting,
                     modifier = Modifier.fillMaxWidth().testTag("overlay_import_book")
                 ) {
                     Icon(Icons.Filled.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))

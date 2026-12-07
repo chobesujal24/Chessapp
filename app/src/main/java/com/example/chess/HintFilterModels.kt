@@ -55,8 +55,15 @@ object HintFilters {
             pvLines = emptyList(),
             maiaPredictionUci = null,
             maiaPredictionSan = null,
+            maiaPredictionSpoken = null,
             opponentReplyUci = null,
-            opponentReplySan = null
+            opponentReplySan = null,
+            premoveUci = null,
+            premoveSan = null,
+            premoveSpoken = null,
+            premoveIsSafe = false,
+            premoveConfidence = 0f,
+            premoveReason = ""
         )
         val filteredPv = evaluation.pvLines.filter { pv ->
             pv.movesUci.firstOrNull()?.startsWith(selAlg, ignoreCase = true) == true
@@ -66,8 +73,15 @@ object HintFilters {
             pvLines = filteredPv,
             maiaPredictionUci = if (maiaMatches) evaluation.maiaPredictionUci else null,
             maiaPredictionSan = if (maiaMatches) evaluation.maiaPredictionSan else null,
+            maiaPredictionSpoken = if (maiaMatches) evaluation.maiaPredictionSpoken else null,
             opponentReplyUci = null,
-            opponentReplySan = null
+            opponentReplySan = null,
+            premoveUci = null,
+            premoveSan = null,
+            premoveSpoken = null,
+            premoveIsSafe = false,
+            premoveConfidence = 0f,
+            premoveReason = ""
         )
     }
 

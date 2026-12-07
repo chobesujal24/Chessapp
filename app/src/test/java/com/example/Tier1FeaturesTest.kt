@@ -316,6 +316,8 @@ class Tier1FeaturesTest {
     fun gameReviewSpeedPresetsAndEtaFormatting() = runBlocking {
         assertEquals(GameReviewSpeedPreset.BALANCED, GameReviewSpeedPreset.fromStored("unknown"))
         assertEquals(GameReviewSpeedPreset.FAST, GameReviewSpeedPreset.fromStored("FAST"))
+        assertEquals(GameReviewSpeedPreset.QUICK, GameReviewSpeedPreset.fromStored("QUICK"))
+        assertEquals(150, GameReviewSpeedPreset.QUICK.moveTimeMs)
         assertEquals(400, GameReviewSpeedPreset.FAST.moveTimeMs)
         assertEquals(1500, GameReviewSpeedPreset.BALANCED.moveTimeMs)
         assertEquals(5000, GameReviewSpeedPreset.THOROUGH.moveTimeMs)

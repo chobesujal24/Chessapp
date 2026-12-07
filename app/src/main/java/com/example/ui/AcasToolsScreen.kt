@@ -568,7 +568,7 @@ private fun ThemesAndCustomizationModule(viewModel: AcasMainViewModel) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Filled.Language, contentDescription = null, tint = theme.secondary, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(6.dp))
-            Text("Localization (${AcasI18n.supportedLocales.size} Languages)", style = MaterialTheme.typography.labelMedium, color = theme.secondary)
+            Text("Navigation labels & system voice language (${AcasI18n.supportedLocales.size} options; UI translation is partial)", style = MaterialTheme.typography.labelMedium, color = theme.secondary)
         }
         Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             AcasI18n.supportedLocales.forEach { loc ->
@@ -892,7 +892,7 @@ private fun CoachProfilesGalleryModule(viewModel: AcasMainViewModel) {
 
         NeumorphicSliderRow(
             label = "Coach Voice Speed",
-            valueText = "${"%.2f".format(settings.coachVoiceSpeedMultiplier)}x",
+            valueText = "${"%.2f".format(java.util.Locale.US, settings.coachVoiceSpeedMultiplier)}x",
             value = settings.coachVoiceSpeedMultiplier,
             range = 0.75f..1.45f,
             onValueChange = { viewModel.setCoachVoiceSpeed(it) }
@@ -1050,9 +1050,9 @@ private fun EloEyeModule(viewModel: AcasMainViewModel) {
             Icon(Icons.Filled.Speed, contentDescription = null, tint = theme.accentBright, modifier = Modifier.size(22.dp))
             Spacer(Modifier.width(10.dp))
             Column {
-                Text("EloEye Performance Estimator", style = MaterialTheme.typography.titleMedium, color = theme.textPrimary)
+                Text("EloEye Engine Sparring Simulation", style = MaterialTheme.typography.titleMedium, color = theme.textPrimary)
                 Text(
-                    "Heuristic sparring profiles; these are not Maia models or calibrated ratings",
+                    "Simulates engine and heuristic moves; it does not measure your play or rating.",
                     style = MaterialTheme.typography.bodySmall,
                     color = theme.textSecondary
                 )
@@ -1084,9 +1084,9 @@ private fun EloEyeModule(viewModel: AcasMainViewModel) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Estimated Rating", style = MaterialTheme.typography.labelMedium, color = theme.textSecondary)
+                    Text("Simulation score (not a rating)", style = MaterialTheme.typography.labelMedium, color = theme.textSecondary)
                     Text(
-                        "${runState.liveEstimatedElo} ELO",
+                        "${runState.liveEstimatedElo}",
                         style = MaterialTheme.typography.headlineSmall,
                         color = theme.accentBright
                     )
@@ -1142,7 +1142,7 @@ private fun EloEyeModule(viewModel: AcasMainViewModel) {
 
     Text("Saved EloEye History (Room Local DB)", style = MaterialTheme.typography.titleSmall, color = theme.textPrimary)
     if (sessions.isEmpty()) {
-        EmptyGlassCard("No EloEye benchmarks yet. Run a test above to log your performance trend.")
+        EmptyGlassCard("No EloEye simulations yet. Run one above to log a heuristic score.")
     } else {
         sessions.forEach { s ->
             GlassCard(

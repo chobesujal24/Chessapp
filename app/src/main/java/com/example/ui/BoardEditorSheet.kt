@@ -92,7 +92,7 @@ private val EDITOR_PIECE_ORDER = listOf(
 )
 
 /**
- * Full-screen Material 3 Visual Board Editor for building custom Standard / Chess960 positions
+ * Full-screen Material 3 Visual Board Editor for building custom Standard positions
  * with live Stockfish 19 legality diagnostics and one-tap Analyze or Play From Here actions.
  */
 @Composable
@@ -193,12 +193,12 @@ fun BoardEditorDialog(
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Visual Board Editor",
+                            text = "Visual Board Editor (Standard)",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Tap a piece below, then tap squares to place or toggle",
+                            text = "Standard rules; using this position switches the board to Standard.",
                             style = MaterialTheme.typography.labelSmall,
                             color = cs.onSurfaceVariant,
                             maxLines = 1,
