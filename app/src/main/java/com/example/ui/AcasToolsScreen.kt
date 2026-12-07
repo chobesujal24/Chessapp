@@ -490,8 +490,8 @@ private fun ThemesAndCustomizationModule(viewModel: AcasMainViewModel) {
         NeumorphicSliderRow(
             label = "A.C.A.S Move Display Delay",
             valueText = "${settings.moveDisplayDelayMs} ms",
-            value = settings.moveDisplayDelayMs.toFloat(),
-            range = 0f..1500f,
+            value = settings.moveDisplayDelayMs.toFloat().coerceIn(0f, 3000f),
+            range = 0f..3000f,
             onValueChange = { viewModel.setMoveDisplayDelayMs((it / 50f).roundToInt() * 50) }
         )
 
@@ -510,7 +510,7 @@ private fun ThemesAndCustomizationModule(viewModel: AcasMainViewModel) {
         SettingToggleRow("Only Calculate Own Turn", "A.C.A.S focus mode: skip engine search during enemy turn", settings.onlyCalculateOwnTurn) {
             viewModel.setOnlyCalculateOwnTurn(!settings.onlyCalculateOwnTurn)
         }
-        SettingToggleRow("Reverse Side Calculation", "Analyze best moves for the opposite color side", settings.reverseSideMode) {
+        SettingToggleRow("Reverse Side Perspective", "Flip hint perspective (own-turn filter, Maia framing, hanging markers) to the opposite color", settings.reverseSideMode) {
             viewModel.setReverseSideMode(!settings.reverseSideMode)
         }
         SettingToggleRow("TTS Announce Premoves", "Speak verified premoves aloud with tactical alerts", (settings.ttsAnnouncePremove || settings.voiceAdvanced.autoSpeakPremove)) {

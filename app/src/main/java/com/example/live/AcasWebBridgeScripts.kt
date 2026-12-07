@@ -227,6 +227,21 @@ object AcasWebBridgeScripts {
 
     val INJECTION_SCRIPT: String = """
         (function() {
+          const TRUSTED_HOSTS = [
+            'lichess.org',
+            'chess.com',
+            'pychess.org',
+            'playstrategy.org',
+            'chesstempo.com',
+            'chess.org',
+            'papergames.io',
+            'chess.net'
+          ];
+          const pageProto = (location.protocol || '').toLowerCase();
+          const pageHost = (location.hostname || '').toLowerCase().replace(/\.$/, '');
+          if (pageProto !== 'https:' || !TRUSTED_HOSTS.some(d => pageHost === d || pageHost.endsWith('.' + d))) {
+            return;
+          }
           if (window.__ACAS_BRIDGE_INSTALLED__) {
             if (window.__ACAS_SCAN_NOW__) window.__ACAS_SCAN_NOW__();
             return;
@@ -247,9 +262,37 @@ object AcasWebBridgeScripts {
           let lockedGameKey = '';
           let lockedPlayerColor = '';
           let lastReportedPlayerColor = '';
+          let castlingGameKey = '';
+          let lostCastling = 0;
 
           function queryRoot(el) {
             return (el && el.shadowRoot) ? el.shadowRoot : el;
+          }
+
+          // SVG elements expose className as SVGAnimatedString instead of a plain string.
+          function getClassName(el) {
+            if (!el) return '';
+            if (typeof el.className === 'string') return el.className;
+            if (el.className && typeof el.className.baseVal === 'string') return el.className.baseVal;
+            return (el.getAttribute && el.getAttribute('class')) || '';
+          }
+
+          function currentGameKey() {
+            const host = (location.hostname || '').toLowerCase().replace(/\.$/, '');
+            let path = (location.pathname || '/').toLowerCase().replace(/\/+$/, '') || '/';
+            if (host === 'lichess.org' || host.endsWith('.lichess.org') ||
+                host === 'playstrategy.org' || host.endsWith('.playstrategy.org') ||
+                host === 'pychess.org' || host.endsWith('.pychess.org')) {
+              if (path.endsWith('/white') && path.length > 6) path = path.slice(0, -6);
+              else if (path.endsWith('/black') && path.length > 6) path = path.slice(0, -6);
+            }
+            return host + ':' + path;
+          }
+
+          function isHiddenElement(el) {
+            if (!el || !window.getComputedStyle) return false;
+            const style = window.getComputedStyle(el);
+            return !!(style && (style.display === 'none' || style.visibility === 'hidden' || parseFloat(style.opacity) < 0.2));
           }
 
           function findBoardElement() {
@@ -282,6 +325,17 @@ object AcasWebBridgeScripts {
                 if (el && el.getBoundingClientRect().width > 120) return el;
               }
             }
+            // Cautious fallback for chessboard.js / react-chessboard ([data-square="e4"])
+            const sampleSq = document.querySelector('[data-square="e4"]');
+            if (sampleSq) {
+              let node = sampleSq.parentElement;
+              for (let depth = 0; depth < 4 && node; depth++) {
+                if (node.querySelectorAll('[data-square]').length >= 64 && node.getBoundingClientRect().width > 120) {
+                  return node;
+                }
+                node = node.parentElement;
+              }
+            }
             return null;
           }
 
@@ -293,6 +347,15 @@ object AcasWebBridgeScripts {
             if (cgWrap) {
               if (cgWrap.classList.contains('orientation-black') || cgWrap.classList.contains('ct-flipped')) return 'b';
               if (cgWrap.classList.contains('orientation-white')) return 'w';
+            }
+            const a1Sq = root.querySelector('[data-square="a1"]');
+            const a8Sq = root.querySelector('[data-square="a8"]');
+            if (a1Sq && a8Sq) {
+              const r1 = a1Sq.getBoundingClientRect();
+              const r8 = a8Sq.getBoundingClientRect();
+              if (r1.width > 0 && r8.width > 0 && Math.abs(r1.top - r8.top) > 10) {
+                return r1.top < r8.top ? 'b' : 'w';
+              }
             }
             const coords = root.querySelectorAll('.coordinate-light, .coordinate-dark, coords.ranks coord');
             if (coords.length > 0) {
@@ -307,7 +370,7 @@ object AcasWebBridgeScripts {
           // Works even when coordinate labels are hidden in site preferences.
           function detectPlayerColor(boardEl, orientation) {
             const host = (location.hostname || '').toLowerCase();
-            const gameKey = host + ':' + (location.pathname || '/');
+            const gameKey = currentGameKey();
             if (gameKey !== lockedGameKey) {
               lockedGameKey = gameKey;
               lockedPlayerColor = '';
@@ -347,6 +410,28 @@ object AcasWebBridgeScripts {
             return orientation;
           }
 
+          function parsePieceToken(raw) {
+            if (!raw) return null;
+            const trimmed = String(raw).trim();
+            const codeMatch = trimmed.match(/^([wb])([pnbrqk])$/i);
+            if (codeMatch) {
+              const isW = codeMatch[1].toLowerCase() === 'w';
+              const role = codeMatch[2].toLowerCase();
+              return isW ? role.toUpperCase() : role;
+            }
+            const lower = trimmed.toLowerCase();
+            const isW = lower.includes('white') || /\b(?:ct-piece-|ct-|piece-)?w[pnbrqk]\b/.test(lower);
+            const isB = lower.includes('black') || /\b(?:ct-piece-|ct-|piece-)?b[pnbrqk]\b/.test(lower);
+            if (isW === isB) return null;
+            const roleMap = { queen: 'q', rook: 'r', bishop: 'b', knight: 'n', pawn: 'p', king: 'k' };
+            for (const k in roleMap) {
+              if (lower.includes(k)) return isW ? roleMap[k].toUpperCase() : roleMap[k];
+            }
+            const shortM = lower.match(/\b(?:ct-piece-|ct-|piece-)?([wb])([pnbrqk])\b/);
+            if (shortM) return shortM[1] === 'w' ? shortM[2].toUpperCase() : shortM[2];
+            return null;
+          }
+
           function parseChessTempoBoard(boardEl, orientation) {
             if (!boardEl || (!boardEl.classList.contains('ct-board-squares') && !boardEl.classList.contains('ct-board'))) {
               return null;
@@ -356,30 +441,58 @@ object AcasWebBridgeScripts {
             const sqW = rect.width / 8;
             const sqH = rect.height / 8;
             const grid = Array.from({ length: 8 }, () => Array(8).fill(null));
-            const pieces = boardEl.querySelectorAll('.ct-piece, img[class*="piece"]');
-            const roleMap = { pawn: 'p', knight: 'n', bishop: 'b', rook: 'r', queen: 'q', king: 'k', p: 'p', n: 'n', b: 'b', r: 'r', q: 'q', k: 'k' };
-            let count = 0, hasWK = false, hasBK = false;
+            const pieces = boardEl.querySelectorAll('.ct-piece, [data-piece], img[class*="piece"]');
+            let count = 0, hasWK = false, hasBK = false, sawAnim = false;
             pieces.forEach(p => {
-              const cls = (p.className || '').toLowerCase();
-              const isW = cls.includes('white') || /\bct-piece-w/.test(cls) || /\bw[pnbrqk]\b/.test(cls);
-              const isB = cls.includes('black') || /\bct-piece-b/.test(cls) || /\bb[pnbrqk]\b/.test(cls);
-              if (!isW && !isB) return;
-              let sym = null;
-              for (const k of ['queen','rook','bishop','knight','pawn','king']) {
-                if (cls.includes(k)) { sym = roleMap[k]; break; }
-              }
-              if (!sym) {
-                const m = cls.match(/\b[wb]([pnbrqk])\b/);
-                if (m) sym = m[1];
-              }
-              if (!sym) return;
+              const cls = getClassName(p).toLowerCase();
+              if (cls.includes('dragging') || cls.includes('ghost') || cls.includes('captured') || cls.includes('ct-promotion')) return;
+              if (cls.includes('anim')) { sawAnim = true; return; }
+              if (isHiddenElement(p)) return;
+              const ch = parsePieceToken(p.getAttribute ? p.getAttribute('data-piece') : '') ||
+                parsePieceToken(cls) ||
+                parsePieceToken(p.getAttribute ? p.getAttribute('alt') : '');
+              if (!ch) return;
               const pr = p.getBoundingClientRect();
+              if (pr.width < 2 || pr.height < 2) return;
               const col = Math.floor(((pr.left + pr.width / 2) - rect.left) / sqW);
               const row = Math.floor(((pr.top + pr.height / 2) - rect.top) / sqH);
               if (col < 0 || col > 7 || row < 0 || row > 7) return;
               const file = orientation === 'w' ? col : 7 - col;
               const rank = orientation === 'w' ? 7 - row : row;
-              const ch = isW ? sym.toUpperCase() : sym.toLowerCase();
+              grid[rank][file] = ch;
+              if (ch === 'K') hasWK = true;
+              if (ch === 'k') hasBK = true;
+              count++;
+            });
+            if (sawAnim) {
+              clearTimeout(window.__ACAS_ANIM_RETRY__);
+              window.__ACAS_ANIM_RETRY__ = setTimeout(scanBoard, 80);
+              return null;
+            }
+            return (count >= 2 && hasWK && hasBK) ? grid : null;
+          }
+
+          function parseDataSquareBoard(boardEl) {
+            if (!boardEl) return null;
+            const root = queryRoot(boardEl);
+            const squares = root.querySelectorAll('[data-square]');
+            if (squares.length < 32) return null;
+            const grid = Array.from({ length: 8 }, () => Array(8).fill(null));
+            let count = 0, hasWK = false, hasBK = false;
+            squares.forEach(sqEl => {
+              const sq = (sqEl.getAttribute('data-square') || '').trim().toLowerCase();
+              if (!/^[a-h][1-8]$/.test(sq)) return;
+              const pieceEl = sqEl.querySelector('[data-piece], img, svg[class*="piece"], [class*="piece"]');
+              if (!pieceEl) return;
+              const pCls = getClassName(pieceEl).toLowerCase();
+              if (pCls.includes('dragging') || pCls.includes('ghost')) return;
+              if (isHiddenElement(pieceEl)) return;
+              const ch = parsePieceToken(pieceEl.getAttribute ? pieceEl.getAttribute('data-piece') : '') ||
+                parsePieceToken(pCls) ||
+                parsePieceToken(pieceEl.getAttribute ? pieceEl.getAttribute('alt') : '');
+              if (!ch) return;
+              const file = sq.charCodeAt(0) - 97;
+              const rank = parseInt(sq[1], 10) - 1;
               grid[rank][file] = ch;
               if (ch === 'K') hasWK = true;
               if (ch === 'k') hasBK = true;
@@ -395,10 +508,9 @@ object AcasWebBridgeScripts {
             let count = 0;
             let hasWK = false, hasBK = false;
             pieces.forEach(p => {
-              const cls = p.className || '';
+              const cls = getClassName(p);
               if (cls.includes('dragging') || cls.includes('ghost')) return;
-              const style = window.getComputedStyle(p);
-              if (style && (style.display === 'none' || style.visibility === 'hidden' || parseFloat(style.opacity) < 0.2)) return;
+              if (isHiddenElement(p)) return;
               const pieceMatch = cls.match(/\b([wb])([pnbrqk])\b/);
               const sqMatch = cls.match(/square-(\d)(\d)/);
               if (pieceMatch && sqMatch) {
@@ -464,16 +576,23 @@ object AcasWebBridgeScripts {
             return (count >= 2 && hasWK && hasBK) ? grid : null;
           }
 
-          function deriveCastlingRights(grid) {
+          function deriveCastlingRights(grid, boardPart) {
+            const gk = currentGameKey();
+            if (gk !== castlingGameKey || boardPart === 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR') {
+              castlingGameKey = gk;
+              lostCastling = 0;
+            }
+            if (grid[0][4] !== 'K') lostCastling |= 3;
+            if (grid[0][7] !== 'R') lostCastling |= 1;
+            if (grid[0][0] !== 'R') lostCastling |= 2;
+            if (grid[7][4] !== 'k') lostCastling |= 12;
+            if (grid[7][7] !== 'r') lostCastling |= 4;
+            if (grid[7][0] !== 'r') lostCastling |= 8;
             let rights = '';
-            if (grid[0][4] === 'K') {
-              if (grid[0][7] === 'R') rights += 'K';
-              if (grid[0][0] === 'R') rights += 'Q';
-            }
-            if (grid[7][4] === 'k') {
-              if (grid[7][7] === 'r') rights += 'k';
-              if (grid[7][0] === 'r') rights += 'q';
-            }
+            if ((lostCastling & 1) === 0 && grid[0][4] === 'K' && grid[0][7] === 'R') rights += 'K';
+            if ((lostCastling & 2) === 0 && grid[0][4] === 'K' && grid[0][0] === 'R') rights += 'Q';
+            if ((lostCastling & 4) === 0 && grid[7][4] === 'k' && grid[7][7] === 'r') rights += 'k';
+            if ((lostCastling & 8) === 0 && grid[7][4] === 'k' && grid[7][0] === 'r') rights += 'q';
             return rights || '-';
           }
 
@@ -504,13 +623,13 @@ object AcasWebBridgeScripts {
             let whiteHighlightCount = 0;
             let blackHighlightCount = 0;
             for (const hl of ccHighlights) {
-              const hlCls = (hl.className || '').toLowerCase();
+              const hlCls = getClassName(hl).toLowerCase();
               if (hlCls.includes('check') || hlCls.includes('hint') || hlCls.includes('premove')) continue;
               const st = window.getComputedStyle(hl);
               const bg = (st && st.backgroundColor) ? st.backgroundColor : '';
               // Ignore user-drawn custom red/blue annotations and check indicators
               if (bg.includes('235, 97, 80') || bg.includes('82, 176, 220') || bg.includes('224, 40, 40') || bg.includes('239, 68, 68')) continue;
-              const m = (hl.className || '').match(/square-(\d)(\d)/);
+              const m = hlCls.match(/square-(\d)(\d)/);
               if (!m) continue;
               const f = parseInt(m[1], 10) - 1;
               const r = parseInt(m[2], 10) - 1;
@@ -523,13 +642,20 @@ object AcasWebBridgeScripts {
             if (whiteHighlightCount > 0 && blackHighlightCount === 0) return 'b';
             if (blackHighlightCount > 0 && whiteHighlightCount === 0) return 'w';
 
-            // Tier 1B: Lichess / Chessground square.last-move
-            const cgHighlights = root.querySelectorAll('square.last-move');
+            // Tier 1B: Lichess / PlayStrategy / Pychess Chessground & ChessTempo last-move highlights
+            const cgHighlights = root.querySelectorAll('square.last-move, .ct-to-square, .ct-last-move, [data-square].last-move');
             if (cgHighlights.length > 0) {
               const rect = boardEl.getBoundingClientRect();
               const sqW = rect.width / 8;
               const sqH = rect.height / 8;
               for (const hl of cgHighlights) {
+                const ds = hl.getAttribute ? (hl.getAttribute('data-square') || '').toLowerCase() : '';
+                if (/^[a-h][1-8]$/.test(ds)) {
+                  const df = ds.charCodeAt(0) - 97;
+                  const dr = parseInt(ds[1], 10) - 1;
+                  const dch = grid[dr][df];
+                  if (dch) return (dch === dch.toUpperCase()) ? 'b' : 'w';
+                }
                 const hr = hl.getBoundingClientRect();
                 const col = Math.floor(((hr.left + hr.width / 2) - rect.left) / sqW);
                 const row = Math.floor(((hr.top + hr.height / 2) - rect.top) / sqH);
@@ -574,11 +700,11 @@ object AcasWebBridgeScripts {
               if (fromDiff) return fromDiff;
             }
 
-            const activeClock = document.querySelector('.clock-player-turn, .rclock-turn, .rclock.running');
+            const activeClock = document.querySelector('.clock-player-turn, .rclock-turn, .rclock.running, .ct-clock-active');
             if (activeClock) {
-              const cls = activeClock.className || '';
-              if (cls.includes('clock-white') || cls.includes('rclock-white')) return 'w';
-              if (cls.includes('clock-black') || cls.includes('rclock-black')) return 'b';
+              const cls = getClassName(activeClock).toLowerCase();
+              if (cls.includes('clock-white') || cls.includes('rclock-white') || cls.includes('ct-clock-white')) return 'w';
+              if (cls.includes('clock-black') || cls.includes('rclock-black') || cls.includes('ct-clock-black')) return 'b';
             }
 
             const moveNodes = document.querySelectorAll(
@@ -1113,7 +1239,10 @@ object AcasWebBridgeScripts {
                 window.AcasCommLink.onPlayerColor(playerColor);
               }
             }
-            const grid = parseChessComBoard(boardEl) || parseChessTempoBoard(boardEl, orientation) || parseChessgroundBoard(boardEl, orientation);
+            const grid = parseChessComBoard(boardEl) ||
+              parseChessTempoBoard(boardEl, orientation) ||
+              parseChessgroundBoard(boardEl, orientation) ||
+              parseDataSquareBoard(boardEl);
             if (!grid) {
               if (window.AcasCommLink) {
                 window.AcasCommLink.onBoardStatus(true, location.hostname || '', orientation);
@@ -1130,7 +1259,7 @@ object AcasWebBridgeScripts {
             }
             pendingBoardPart = '';
 
-            const castling = deriveCastlingRights(grid);
+            const castling = deriveCastlingRights(grid, boardPart);
             const stm = guessSideToMove(boardEl, grid, lastFenSent, boardPart, orientation);
             const rawEpSq = deriveEnPassantSquare(lastGrid, grid, lastBoardPart, boardPart, lastFenSent);
             const epSq = rawEpSq !== '-' && ((stm === 'w' && rawEpSq[1] === '6') || (stm === 'b' && rawEpSq[1] === '3'))
@@ -1160,7 +1289,7 @@ object AcasWebBridgeScripts {
           function extractLiveSanMoves() {
             const out = [];
             const nodes = document.querySelectorAll(
-              'wc-simple-move-list .main-line-ply, vertical-move-list .node, .move-list .node, l4x kwdb, .tview2 move'
+              'wc-simple-move-list .main-line-ply, vertical-move-list .node, .move-list .node, l4x kwdb, .tview2 move, .ct-move-list .ct-move'
             );
             for (let i = 0; i < nodes.length; i++) {
               const raw = (nodes[i].textContent || '').trim();

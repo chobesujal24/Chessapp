@@ -98,6 +98,7 @@ import com.example.live.ChessComPubApiClient
 import com.example.live.LichessPerfFilter
 import com.example.live.LichessSyncClient
 import com.example.live.LiveChessSite
+import com.example.live.LiveOriginPolicy
 import com.example.maia.MaiaAvailability
 import com.example.maia.MaiaPrediction
 import com.example.maia.NeuralMaia
@@ -408,13 +409,15 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     private var studioBarTarget: Pair<String, ChessVariant>? = null
     private var liveBarTarget: String? = null
     private var studioEvalJob: Job? = null
+    private var studioThreatJob: Job? = null
     private var studioBotJob: Job? = null
     private var studioClockJob: Job? = null
     private var studioClockLastTickMs: Long = 0L
     private var liveEvalJob: Job? = null
     private var coachStreamJob: Job? = null
     private val coachQuestionMutex = Mutex()
-    private var coachConversationGeneration = 0L
+    private val coachConversationGeneration = java.util.concurrent.atomic.AtomicLong(0L)
+    private val openingBookFileLock = Any()
     private var latestStudioCoachPayload: CoachPayload? = null
     private var latestStudioCoachFen: String? = null
     private var eloEyeJob: Job? = null
@@ -429,6 +432,9 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     private var puzzleAttemptSnapshotPos: ChessPosition? = null
     private var puzzleAttemptSnapshotLastMove: ChessMove? = null
     private val livePositionHistory = ArrayDeque<ChessPosition>()
+    private val livePlayedUcis = mutableListOf<String>()
+    private var lastLiveRecognizedOpening: String = ""
+    private var activeLiveGameKey: String? = null
 
     init {
         val restoreBookGeneration = openingBookGeneration.get()
@@ -457,17 +463,18 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             }
             if (initialSettings.openingBookPath.isNotBlank()) {
                 val bookFile = java.io.File(initialSettings.openingBookPath)
-                if (bookFile.exists()) {
-                    withContext(Dispatchers.IO) { PolyglotOpeningBook.loadFile(bookFile) }.onSuccess { book ->
-                        if (restoreBookGeneration != openingBookGeneration.get()) return@onSuccess
-                        activeOpeningBook = book
-                        _openingBookInfo.value = OpeningBookUiInfo(
-                            name = book.name,
-                            formatLabel = book.format.label,
-                            entryCount = book.entryCount,
-                            path = bookFile.absolutePath
-                        )
-                    }
+                val loadedBook = withContext(Dispatchers.IO) {
+                    if (bookFile.isFile) PolyglotOpeningBook.loadFile(bookFile) else null
+                }
+                loadedBook?.onSuccess { book ->
+                    if (restoreBookGeneration != openingBookGeneration.get()) return@onSuccess
+                    activeOpeningBook = book
+                    _openingBookInfo.value = OpeningBookUiInfo(
+                        name = book.name,
+                        formatLabel = book.format.label,
+                        entryCount = book.entryCount,
+                        path = bookFile.absolutePath
+                    )
                 }
             }
             evaluateStudioPosition(speakAlert = false)
@@ -1178,7 +1185,11 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         lastLiveEvaluatedPos = null
         lastLiveEvaluatedEval = null
         livePositionHistory.clear()
+        livePlayedUcis.clear()
+        lastLiveRecognizedOpening = ""
         val targetUrl = if (botPractice) site.botPracticeUrl else site.playUrl
+        activeLiveGameKey = LiveOriginPolicy.extractLiveGameKey(targetUrl)
+        clearCoachConversation()
         _liveState.update {
             it.copy(
                 activeSite = site,
@@ -1188,10 +1199,50 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 detectedHost = site.displayName,
                 evaluation = null,
                 barEvaluation = null,
+                bookMoves = emptyList(),
+                hangingMarkers = emptyList(),
+                liveOpeningLabel = "",
+                liveMoveFeedback = null,
                 isEvaluating = false
             )
         }
         viewModelScope.launch { prefsStore.setSite(site.id) }
+    }
+
+    /**
+     * Tracks full-page and SPA URL transitions inside the Live Arena WebView so switching
+     * between live games isolates Coach chat history, live opening state, and move feedback.
+     */
+    fun onWebViewUrlChanged(url: String?) {
+        val nextKey = LiveOriginPolicy.extractLiveGameKey(url) ?: return
+        val prevKey = activeLiveGameKey
+        if (nextKey == prevKey) return
+        activeLiveGameKey = nextKey
+        if (prevKey == null) return
+        neuralLiveJob?.cancel()
+        liveEvalJob?.cancel()
+        liveBarJob?.cancel()
+        liveBarTarget = null
+        neuralLivePredictionFen = null
+        neuralLiveRequestedAnchor = null
+        lastLiveEvaluatedPos = null
+        lastLiveEvaluatedEval = null
+        livePositionHistory.clear()
+        livePlayedUcis.clear()
+        lastLiveRecognizedOpening = ""
+        clearCoachConversation()
+        _liveState.update {
+            it.copy(
+                playerColorWhite = null,
+                evaluation = null,
+                barEvaluation = null,
+                bookMoves = emptyList(),
+                hangingMarkers = emptyList(),
+                liveOpeningLabel = "",
+                liveMoveFeedback = null,
+                isEvaluating = false
+            )
+        }
     }
 
     fun setLiveHudExpanded(expanded: Boolean) {
@@ -1271,16 +1322,50 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             // Per-match Pena-style coach isolation + reset live move feedback on fresh match
             lastLiveEvaluatedPos = null
             lastLiveEvaluatedEval = null
+            livePositionHistory.clear()
+            livePlayedUcis.clear()
+            lastLiveRecognizedOpening = ""
             clearCoachConversation()
+        } else if (isNewStartPos) {
+            livePlayedUcis.clear()
+            lastLiveRecognizedOpening = ""
+        } else if (parsedImmediate != null) {
+            val targetBoard = fen.substringBefore(' ')
+            val prevPos = livePositionHistory.lastOrNull() ?: lastLiveEvaluatedPos
+            if (prevPos != null && prevPos.toFen().substringBefore(' ') != targetBoard) {
+                val stepped = ChessBoardEngine.generateLegalMoves(prevPos).firstOrNull { mv ->
+                    ChessBoardEngine.applyMove(prevPos, mv)?.toFen()?.substringBefore(' ') == targetBoard
+                }
+                if (stepped != null) {
+                    if (livePlayedUcis.size < 300) livePlayedUcis.add(stepped.uci)
+                } else {
+                    val backIdx = livePositionHistory.indexOfLast { it.toFen().substringBefore(' ') == targetBoard }
+                    if (backIdx >= 0) {
+                        while (livePlayedUcis.size > backIdx) livePlayedUcis.removeAt(livePlayedUcis.lastIndex)
+                    } else {
+                        // Jumped to an unrelated position (e.g. puzzle or new live board)
+                        livePlayedUcis.clear()
+                        lastLiveRecognizedOpening = ""
+                    }
+                }
+            }
         }
+        val currentSettings = settings.value
         val effectivePlayerWhite = prevState.playerColorWhite ?: orientationWhite
-        val viewerColor = if (effectivePlayerWhite) PieceColor.WHITE else PieceColor.BLACK
-        val immediateHanging = if (parsedImmediate != null && settings.value.showHangingPieces) {
+        val baseViewerColor = if (effectivePlayerWhite) PieceColor.WHITE else PieceColor.BLACK
+        val viewerColor = if (currentSettings.reverseSideMode) baseViewerColor.opposite() else baseViewerColor
+        val immediateHanging = if (parsedImmediate != null && currentSettings.showHangingPieces) {
             BoardTacticalAnalyzer.findHangingPieces(parsedImmediate, viewerColor)
         } else emptyList()
-        val immediateOpening = parsedImmediate?.let { p ->
-            OpeningExplorer.recognize(emptyList(), p)?.let { "${it.eco} · ${it.name}" }
-        } ?: if (isNewStartPos) "" else prevState.liveOpeningLabel
+        val immediateOpening = if (parsedImmediate != null) {
+            val rec = OpeningExplorer.recognize(livePlayedUcis, parsedImmediate)
+            when {
+                isNewStartPos && rec != null -> "${rec.eco} · ${rec.name}"
+                rec != null && rec.eco != "—" -> "${rec.eco} · ${rec.name}".also { lastLiveRecognizedOpening = it }
+                lastLiveRecognizedOpening.isNotEmpty() -> lastLiveRecognizedOpening
+                else -> ""
+            }
+        } else if (isNewStartPos) "" else lastLiveRecognizedOpening
 
         _liveState.update {
             it.copy(
@@ -1319,10 +1404,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             }
             val priorEvalSnapshot = lastLiveEvaluatedEval
 
-            if (s.moveDisplayDelayMs > 0) {
-                delay(s.moveDisplayDelayMs.toLong())
-            }
-
+            // Start evaluation immediately; moveDisplayDelayMs holds visual reveal in LiveArenaScreen.
             val book = activeOpeningBook
             val immediateBook = if (book != null && s.showOpeningBookArrows) {
                 withContext(Dispatchers.Default) { book.lookup(pos) }
@@ -1649,6 +1731,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             StudioPlayMode.PLAY_COACH -> "${currentPersona().name}: Let's spar vs ${botDisplayTitle(prev.selectedBotId)}! I'll coach every move and flag blunders."
         }
         val initialClock = prev.botTimeControl.initialMs
+        clearCoachConversation()
         _studioState.value = StudioUiState(
             variant = prev.variant,
             position = startPos,
@@ -1681,6 +1764,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         studioClockJob?.cancel()
         val startPos = ChessBoardEngine.initialPosition(nextVariant)
         val initialClock = prev.botTimeControl.initialMs
+        clearCoachConversation()
         _studioState.value = StudioUiState(
             variant = nextVariant,
             position = startPos,
@@ -1710,6 +1794,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         studioClockJob?.cancel()
         val startPos = ChessBoardEngine.initialPosition(prev.variant)
         val initialClock = prev.botTimeControl.initialMs
+        clearCoachConversation()
         _studioState.value = StudioUiState(
             variant = prev.variant,
             position = startPos,
@@ -1782,6 +1867,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         }
         val status = ChessBoardEngine.evaluateGameStatus(pos, emptyList())
         val initialClock = prev.botTimeControl.initialMs
+        clearCoachConversation()
         _boardWorkspaceMode.value = BoardWorkspaceMode.PLAY
         _studioState.value = StudioUiState(
             variant = pos.variant,
@@ -1905,6 +1991,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         } else prev.selectedBotId
         val startPos = ChessBoardEngine.initialPosition(variant)
         val initialClock = prev.botTimeControl.initialMs
+        clearCoachConversation()
         _studioState.value = StudioUiState(
             variant = variant,
             position = startPos,
@@ -1956,6 +2043,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         }
         studioBotJob?.cancel()
         studioClockJob?.cancel()
+        clearCoachConversation()
         val status = ChessBoardEngine.evaluateGameStatus(parsed, emptyList())
         _studioState.update {
             it.copy(
@@ -2177,6 +2265,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 capturedDelta = ChessBoardEngine.computeCapturedDelta(previous)
             )
         }
+        _coachHighlightSquares.value = emptyList()
         soundEngine.play(ChessSoundEvent.MOVE, settings.value.selectedSoundPackId)
         updateThreatAsync(previous)
         restartStudioClockIfNeeded()
@@ -2186,10 +2275,12 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
 
     private fun updateThreatAsync(pos: ChessPosition) {
         val targetFen = pos.toFen()
-        viewModelScope.launch(Dispatchers.Default) {
+        val targetVariant = pos.variant
+        studioThreatJob?.cancel()
+        studioThreatJob = viewModelScope.launch(Dispatchers.Default) {
             val threat = computeOpponentThreatMove(pos)
             _studioState.update { current ->
-                if (current.position.toFen() == targetFen) {
+                if (current.position.toFen() == targetFen && current.position.variant == targetVariant) {
                     current.copy(opponentThreatMove = threat)
                 } else current
             }
@@ -2272,6 +2363,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         val nextWhiteClock = if (moverWasWhite) st.whiteClockMs + incMs else st.whiteClockMs
         val nextBlackClock = if (!moverWasWhite) st.blackClockMs + incMs else st.blackClockMs
 
+        _coachHighlightSquares.value = emptyList()
         _studioState.update {
             it.copy(
                 position = nextPos,
@@ -2496,11 +2588,12 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             val targetFen = pos.toFen()
             val s = settings.value
             val bookHit = repository.lookupBookMoveUci(targetFen)
-            val perspective = when {
+            val basePerspective = when {
                 stSnapshot.playMode != StudioPlayMode.ANALYZE -> if (stSnapshot.playerColorWhite) PieceColor.WHITE else PieceColor.BLACK
                 stSnapshot.boardFlipped -> PieceColor.BLACK
                 else -> PieceColor.WHITE
             }
+            val perspective = if (s.reverseSideMode) basePerspective.opposite() else basePerspective
             val useMaiaPrimary = isMaiaPrimaryFor(pos.variant, s)
             val useMaiaBar = usesMaiaEvalBarFor(pos.variant, s)
             evaluateStudioBar(pos, stSnapshot.positionHistory)
@@ -3048,7 +3141,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         val questionFen = questionPosition.toFen()
         val payload = latestStudioCoachPayload.takeIf { latestStudioCoachFen == questionFen }
         val questionEval = _studioState.value.evaluation?.takeIf { it.fen == questionFen }
-        val questionGeneration = coachConversationGeneration
+        val questionGeneration = coachConversationGeneration.get()
         val detail = CoachDetailLevel.fromId(s.coachDetailLevelId)
         val llmConfig = s.llmAdvanced
 
@@ -3066,7 +3159,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch {
           coachQuestionMutex.withLock {
            try {
-            if (questionGeneration != coachConversationGeneration) return@withLock
+            if (questionGeneration != coachConversationGeneration.get()) return@withLock
             _coachQuestionStatus.value = "Thinking…"
             val installedLlm = modelManager.findBestInstalledLlmPath(s.activeLfm3ModelPath)
             val useCustomApi = llmConfig.coachBackendMode != "local_lfm3" && llmConfig.customApiEnabled &&
@@ -3144,14 +3237,14 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             }
 
             currentCoroutineContext().ensureActive()
-            if (questionGeneration != coachConversationGeneration || _studioState.value.position.toFen() != questionFen) return@withLock
+            if (questionGeneration != coachConversationGeneration.get() || _studioState.value.position.toFen() != questionFen) return@withLock
             val rawReply = replyText
             var hideMoves = s.coachHideMoves || settings.value.coachHideMoves
             val topPv = questionEval?.pvLines?.firstOrNull()
             val factWarning = if (hideMoves) null else withContext(Dispatchers.Default) {
                 CoachIntelligence.factCheckCoachReply(rawReply, questionPosition, questionEval)
             }
-            if (questionGeneration != coachConversationGeneration || _studioState.value.position.toFen() != questionFen) return@withLock
+            if (questionGeneration != coachConversationGeneration.get() || _studioState.value.position.toFen() != questionFen) return@withLock
             hideMoves = hideMoves || settings.value.coachHideMoves
             val concepts = CoachIntelligence.extractConceptCitations(rawReply)
             val finalReply = if (hideMoves) {
@@ -3635,7 +3728,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         val live = _liveState.value
         if (live.boardDetected) {
             val pos = runCatching { ChessBoardEngine.fromFen(live.detectedFen, ChessVariant.STANDARD) }.getOrNull()
-            val viewer = if (live.playerColorWhite ?: live.orientationWhite) PieceColor.WHITE else PieceColor.BLACK
+            val baseViewer = if (live.playerColorWhite ?: live.orientationWhite) PieceColor.WHITE else PieceColor.BLACK
+            val viewer = if (settings.value.reverseSideMode) baseViewer.opposite() else baseViewer
             _liveState.update {
                 it.copy(
                     hangingMarkers = if (enabled && pos != null) BoardTacticalAnalyzer.findHangingPieces(pos, viewer) else emptyList()
@@ -3682,7 +3776,9 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun clearCoachConversation() {
-        coachConversationGeneration++
+        coachConversationGeneration.incrementAndGet()
+        coachStreamJob?.cancel()
+        _coachQuestionStatus.value = null
         _coachMessages.value = emptyList()
         _coachHighlightSquares.value = emptyList()
     }
@@ -3710,24 +3806,42 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             val temporary = java.io.File.createTempFile("book-", ".part", dir)
             try {
                 temporary.writeBytes(bytes)
-                check(importGeneration == openingBookGeneration.get()) { "Opening book import was superseded." }
-                check(temporary.renameTo(dest)) { "Could not save opening book." }
+                synchronized(openingBookFileLock) {
+                    check(importGeneration == openingBookGeneration.get()) { "Opening book import was superseded." }
+                    val renamed = temporary.renameTo(dest) || (dest.delete() && temporary.renameTo(dest))
+                    check(renamed) { "Could not save opening book." }
+                    // Prune previous book files so replacing with a different filename never leaks storage.
+                    dir.listFiles()?.forEach { existing ->
+                        if (existing.isFile && existing.name != dest.name && !existing.name.endsWith(".part")) {
+                            runCatching { existing.delete() }
+                        }
+                    }
+                    activeOpeningBook = book
+                    _openingBookInfo.value = OpeningBookUiInfo(
+                        name = book.name,
+                        formatLabel = book.format.label,
+                        entryCount = book.entryCount,
+                        path = dest.absolutePath
+                    )
+                }
             } finally {
                 temporary.delete()
             }
-            activeOpeningBook = book
-            _openingBookInfo.value = OpeningBookUiInfo(
-                name = book.name,
-                formatLabel = book.format.label,
-                entryCount = book.entryCount,
-                path = dest.absolutePath
-            )
-            viewModelScope.launch { prefsStore.setOpeningBookPath(dest.absolutePath) }
+            viewModelScope.launch {
+                if (importGeneration == openingBookGeneration.get()) {
+                    prefsStore.setOpeningBookPath(dest.absolutePath)
+                }
+            }
             val live = _liveState.value
-            if (live.boardDetected && settings.value.showOpeningBookArrows) {
+            if (live.boardDetected && settings.value.showOpeningBookArrows && importGeneration == openingBookGeneration.get()) {
                 val pos = runCatching { ChessBoardEngine.fromFen(live.detectedFen, ChessVariant.STANDARD) }.getOrNull()
                 if (pos != null) {
-                    _liveState.update { it.copy(bookMoves = book.lookup(pos)) }
+                    val lookedUp = book.lookup(pos)
+                    _liveState.update {
+                        if (it.detectedFen == live.detectedFen && importGeneration == openingBookGeneration.get()) {
+                            it.copy(bookMoves = lookedUp)
+                        } else it
+                    }
                 }
             }
             _statusBanner.value = "Loaded ${book.format.label}: ${book.name} (${book.entryCount} entries)"
@@ -3736,14 +3850,28 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun clearOpeningBook() {
-        openingBookGeneration.incrementAndGet()
-        val oldPath = _openingBookInfo.value?.path.orEmpty()
-        activeOpeningBook = null
-        _openingBookInfo.value = null
+        val clearGeneration = openingBookGeneration.incrementAndGet()
+        val oldPath = synchronized(openingBookFileLock) {
+            val p = _openingBookInfo.value?.path.orEmpty()
+            activeOpeningBook = null
+            _openingBookInfo.value = null
+            p
+        }
         _liveState.update { it.copy(bookMoves = emptyList()) }
         viewModelScope.launch {
             prefsStore.setOpeningBookPath("")
-            if (oldPath.isNotBlank()) runCatching { java.io.File(oldPath).delete() }
+            withContext(Dispatchers.IO) {
+                synchronized(openingBookFileLock) {
+                    if (clearGeneration != openingBookGeneration.get()) return@synchronized
+                    if (oldPath.isNotBlank()) runCatching { java.io.File(oldPath).delete() }
+                    val dir = java.io.File(getApplication<Application>().filesDir, "opening_books")
+                    dir.listFiles()?.forEach { existing ->
+                        if (existing.isFile && !existing.name.endsWith(".part")) {
+                            runCatching { existing.delete() }
+                        }
+                    }
+                }
+            }
         }
         _statusBanner.value = "Opening book cleared."
     }
@@ -3761,7 +3889,22 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun setReverseSideMode(enabled: Boolean) {
-        viewModelScope.launch { prefsStore.setReverseSideMode(enabled) }
+        viewModelScope.launch {
+            prefsStore.setReverseSideMode(enabled)
+            val live = _liveState.value
+            if (live.boardDetected && live.detectedFen.isNotBlank()) {
+                val pos = runCatching { ChessBoardEngine.fromFen(live.detectedFen, ChessVariant.STANDARD) }.getOrNull()
+                val baseViewer = if (live.playerColorWhite ?: live.orientationWhite) PieceColor.WHITE else PieceColor.BLACK
+                val viewer = if (enabled) baseViewer.opposite() else baseViewer
+                if (pos != null && settings.value.showHangingPieces) {
+                    _liveState.update {
+                        if (it.detectedFen == live.detectedFen) {
+                            it.copy(hangingMarkers = BoardTacticalAnalyzer.findHangingPieces(pos, viewer))
+                        } else it
+                    }
+                }
+            }
+        }
     }
 
     fun selectFont(id: String) {
@@ -4229,6 +4372,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             )
         }
         val status = ChessBoardEngine.evaluateGameStatus(endPos, parsed.positions.dropLast(1))
+        clearCoachConversation()
         _boardWorkspaceMode.value = BoardWorkspaceMode.ANALYZE
         _studioState.value = StudioUiState(
             variant = parsed.variant,
@@ -4268,6 +4412,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     ) {
         requestNotificationPermission()
         gameReviewJob?.cancel()
+        clearCoachConversation()
         lastReviewedGame = game
         lastReviewedFlip = flipForBlack
         val sessionId = System.nanoTime()

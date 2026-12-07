@@ -174,6 +174,8 @@ object OpeningExplorer {
         )
     )
 
+    private const val START_BOARD_KEY = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w"
+
     private fun fenBoardKey(pos: ChessPosition): String {
         val parts = pos.toFen().split(' ')
         return if (parts.size >= 2) "${parts[0]} ${parts[1]}" else pos.toFen()
@@ -238,9 +240,10 @@ object OpeningExplorer {
         val continuations = (continuationTree[playedUcis] ?: emptyList())
             .filter { it.uci in legalUcis }
 
+        val isStartPos = boardKey == START_BOARD_KEY && playedUcis.isEmpty()
         return OpeningRecognition(
-            eco = matched?.eco ?: if (playedUcis.isEmpty()) "A00" else "—",
-            name = matched?.name ?: if (playedUcis.isEmpty()) "Starting Position" else "Custom / Middlegame",
+            eco = matched?.eco ?: if (isStartPos) "A00" else "—",
+            name = matched?.name ?: if (isStartPos) "Starting Position" else "Custom / Middlegame",
             continuations = continuations
         )
     }

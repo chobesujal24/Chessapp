@@ -94,8 +94,14 @@ class PolyglotOpeningBook private constructor(
     }
 
     private fun lookupEpd(pos: ChessPosition, legal: List<ChessMove>, maxMoves: Int): List<BookMoveEntry> {
-        val epdKey = epdKeyFromFen(pos.toFen())
-        val rawMoves = epdMap[epdKey] ?: return emptyList()
+        val exactKey = epdKeyFromFen(pos.toFen())
+        val rawMoves = epdMap[exactKey]
+            ?: if (pos.enPassantSquare != null && !hasPseudoLegalEnPassant(pos)) {
+                epdMap[epdKeyWithoutEnPassant(exactKey)]
+            } else {
+                null
+            }
+            ?: return emptyList()
         val legalByUci = legal.associateBy { it.uci.lowercase() }
         val legalBySan = legal.associateBy { normalizeSan(ChessBoardEngine.moveToSan(pos, it)) }
 
@@ -159,10 +165,11 @@ class PolyglotOpeningBook private constructor(
 
         fun fromEpdText(name: String, text: String): Result<PolyglotOpeningBook> = runCatching {
             val map = HashMap<String, MutableList<RawEpdMove>>()
-            require(text.length <= MAX_BOOK_BYTES) { "Opening book exceeds 32 MB limit." }
+            val normalizedText = text.removePrefix("\uFEFF")
+            require(normalizedText.length <= MAX_BOOK_BYTES) { "Opening book exceeds 32 MB limit." }
             var moveCount = 0
             var lineCount = 0
-            for (rawLine in text.lineSequence()) {
+            for (rawLine in normalizedText.lineSequence()) {
                 require(rawLine.length <= MAX_EPD_LINE_CHARS) { "EPD line exceeds 8192 characters." }
                 val line = rawLine.trim()
                 if (line.isEmpty() || line.startsWith("#") || line.startsWith("//")) continue
@@ -172,7 +179,7 @@ class PolyglotOpeningBook private constructor(
                 val key = "${tokens[0]} ${tokens[1]} ${tokens[2]} ${tokens[3]}"
                 val opsPart = tokens[4]
                 val comment = COMMENT_REGEX.find(opsPart)?.groupValues?.get(1).orEmpty()
-                val ops = opsPart.split(';')
+                val ops = splitEpdOpcodes(opsPart)
                 val bucket = map.getOrPut(key) { mutableListOf() }
                 for (op in ops) {
                     val cleanOp = op.trim()
@@ -265,21 +272,36 @@ class PolyglotOpeningBook private constructor(
             if ('k' in cast) h = h xor POLYGLOT_RANDOM_64[770]
             if ('q' in cast) h = h xor POLYGLOT_RANDOM_64[771]
 
-            // Per Polyglot spec, en passant key is ONLY XORed if a capturing pawn sits adjacent.
+            // Canonical Polyglot spec (Fabien Letouzey / Stockfish / python-chess):
+            // XOR the en-passant file key iff an adjacent friendly pawn can make a
+            // pseudo-legal en-passant capture. Pins are intentionally NOT excluded.
             val ep = pos.enPassantSquare
-            if (ep != null) {
-                val adjRank = if (pos.sideToMove == PieceColor.WHITE) 4 else 3
-                val capturingPawn = Piece(pos.sideToMove, PieceType.PAWN)
-                val left = ep.file > 0 && pos.board[adjRank * 8 + (ep.file - 1)] == capturingPawn
-                val right = ep.file < 7 && pos.board[adjRank * 8 + (ep.file + 1)] == capturingPawn
-                if (left || right) {
-                    h = h xor POLYGLOT_RANDOM_64[772 + ep.file]
-                }
+            if (ep != null && hasPseudoLegalEnPassant(pos)) {
+                h = h xor POLYGLOT_RANDOM_64[772 + ep.file]
             }
             if (pos.sideToMove == PieceColor.WHITE) {
                 h = h xor POLYGLOT_RANDOM_64[780]
             }
             return h
+        }
+
+        /**
+         * Returns true when [pos] has a structurally valid en-passant target square with
+         * an opposing pawn on the pushed rank and at least one horizontally adjacent friendly
+         * pawn (pseudo-legal check; pinned pawns intentionally still return true per Polyglot spec).
+         */
+        internal fun hasPseudoLegalEnPassant(pos: ChessPosition): Boolean {
+            val ep = pos.enPassantSquare ?: return false
+            val expectedEpRank = if (pos.sideToMove == PieceColor.WHITE) 5 else 2
+            if (ep.rank != expectedEpRank) return false
+            if (pos.board[ep.rank * 8 + ep.file] != null) return false
+            val adjRank = if (pos.sideToMove == PieceColor.WHITE) 4 else 3
+            val pushedPawn = Piece(pos.sideToMove.opposite(), PieceType.PAWN)
+            if (pos.board[adjRank * 8 + ep.file] != pushedPawn) return false
+            val capturingPawn = Piece(pos.sideToMove, PieceType.PAWN)
+            val left = ep.file > 0 && pos.board[adjRank * 8 + (ep.file - 1)] == capturingPawn
+            val right = ep.file < 7 && pos.board[adjRank * 8 + (ep.file + 1)] == capturingPawn
+            return left || right
         }
 
         private fun polyglotPieceIndex(piece: Piece): Int {
@@ -300,6 +322,15 @@ class PolyglotOpeningBook private constructor(
             val fromFile = (rawMove ushr 6) and 7
             val fromRank = (rawMove ushr 9) and 7
             val promo = (rawMove ushr 12) and 7
+            // Reject corrupted promotion codes (5..7) rather than silently treating them as quiet moves.
+            val promoChar = when (promo) {
+                0 -> ""
+                1 -> "n"
+                2 -> "b"
+                3 -> "r"
+                4 -> "q"
+                else -> return ""
+            }
             val fromSq = "${'a' + fromFile}${fromRank + 1}"
             val toSqRaw = "${'a' + toFile}${toRank + 1}"
             val fromPiece = pos.board[fromRank * 8 + fromFile]
@@ -312,19 +343,48 @@ class PolyglotOpeningBook private constructor(
                     else -> toSqRaw
                 }
             } else toSqRaw
-            val promoChar = when (promo) {
-                1 -> "n"
-                2 -> "b"
-                3 -> "r"
-                4 -> "q"
-                else -> ""
-            }
             return "$fromSq$toSq$promoChar"
         }
 
         private fun epdKeyFromFen(fen: String): String {
             val parts = fen.trim().split(WS_REGEX)
             return if (parts.size >= 4) "${parts[0]} ${parts[1]} ${parts[2]} ${parts[3]}" else fen.trim()
+        }
+
+        private fun epdKeyWithoutEnPassant(epdKey: String): String {
+            val parts = epdKey.split(' ')
+            return if (parts.size >= 4) "${parts[0]} ${parts[1]} ${parts[2]} -" else epdKey
+        }
+
+        /** Splits EPD opcode statements on `;` while ignoring semicolons inside quoted strings. */
+        private fun splitEpdOpcodes(opsPart: String): List<String> {
+            val out = mutableListOf<String>()
+            val cur = StringBuilder()
+            var inQuotes = false
+            var escaped = false
+            for (ch in opsPart) {
+                when {
+                    escaped -> {
+                        cur.append(ch)
+                        escaped = false
+                    }
+                    ch == '\\' && inQuotes -> {
+                        cur.append(ch)
+                        escaped = true
+                    }
+                    ch == '"' -> {
+                        inQuotes = !inQuotes
+                        cur.append(ch)
+                    }
+                    ch == ';' && !inQuotes -> {
+                        out.add(cur.toString())
+                        cur.setLength(0)
+                    }
+                    else -> cur.append(ch)
+                }
+            }
+            if (cur.isNotEmpty()) out.add(cur.toString())
+            return out
         }
 
         private fun normalizeSan(san: String): String =

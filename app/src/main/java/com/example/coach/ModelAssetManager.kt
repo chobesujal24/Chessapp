@@ -226,7 +226,7 @@ class ModelAssetManager(
                             val buffer = ByteArray(64 * 1024)
                             while (true) { currentCoroutineContext().ensureActive(); val count = input.read(buffer); if (count < 0) break; digest.update(buffer, 0, count) }
                         }
-                        check(digest.digest().joinToString("") { "%02x".format(it) } == expected) { "Model checksum mismatch" }
+                        check(digest.digest().joinToString("") { String.format(java.util.Locale.ROOT, "%02x", it) } == expected) { "Model checksum mismatch" }
                     }
                     currentCoroutineContext().ensureActive()
                     if (outFile.exists()) check(outFile.delete()) { "Could not replace model" }
