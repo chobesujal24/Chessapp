@@ -8,6 +8,13 @@ on:
         description: Run Stockfish Android emulator smoke test
         type: boolean
         default: false
+      emulator_api:
+        description: Android emulator API level (35 = Android 15, 36 = Android 16)
+        type: choice
+        options:
+          - '35'
+          - '36'
+        default: '35'
 
 permissions:
   contents: read
@@ -100,7 +107,7 @@ jobs:
       - name: Run Stockfish and Maia on Android x86_64 emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 35
+          api-level: ${{ inputs.emulator_api || '35' }}
           target: google_apis
           arch: x86_64
           disable-animations: true

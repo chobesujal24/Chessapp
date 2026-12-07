@@ -21,9 +21,12 @@ class AppNavigationSmokeTest {
                 compose.waitForIdle()
             }
         }
+        // Give persisted settings, TTS and the initial engine search time to initialize.
+        Thread.sleep(5000)
         visitTabs()
         compose.activityRule.scenario.recreate()
         compose.waitForIdle()
+        Thread.sleep(3000)
         visitTabs()
     }
 }
