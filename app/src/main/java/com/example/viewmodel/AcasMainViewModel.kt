@@ -36,6 +36,7 @@ import com.example.chess.GameReviewAnalyzer
 import com.example.chess.GameReviewSpeedPreset
 import com.example.chess.GameReviewSubMode
 import com.example.chess.GameReviewUiState
+import com.example.chess.ReviewedMove
 import com.example.chess.GameStatus
 import com.example.chess.GameTermination
 import com.example.chess.MaiaMoveCandidate
