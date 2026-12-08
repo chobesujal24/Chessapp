@@ -1,6 +1,7 @@
 name: Emit Room schemas
 
 on:
+  pull_request:
   workflow_dispatch:
 
 permissions:
