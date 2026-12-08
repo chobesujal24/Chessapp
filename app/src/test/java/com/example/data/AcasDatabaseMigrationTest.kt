@@ -235,7 +235,7 @@ class AcasDatabaseMigrationTest {
     }
 
     @Test
-    fun migrate1To2_reentryIsIdempotent() {
+    fun migrate1To2_reentryIsIdempotent() = runBlocking {
         val dbName = trackDb("acas_migration_1_2_idempotent.db")
         createV1Database(dbName) { db ->
             db.execSQL(
