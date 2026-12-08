@@ -56,10 +56,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if ! git diff --quiet -- app/schemas && [[ -n "$(git ls-files -- app/schemas)" ]]; then
-            diff_out="$(git diff -- app/schemas | head -c 7000)"
-            echo "::error::Committed Room schemas differ from KSP output. Commit the regenerated app/schemas.$diff_out"
-            git diff -- app/schemas
+          tracked="$(git ls-files -- app/schemas)"
+          if [[ -z "$tracked" ]]; then
+            echo "::notice::No Room schemas committed yet; upload step carries the KSP export."
+            exit 0
+          fi
+          if ! git diff --quiet -- app/schemas; then
+            echo "::error::Committed Room schemas differ from KSP output. Commit the regenerated app/schemas."
+            git diff -- app/schemas | head -c 7000
             exit 1
           fi
       - name: Upload exported Room schemas
