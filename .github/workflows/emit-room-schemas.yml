@@ -28,6 +28,7 @@ jobs:
       - name: Generate Room schemas
         run: |
           ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8" :app:kspDebugKotlin
+          ls -l app/schemas/com.example.data.AcasDatabase || true
       - name: Emit schema JSON through check annotations
         shell: bash
         run: |
@@ -35,5 +36,11 @@ jobs:
           for f in app/schemas/com.example.data.AcasDatabase/*.json; do
             name="$(basename "$f")"
             encoded="$(base64 -w 0 "$f")"
-            echo "::error title=SCHEMA:$name::$encoded"
+            total=$(( (${#encoded} + 2999) / 3000 ))
+            i=0
+            while [ "$i" -lt "$total" ]; do
+              chunk="${encoded:$((i*3000)):3000}"
+              echo "::error title=SCHEMA:$name:$i/$total::$chunk"
+              i=$((i+1))
+            done
           done
