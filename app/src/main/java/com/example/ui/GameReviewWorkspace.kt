@@ -925,6 +925,49 @@ private fun GameReviewSummaryOverview(
                     val partial = reviewState.isAnalyzing || reviewState.analysisCancelled || reviewState.analysisError != null
                     Text(if (partial) "Partial review · ${reviewState.analyzedPlies}/${reviewState.totalPlies} plies analyzed" else "Complete local review · ${reviewState.analyzedPlies} plies",
                         style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                    val totalBookMoves = (reviewState.whiteCounts[MoveQuality.BOOK] ?: 0) +
+                        (reviewState.blackCounts[MoveQuality.BOOK] ?: 0)
+                    if (reviewState.openingName.isNotBlank() &&
+                        reviewState.openingName != "Custom / Middlegame" &&
+                        reviewState.openingName != "Starting Position"
+                    ) {
+                        val openingLabel = buildString {
+                            if (reviewState.eco.isNotBlank() && reviewState.eco != "—") {
+                                append(reviewState.eco)
+                                append(" · ")
+                            }
+                            append(reviewState.openingName)
+                            if (totalBookMoves > 0) {
+                                append(" · ")
+                                append(totalBookMoves)
+                                append(if (totalBookMoves == 1) " book move" else " book moves")
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = qualityColor(MoveQuality.BOOK).copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, qualityColor(MoveQuality.BOOK).copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("review_opening_book_pill")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                            ) {
+                                MoveClassificationBadge(quality = MoveQuality.BOOK, size = 20.dp)
+                                Text(
+                                    text = openingLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = cs.onSurface,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
                     if (reviewState.analysisError != null) {
                         Text("Review stopped: ${reviewState.analysisError}", color = cs.error,
                             style = MaterialTheme.typography.bodySmall)
@@ -1333,12 +1376,16 @@ private fun ReviewMoveRibbon(
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .clip(CircleShape)
-                                    .background(qualityColor(mv.quality))
-                            )
+                            if (mv.quality == MoveQuality.BOOK || mv.quality.isKeyMoment) {
+                                MoveClassificationBadge(quality = mv.quality, size = 15.dp)
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(qualityColor(mv.quality))
+                                )
+                            }
                             Text(
                                 text = "$prefix${mv.san}",
                                 style = MaterialTheme.typography.labelMedium,

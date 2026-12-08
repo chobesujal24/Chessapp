@@ -79,10 +79,15 @@ class StreamingVoiceEngine(context: Context) {
     }
 
     fun updateSherpaPackStatus(localVoicePackPath: String?) {
-        if (localVoicePackPath != sherpaPackPath && sherpaPackPath != null) stop()
-        val valid = !localVoicePackPath.isNullOrBlank() && File(localVoicePackPath).exists()
-        sherpaPackPath = localVoicePackPath?.takeIf { valid && it.endsWith(".tar.bz2", ignoreCase = true) }
-        sherpaPackFileName = sherpaPackPath?.let { File(it).name }
+        val valid = !localVoicePackPath.isNullOrBlank() && File(localVoicePackPath).isFile
+        val resolved = localVoicePackPath?.takeIf { valid && it.endsWith(".tar.bz2", ignoreCase = true) }
+        if (resolved == sherpaPackPath) {
+            if (neuralPending == 0 && !_isSpeaking.value) updateBackendLabel()
+            return
+        }
+        if (sherpaPackPath != null) stop()
+        sherpaPackPath = resolved
+        sherpaPackFileName = resolved?.let { File(it).name }
         updateBackendLabel()
     }
 
@@ -131,7 +136,7 @@ class StreamingVoiceEngine(context: Context) {
         if (config.voiceBackend != currentConfig.voiceBackend) stop()
         currentConfig = config
         currentLocaleCode = localeCode.ifBlank { "en" }
-        updateBackendLabel()
+        if (neuralPending == 0 && !_isSpeaking.value) updateBackendLabel()
         val engine = tts ?: return
         if (!isReady) return
 

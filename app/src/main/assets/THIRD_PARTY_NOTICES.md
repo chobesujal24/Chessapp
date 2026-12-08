@@ -28,3 +28,9 @@ The Android assets under `app/src/main/assets/maia` include modified DoppelMaia 
 - TensorFlow.js WebGPU: Apache-2.0 and bundled dependency notices in `maia/tools/doppelmaia/training-runtime/` (source: https://github.com/tensorflow/tfjs).
 
 The Maia 3 base weights are not packaged or automatically downloaded; the user imports them separately. Weight distribution and use are subject to their own terms. No claim is made that bundled runtime licenses grant rights to redistribute those weights.
+
+## Bundled opening book and offline tactical puzzles
+
+- Lichess ECO Chess Openings (`app/src/main/assets/openings/eco_openings.tsv.gz`), derived from `lichess-org/chess-openings`, CC0-1.0 Universal (Public Domain): https://github.com/lichess-org/chess-openings
+- Offline Tactical Puzzle Bank (`app/src/main/assets/puzzles/offline_puzzles.tsv.gz`), curated high-popularity verified subset derived from the Lichess Puzzle Database (via `mcognetta/lichess-combined-puzzle-game-db`), CC0-1.0 Universal (Public Domain): https://database.lichess.org/#puzzles
+

@@ -129,6 +129,8 @@ class AcasLocalRepository(private val dao: AcasDao) {
 
     suspend fun countSolvedPuzzles(): Int = dao.countSolvedPuzzles()
 
+    suspend fun getSolvedPuzzleIds(): Set<String> = dao.getSolvedPuzzleIds().toHashSet()
+
     suspend fun getSolvedDateKeys(): List<String> = dao.getSolvedDateKeys()
 
     companion object {
