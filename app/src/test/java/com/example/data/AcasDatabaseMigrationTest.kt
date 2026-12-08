@@ -274,7 +274,7 @@ class AcasDatabaseMigrationTest {
      * the first KSP export is committed, and CI regenerates them to catch drift.
      */
     @Test
-    fun exportedSchemas_matchCompiledDatabase() {
+    fun exportedSchemas_matchCompiledDatabase() = runBlocking {
         assumeTrue("Exported Room schemas have not been committed yet", schemaDir() != null)
         val dir = requireNotNull(schemaDir())
         val schema1 = readDatabase(dir, "1.json")
@@ -337,7 +337,7 @@ class AcasDatabaseMigrationTest {
     }
 
     /** Opens the database through Room (applying [AcasDatabase.MIGRATION_1_2]) and closes it. */
-    private fun <T> withRoomDb(name: String, block: (AcasDatabase) -> T): T {
+    private suspend fun <T> withRoomDb(name: String, block: suspend (AcasDatabase) -> T): T {
         val roomDb = Room.databaseBuilder(context, AcasDatabase::class.java, name)
             .addMigrations(AcasDatabase.MIGRATION_1_2)
             .allowMainThreadQueries()
