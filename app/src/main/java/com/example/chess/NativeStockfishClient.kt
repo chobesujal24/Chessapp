@@ -8,10 +8,12 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import java.io.File
 import java.security.MessageDigest
+import java.util.concurrent.BlockingQueue
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 internal object StockfishProfiles {
@@ -25,8 +27,9 @@ internal object StockfishProfiles {
 
 /**
  * Both native engines use process-wide private pipes. A single executor owns the
- * UCI conversation. Cancellation sends stop, then drains bestmove before the
- * next search can start, so stale lines cannot become the next position's PV.
+ * UCI conversation. Cancellation sends stop, then drains bestmove within a short
+ * deadline before the next search can start; if that fails the session is torn
+ * down, so stale lines cannot become the next position's PV.
  */
 internal class NativeStockfishClient(private val context: Context?) {
     companion object {
@@ -39,6 +42,7 @@ internal class NativeStockfishClient(private val context: Context?) {
         // (sfshim.h stdout_read() is explicitly single-caller and non-atomic).
         private var fullWedged = false
         private var liteWedged = false
+        private val searchSeq = AtomicLong(0L)
         @Volatile
         internal var lastErrorDetail: String? = null
             private set
@@ -100,6 +104,89 @@ internal class NativeStockfishClient(private val context: Context?) {
             return nativeEnabled.isNotEmpty() && nativeEnabled.all { StockfishProfiles.isLite(it) }
         }
         private const val FULL_HASH = "1a298aa575a085434d29027978dc36867fe9c5bcea9376654b7a8eba1e52dfc2"
+
+        internal const val ENGINE_EOF = "\u0000ENGINE_EXITED"
+        internal const val SEARCH_TIMEOUT_MARGIN_MS = 8_000L
+        internal const val MIN_UNTIMED_SEARCH_TIMEOUT_MS = 60_000L
+        internal const val MAX_UNTIMED_SEARCH_TIMEOUT_MS = 300_000L
+        private const val UNTIMED_MS_PER_DEPTH = 7_500L
+        private const val WORST_CASE_NODES_PER_MS = 100L
+        internal const val MIN_SHARED_BAR_DEPTH = 20
+        internal const val MIN_SHARED_BAR_MOVE_TIME_MS = 2_000
+        internal const val CANCEL_DRAIN_MS = 2_500L
+        internal const val READY_SYNC_MS = 3_000L
+        internal const val SHUTDOWN_JOIN_MS = 3_000L
+
+        /**
+         * Poll deadline for one search. `goCommand` clamps movetime to 150..15000 ms, so timed
+         * searches get that bound plus a margin; depth- or node-limited searches without a
+         * movetime scale with depth and node count (at least 60 s, at most 5 min) so deep
+         * review presets never falsely time out.
+         */
+        internal fun computeSearchTimeoutMs(moveTimeMs: Int, depth: Int, searchNodes: Long): Long = when {
+            moveTimeMs > 0 -> maxOf(SEARCH_TIMEOUT_MARGIN_MS, moveTimeMs.coerceIn(150, 15_000) + SEARCH_TIMEOUT_MARGIN_MS)
+            depth > 0 || searchNodes > 0L -> maxOf(
+                MIN_UNTIMED_SEARCH_TIMEOUT_MS,
+                depth.coerceAtLeast(0) * UNTIMED_MS_PER_DEPTH,
+                searchNodes.coerceAtLeast(0L) / WORST_CASE_NODES_PER_MS
+            ).coerceAtMost(MAX_UNTIMED_SEARCH_TIMEOUT_MS)
+            else -> 150L + SEARCH_TIMEOUT_MARGIN_MS
+        }
+
+        /** After cancellation the loop only waits [drainMs] for the paired bestmove. */
+        internal fun pollDeadlineNanos(searchDeadlineNanos: Long, cancelledAtNanos: Long?, drainMs: Long = CANCEL_DRAIN_MS): Long =
+            if (cancelledAtNanos == null) searchDeadlineNanos
+            else minOf(searchDeadlineNanos, cancelledAtNanos + TimeUnit.MILLISECONDS.toNanos(drainMs))
+
+        internal fun remainingMillis(deadlineNanos: Long, nowNanos: Long): Long =
+            TimeUnit.NANOSECONDS.toMillis(deadlineNanos - nowNanos).coerceAtLeast(0L)
+
+        /** Drops unread lines but keeps the EOF marker so a dead engine is still detected. */
+        internal fun drainStaleLines(queue: BlockingQueue<String>, eof: String = ENGINE_EOF): Boolean {
+            val stale = ArrayList<String>()
+            queue.drainTo(stale)
+            val sawEof = stale.any { it == eof }
+            if (sawEof) queue.offer(eof)
+            return sawEof || queue.contains(eof)
+        }
+
+        /** Joins every thread against one shared wall-clock deadline; true only when all exited. */
+        internal fun joinAllWithin(threads: List<Thread?>, totalMs: Long): Boolean {
+            val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(totalMs)
+            for (thread in threads) {
+                val remaining = remainingMillis(deadline, System.nanoTime())
+                if (thread != null && remaining > 0L) thread.join(remaining)
+            }
+            return threads.all { it?.isAlive != true }
+        }
+
+        /**
+         * True when the main analysis search already runs Stockfish 19 Full at full strength,
+         * so a separate eval-bar search would only duplicate it on the shared native session.
+         * Mirrors `MultiEngineCoordinator`: any enabled WS or Lichess cloud profile wins first.
+         * Sharing must never weaken the bar, so the main search must be at least as deep and as
+         * long as the independent bar profile (2 s, no depth cap, no node cap).
+         */
+        internal fun mainSearchProvidesFullBar(
+            profiles: List<EngineProfile>,
+            variant: ChessVariant,
+            maiaPrimary: Boolean,
+            maiaEvalBar: Boolean,
+            maiaFusion: Boolean
+        ): Boolean {
+            if (maiaPrimary || maiaEvalBar || maiaFusion) return false
+            if (variant != ChessVariant.STANDARD && variant != ChessVariant.CHESS960) return false
+            val enabled = profiles.filter { it.enabled }
+            if (enabled.any { it.kind == EngineKind.EXTERNAL_WS || it.kind == EngineKind.LICHESS_CLOUD }) return false
+            val native = enabled.firstOrNull { it.kind == EngineKind.NATIVE_STOCKFISH_UCI } ?: return false
+            if (StockfishProfiles.isLite(native) || native.skillLevel != 20 || native.limitStrength) return false
+            val deepEnough = native.depth <= 0 || native.depth >= MIN_SHARED_BAR_DEPTH
+            return deepEnough && native.moveTimeMs >= MIN_SHARED_BAR_MOVE_TIME_MS && native.searchNodes <= 0L
+        }
+
+        /** A streamed or final snapshot that may stand in for the Stockfish 19 Full eval bar. */
+        internal fun isFullBarSnapshot(eval: EngineEvaluation): Boolean =
+            eval.depth > 0 && StockfishProfiles.FULL_NAME in eval.activeEngineNames
 
         private fun recordError(detail: String, cause: Throwable? = null) {
             lastErrorDetail = detail
@@ -203,6 +290,7 @@ internal class NativeStockfishClient(private val context: Context?) {
     fun searchStream(pos: ChessPosition, profile: EngineProfile, history: List<ChessPosition>): Flow<UciStreamSnapshot> = channelFlow {
         val cancelled = AtomicBoolean(false)
         val active = AtomicReference<Session?>(null)
+        val searchId = searchSeq.incrementAndGet()
         executor.execute {
             try {
                 lastErrorDetail = null
@@ -234,6 +322,11 @@ internal class NativeStockfishClient(private val context: Context?) {
                 if (session?.lite != lite || session?.requiresCustomReset(sanitizedCustom.keys) == true) {
                     shutdownSession()
                 }
+                // A late bestmove from an earlier, unconfirmed search must never be read as
+                // this search's result: resynchronize the pipe or start a fresh session.
+                if (session?.needsResync() == true && session?.resync() != true) {
+                    shutdownSession()
+                }
                 if (if (lite) liteWedged else fullWedged) {
                     recordError("Engine thread did not stop cleanly; restart the app to recover")
                     return@execute
@@ -262,7 +355,13 @@ internal class NativeStockfishClient(private val context: Context?) {
                 val chess960 = pos.variant == ChessVariant.CHESS960
                 if (engine.applyOptionsIfChanged(threads, hashMb, multiPv, skill, limitStrength, uciElo, chess960, sanitizedCustom)) {
                     engine.send("isready")
-                    engine.await("readyok", 90_000)
+                    if (!engine.awaitReady(90_000, cancelled)) {
+                        // Cancelled while Stockfish was still applying options (e.g. a Hash resize):
+                        // leave the pending readyok to the next search's resync instead of holding
+                        // the single stockfish-uci executor for up to 90 s.
+                        engine.readyPending = true
+                        return@execute
+                    }
                 }
                 if (cancelled.get()) return@execute
                 val suffixHistory = reversibleHistorySuffix(pos, history)
@@ -274,6 +373,7 @@ internal class NativeStockfishClient(private val context: Context?) {
                 } else {
                     "position fen ${pos.toFen()}"
                 }
+                if (engine.drainStale()) error("Stockfish engine stopped unexpectedly")
                 engine.send(posCmd)
                 val tracker = UciPvTracker(multiPv)
                 val engineName = StockfishProfiles.name(profile)
@@ -284,13 +384,20 @@ internal class NativeStockfishClient(private val context: Context?) {
                 synchronized(active) {
                     if (cancelled.get()) return@execute
                     active.set(engine)
+                    engine.search.begin(searchId)
                     engine.send(UciSearchSettings.goCommand(profile.depth, profile.moveTimeMs, profile.searchNodes))
                 }
-                val timeoutSec = maxOf(40L, (profile.moveTimeMs / 1000L) + 25L)
-                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSec)
-                while (System.nanoTime() < deadline) {
-                    val line = engine.poll(200) ?: continue
+                val timeoutMs = computeSearchTimeoutMs(profile.moveTimeMs, profile.depth, profile.searchNodes)
+                val searchDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+                var cancelledAt: Long? = null
+                while (true) {
+                    val nowNanos = System.nanoTime()
+                    if (cancelledAt == null && cancelled.get()) cancelledAt = nowNanos
+                    val remainingMs = remainingMillis(pollDeadlineNanos(searchDeadline, cancelledAt), nowNanos)
+                    if (remainingMs <= 0L) break
+                    val line = engine.poll(minOf(200L, remainingMs)) ?: continue
                     if (line == Session.EOF) error("Stockfish engine stopped unexpectedly")
+                    if (engine.search.activeSearchId != searchId) error("Stockfish search was superseded")
                     if (line.startsWith("info string CRITICAL ERROR:")) {
                         // In-process Stockfish rejected the command safely without exiting;
                         // wait briefly for its paired bestmove (none) below.
@@ -299,7 +406,9 @@ internal class NativeStockfishClient(private val context: Context?) {
                     }
                     if (line.startsWith("bestmove ")) {
                         active.compareAndSet(engine, null)
-                        if (!cancelled.get()) {
+                        val accepted = engine.search.accepts(searchId, cancelled.get())
+                        engine.search.confirmBestMove(searchId)
+                        if (accepted) {
                             val rawBest = line.split(' ').getOrNull(1).orEmpty()
                             val best = normalizeBestMove(rawBest, legal)
                             val finalSnap = if (best != null) {
@@ -325,7 +434,7 @@ internal class NativeStockfishClient(private val context: Context?) {
                         }
                         return@execute
                     }
-                    if (!cancelled.get() && line.startsWith("info ")) {
+                    if (line.startsWith("info ") && engine.search.accepts(searchId, cancelled.get())) {
                         if (line.contains(" lowerbound") || line.contains(" upperbound")) {
                             if (line.contains(" pv ")) lastBoundedLine = line
                         } else {
@@ -339,7 +448,12 @@ internal class NativeStockfishClient(private val context: Context?) {
                         }
                     }
                 }
-                error("Stockfish search timed out after ${timeoutSec}s")
+                if (cancelledAt != null) {
+                    // stop was sent but its bestmove never arrived: the pipe may still hold it.
+                    shutdownSession()
+                    return@execute
+                }
+                error("Stockfish search timed out after ${timeoutMs / 1000}s")
             } catch (e: Exception) {
                 if (!cancelled.get()) recordError(e.message ?: e::class.java.simpleName, e)
                 shutdownSession()
@@ -360,8 +474,10 @@ internal class NativeStockfishClient(private val context: Context?) {
     }
 
     private class Session(val lite: Boolean) {
-        companion object { const val EOF = "\u0000ENGINE_EXITED" }
+        companion object { const val EOF = NativeStockfishClient.ENGINE_EOF }
         private val lines = LinkedBlockingQueue<String>()
+        val search = UciSearchState()
+        var readyPending = false
         private var engineThread: Thread? = null
         private var readerThread: Thread? = null
         private var lastThreads = -1
@@ -432,6 +548,62 @@ internal class NativeStockfishClient(private val context: Context?) {
         fun isAlive() = engineThread?.isAlive == true && readerThread?.isAlive == true
         fun send(command: String) { check(StockfishNative.write(lite, command)) { "Stockfish command failed" } }
         fun poll(timeoutMs: Long): String? = lines.poll(timeoutMs, TimeUnit.MILLISECONDS)
+        fun drainStale(): Boolean = NativeStockfishClient.drainStaleLines(lines, EOF)
+        fun needsResync(): Boolean = search.awaitingBestMove || readyPending
+
+        /**
+         * Waits for readyok after option changes. Once [cancelled] is observed it only waits the
+         * short cancel-drain window; returns false when that window expires.
+         */
+        fun awaitReady(timeoutMs: Long, cancelled: AtomicBoolean): Boolean {
+            val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+            var cancelledAt: Long? = null
+            while (true) {
+                val nowNanos = System.nanoTime()
+                if (cancelledAt == null && cancelled.get()) cancelledAt = nowNanos
+                val remaining = NativeStockfishClient.remainingMillis(
+                    NativeStockfishClient.pollDeadlineNanos(deadline, cancelledAt), nowNanos
+                )
+                if (remaining <= 0L) {
+                    if (cancelledAt != null) return false
+                    error("Stockfish did not respond to readyok")
+                }
+                val line = poll(minOf(250L, remaining)) ?: continue
+                if (line == EOF) error("Stockfish engine stopped")
+                if (line == "readyok") return true
+            }
+        }
+
+        /** Non-throwing bounded wait; false on timeout or engine exit (EOF stays queued). */
+        fun awaitLine(timeoutMs: Long, match: (String) -> Boolean): Boolean {
+            val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+            while (true) {
+                val remaining = NativeStockfishClient.remainingMillis(deadline, System.nanoTime())
+                if (remaining <= 0L) return false
+                val line = poll(minOf(250L, remaining)) ?: continue
+                if (line == EOF) { lines.offer(EOF); return false }
+                if (match(line)) return true
+            }
+        }
+
+        /** stop + drain any unconfirmed bestmove, then isready/readyok, all bounded. */
+        fun resync(): Boolean = try {
+            var synced = true
+            if (search.awaitingBestMove) {
+                send("stop")
+                synced = awaitLine(NativeStockfishClient.CANCEL_DRAIN_MS) { it.startsWith("bestmove ") }
+            }
+            if (synced) {
+                search.resynced()
+                drainStale()
+                send("isready")
+                synced = awaitLine(NativeStockfishClient.READY_SYNC_MS) { it == "readyok" }
+                if (synced) readyPending = false
+            }
+            synced
+        } catch (e: Exception) {
+            false
+        }
         fun await(expected: String, timeoutMs: Long) {
             val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
             while (System.nanoTime() < deadline) {
@@ -444,9 +616,40 @@ internal class NativeStockfishClient(private val context: Context?) {
         /** Returns true only when both the engine thread and stdout reader thread have exited cleanly. */
         fun shutdown(): Boolean {
             runCatching { send("stop"); send("quit") }
-            engineThread?.join(5000)
-            readerThread?.join(5000)
-            return engineThread?.isAlive != true && readerThread?.isAlive != true
+            return NativeStockfishClient.joinAllWithin(listOf(engineThread, readerThread), NativeStockfishClient.SHUTDOWN_JOIN_MS)
         }
+    }
+}
+
+/**
+ * Tracks which search owns the shared UCI pipe. Each `searchStream` call takes a fresh
+ * monotonic id; a bestmove or info line is only accepted for the active, uncancelled id.
+ */
+internal class UciSearchState {
+    @Volatile
+    var activeSearchId = 0L
+        private set
+    /** True from `go` until the matching bestmove is consumed (or drained by a resync). */
+    @Volatile
+    var awaitingBestMove = false
+        private set
+
+    fun begin(searchId: Long) {
+        activeSearchId = searchId
+        awaitingBestMove = true
+    }
+
+    fun accepts(searchId: Long, cancelled: Boolean): Boolean =
+        !cancelled && awaitingBestMove && searchId == activeSearchId
+
+    fun confirmBestMove(searchId: Long): Boolean {
+        if (searchId != activeSearchId) return false
+        awaitingBestMove = false
+        return true
+    }
+
+    /** Called only after the unconfirmed search's bestmove was drained from the pipe. */
+    fun resynced() {
+        awaitingBestMove = false
     }
 }
