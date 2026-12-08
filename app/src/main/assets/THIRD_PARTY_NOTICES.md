@@ -31,6 +31,6 @@ The Maia 3 base weights are not packaged or automatically downloaded; the user i
 
 ## Bundled opening book and offline tactical puzzles
 
-- Lichess ECO Chess Openings (`app/src/main/assets/openings/eco_openings.tsv.gz`), derived from `lichess-org/chess-openings`, CC0-1.0 Universal (Public Domain): https://github.com/lichess-org/chess-openings
-- Offline Tactical Puzzle Bank (`app/src/main/assets/puzzles/offline_puzzles.tsv.gz`), curated high-popularity verified subset derived from the Lichess Puzzle Database (via `mcognetta/lichess-combined-puzzle-game-db`), CC0-1.0 Universal (Public Domain): https://database.lichess.org/#puzzles
+- Lichess ECO Chess Openings (`app/src/main/assets/openings/eco_openings.tsv.bin`, gzip-compressed TSV stored with `.bin` suffix for Android `AssetManager` compatibility), derived from `lichess-org/chess-openings`, CC0-1.0 Universal (Public Domain): https://github.com/lichess-org/chess-openings
+- Offline Tactical Puzzle Bank (`app/src/main/assets/puzzles/offline_puzzles.tsv.bin`, gzip-compressed TSV stored with `.bin` suffix for Android `AssetManager` compatibility), curated high-popularity verified subset derived from the Lichess Puzzle Database (via `mcognetta/lichess-combined-puzzle-game-db`), CC0-1.0 Universal (Public Domain): https://database.lichess.org/#puzzles
 

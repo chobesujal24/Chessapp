@@ -19,8 +19,6 @@ import com.example.chess.PvLine
 import com.example.chess.TacticalPuzzleClient
 import com.example.coach.EmbeddedNeuralVoice
 import kotlinx.coroutines.runBlocking
-import org.apache.commons.compress.archivers.tar.TarArchiveEntry
-import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream
 import org.apache.commons.compress.compressors.bzip2.BZip2CompressorOutputStream
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -46,7 +44,10 @@ class BookPuzzleNeuralVoiceTest {
 
     @Test
     fun bundledEcoBook_loadsThousandsOfLinesWithDeepMainlinesAndIrregularExclusions() {
-        assertTrue(OpeningExplorer.ensureBundledLoaded(appContext()))
+        assertTrue(
+            "OpeningExplorer.ensureBundledLoaded failed: ${OpeningExplorer.lastLoadError}",
+            OpeningExplorer.ensureBundledLoaded(appContext())
+        )
         assertTrue(
             "Expected >= 3,500 bundled ECO openings, got ${OpeningExplorer.totalEntryCount}",
             OpeningExplorer.totalEntryCount >= 3500
@@ -88,7 +89,10 @@ class BookPuzzleNeuralVoiceTest {
 
     @Test
     fun bookContinuation_handlesTranspositionsCustomPolyglotAndStopsAfterExit() {
-        assertTrue(OpeningExplorer.ensureBundledLoaded(appContext()))
+        assertTrue(
+            "OpeningExplorer.ensureBundledLoaded failed: ${OpeningExplorer.lastLoadError}",
+            OpeningExplorer.ensureBundledLoaded(appContext())
+        )
 
         // QGD via 1. d4 e6 2. c4 d5 transposition
         val qgdTrans = PgnParser.parseSanMoveList(listOf("d4", "e6", "c4", "d5", "Nc3", "Nf6"))!!
@@ -120,7 +124,10 @@ class BookPuzzleNeuralVoiceTest {
 
     @Test
     fun gameReview_classifiesDeepBookMovesGambitsAndPopulatesOpeningMetadata() = runBlocking {
-        assertTrue(OpeningExplorer.ensureBundledLoaded(appContext()))
+        assertTrue(
+            "OpeningExplorer.ensureBundledLoaded failed: ${OpeningExplorer.lastLoadError}",
+            OpeningExplorer.ensureBundledLoaded(appContext())
+        )
         val game = PgnParser.parseSanMoveList(
             listOf("e4", "e5", "Nf3", "Nc6", "Bc4", "Bc5", "b4", "Bxb4", "c3", "Ba5", "h4")
         )!!
@@ -195,7 +202,10 @@ class BookPuzzleNeuralVoiceTest {
 
     @Test
     fun offlinePuzzleBank_loadsThousandsAndStratifiedSampleIsLegallyComplete() {
-        assertTrue(OfflinePuzzleBank.ensureLoaded(appContext()))
+        assertTrue(
+            "OfflinePuzzleBank.ensureLoaded failed: ${OfflinePuzzleBank.lastLoadError}",
+            OfflinePuzzleBank.ensureLoaded(appContext())
+        )
         assertTrue(
             "Expected >= 15,000 bundled offline puzzles, got ${OfflinePuzzleBank.bundledCount}",
             OfflinePuzzleBank.bundledCount >= 15_000
@@ -240,7 +250,10 @@ class BookPuzzleNeuralVoiceTest {
 
     @Test
     fun offlinePuzzleBank_adaptiveRatingThemesAndDeduplicationWork() {
-        assertTrue(OfflinePuzzleBank.ensureLoaded(appContext()))
+        assertTrue(
+            "OfflinePuzzleBank.ensureLoaded failed: ${OfflinePuzzleBank.lastLoadError}",
+            OfflinePuzzleBank.ensureLoaded(appContext())
+        )
         val rng = Random(12345)
 
         // Adaptive targeting picks within user's Elo neighborhood
@@ -332,20 +345,12 @@ class BookPuzzleNeuralVoiceTest {
             assertEquals(Short.MAX_VALUE, pcm[4])
 
             // Concatenated multi-stream .tar.bz2 (as produced by pbzip2) extracts completely
-            val tarBytes = ByteArrayOutputStream().use { raw ->
-                TarArchiveOutputStream(raw).use { tar ->
-                    val payload1 = "tokens-data".toByteArray()
-                    tar.putArchiveEntry(TarArchiveEntry("kokoro-en-v0_19/tokens.txt").apply { size = payload1.size.toLong() })
-                    tar.write(payload1)
-                    tar.closeArchiveEntry()
-
-                    val payload2 = "phontab-data".toByteArray()
-                    tar.putArchiveEntry(TarArchiveEntry("kokoro-en-v0_19/espeak-ng-data/phontab").apply { size = payload2.size.toLong() })
-                    tar.write(payload2)
-                    tar.closeArchiveEntry()
-                }
-                raw.toByteArray()
-            }
+            val tarBytes = buildUstarTar(
+                listOf(
+                    "kokoro-en-v0_19/tokens.txt" to "tokens-data".toByteArray(Charsets.UTF_8),
+                    "kokoro-en-v0_19/espeak-ng-data/phontab" to "phontab-data".toByteArray(Charsets.UTF_8)
+                )
+            )
             val split = tarBytes.size / 2
             val archive = File(tempDir, "multi_stream.tar.bz2")
             archive.outputStream().use { out ->
@@ -359,11 +364,41 @@ class BookPuzzleNeuralVoiceTest {
             }
             val staging = File(tempDir, "staging").apply { mkdirs() }
             val written = EmbeddedNeuralVoice.extractTarBz2Safely(archive, staging)
-            assertTrue(written > 0L)
+            assertEquals("tokens-data".length.toLong() + "phontab-data".length.toLong(), written)
             assertEquals("tokens-data", File(staging, "kokoro-en-v0_19/tokens.txt").readText())
             assertEquals("phontab-data", File(staging, "kokoro-en-v0_19/espeak-ng-data/phontab").readText())
         } finally {
             tempDir.deleteRecursively()
         }
+    }
+
+    private fun buildUstarTar(entries: List<Pair<String, ByteArray>>): ByteArray {
+        val out = ByteArrayOutputStream()
+        for ((name, data) in entries) {
+            val header = ByteArray(512)
+            fun putAscii(offset: Int, text: String) {
+                val bytes = text.toByteArray(Charsets.US_ASCII)
+                System.arraycopy(bytes, 0, header, offset, bytes.size)
+            }
+            putAscii(0, name)
+            putAscii(100, "0000644\u0000")
+            putAscii(108, "0000000\u0000")
+            putAscii(116, "0000000\u0000")
+            putAscii(124, "%011o\u0000".format(java.util.Locale.US, data.size))
+            putAscii(136, "00000000000\u0000")
+            java.util.Arrays.fill(header, 148, 156, ' '.code.toByte())
+            header[156] = '0'.code.toByte()
+            putAscii(257, "ustar\u0000")
+            putAscii(263, "00")
+            var checksum = 0
+            for (b in header) checksum += b.toInt() and 0xFF
+            putAscii(148, "%06o\u0000 ".format(java.util.Locale.US, checksum))
+            out.write(header)
+            out.write(data)
+            val pad = (512 - (data.size % 512)) % 512
+            if (pad > 0) out.write(ByteArray(pad))
+        }
+        out.write(ByteArray(1024))
+        return out.toByteArray()
     }
 }

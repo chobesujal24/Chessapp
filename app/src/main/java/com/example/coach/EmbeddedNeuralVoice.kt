@@ -463,7 +463,10 @@ internal class EmbeddedNeuralVoice(private val context: Context) {
                 BZip2CompressorInputStream(archive.inputStream().buffered(), /* decompressConcatenated = */ true)
             ).use { tar ->
                 while (true) {
-                    val entry = tar.nextEntry ?: break
+                    // Use getNextTarEntry() rather than 1.26+'s covariant getNextEntry() so binary
+                    // invocation remains compatible if an older commons-compress is present (e.g. Android 16 SDK).
+                    @Suppress("DEPRECATION")
+                    val entry = tar.nextTarEntry ?: break
                     require(++entries <= maxEntries) { "Voice archive has too many entries" }
                     require(!entry.isSymbolicLink && !entry.isLink && (entry.isDirectory || entry.isFile)) {
                         "Invalid voice archive entry type"

@@ -7,6 +7,7 @@ import java.io.BufferedReader
 import java.io.File
 import java.io.InputStream
 import java.io.InputStreamReader
+import java.io.PushbackInputStream
 import java.util.zip.GZIPInputStream
 
 data class OpeningContinuation(
@@ -23,12 +24,18 @@ data class OpeningRecognition(
 
 /**
  * Local ECO Opening Explorer backed by ~3,865 official CC0-1.0 Lichess ECO opening lines
- * (`assets/openings/eco_openings.tsv.gz`), with O(1) book-prefix & ply-matched FEN transposition
+ * (`assets/openings/eco_openings.tsv.bin`), with O(1) book-prefix & ply-matched FEN transposition
  * lookup for Chess.com-style Book move badges, plus Tier-1 OTA hot-patch reload.
  */
 object OpeningExplorer {
 
-    internal const val BUNDLED_ASSET_PATH = "openings/eco_openings.tsv.gz"
+    /**
+     * Stored with a `.bin` suffix (rather than `.gz`) because Android's native `AssetManager`
+     * strips/auto-inflates `.gz` asset filenames, causing `FileNotFoundException` or `Not in GZIP format`.
+     */
+    internal const val BUNDLED_ASSET_PATH = "openings/eco_openings.tsv.bin"
+    @Volatile internal var lastLoadError: String? = null
+        private set
 
     private data class EcoEntry(
         val prefix: List<String>,
@@ -231,10 +238,14 @@ object OpeningExplorer {
         if (bundledLoaded) return true
         return synchronized(loadLock) {
             if (bundledLoaded) return@synchronized true
+            val appCtx = context.applicationContext ?: context
             runCatching {
-                context.applicationContext.assets.open(BUNDLED_ASSET_PATH).use { raw ->
+                appCtx.assets.open(BUNDLED_ASSET_PATH).use { raw ->
                     loadBundledFromGzipStreamLocked(raw)
                 }
+            }.onFailure { err ->
+                lastLoadError = "${err.javaClass.simpleName}: ${err.message}"
+                runCatching { android.util.Log.w("OpeningExplorer", "Failed loading $BUNDLED_ASSET_PATH", err) }
             }.getOrDefault(false)
         }
     }
@@ -243,10 +254,19 @@ object OpeningExplorer {
         loadBundledFromGzipStreamLocked(stream)
     }
 
+    private fun openPossiblyGzipped(stream: InputStream): InputStream {
+        val pb = PushbackInputStream(stream.buffered(), 2)
+        val header = ByteArray(2)
+        val read = pb.read(header)
+        if (read > 0) pb.unread(header, 0, read)
+        val isGzip = read == 2 && header[0] == 0x1f.toByte() && header[1] == 0x8b.toByte()
+        return if (isGzip) GZIPInputStream(pb) else pb
+    }
+
     private fun loadBundledFromGzipStreamLocked(stream: InputStream): Boolean {
         val parsed = ArrayList<EcoEntry>(4000)
-        GZIPInputStream(stream.buffered()).use { gz ->
-            BufferedReader(InputStreamReader(gz, Charsets.UTF_8)).use { reader ->
+        openPossiblyGzipped(stream).use { decoded ->
+            BufferedReader(InputStreamReader(decoded, Charsets.UTF_8)).use { reader ->
                 while (true) {
                     val line = reader.readLine() ?: break
                     if (line.isBlank()) continue

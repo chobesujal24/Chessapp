@@ -4,6 +4,7 @@ import android.content.Context
 import java.io.BufferedReader
 import java.io.InputStream
 import java.io.InputStreamReader
+import java.io.PushbackInputStream
 import java.util.Locale
 import java.util.zip.GZIPInputStream
 import kotlin.random.Random
@@ -56,7 +57,7 @@ enum class OfflinePuzzleTheme(
 
 /**
  * High-capacity offline tactical puzzle bank powered by 17,444 Stockfish-verified, high-popularity
- * CC0-1.0 Lichess puzzles (`assets/puzzles/offline_puzzles.tsv.gz`, Elo 600–2799) combined with
+ * CC0-1.0 Lichess puzzles (`assets/puzzles/offline_puzzles.tsv.bin`, Elo 600–2799) combined with
  * the 12 classic curated entries in [TacticalPuzzleClient.offlinePuzzlePack].
  *
  * Kept compact in memory as flat rows sorted ascending by rating for fast binary-search windowing.
@@ -64,7 +65,13 @@ enum class OfflinePuzzleTheme(
  */
 object OfflinePuzzleBank {
 
-    internal const val BUNDLED_ASSET_PATH = "puzzles/offline_puzzles.tsv.gz"
+    /**
+     * Stored with a `.bin` suffix (rather than `.gz`) because Android's native `AssetManager`
+     * strips/auto-inflates `.gz` asset filenames, causing `FileNotFoundException` or `Not in GZIP format`.
+     */
+    internal const val BUNDLED_ASSET_PATH = "puzzles/offline_puzzles.tsv.bin"
+    @Volatile internal var lastLoadError: String? = null
+        private set
 
     internal data class CompactEntry(
         val id: String,
@@ -104,10 +111,14 @@ object OfflinePuzzleBank {
         if (loaded) return true
         return synchronized(loadLock) {
             if (loaded) return@synchronized true
+            val appCtx = context.applicationContext ?: context
             runCatching {
-                context.applicationContext.assets.open(BUNDLED_ASSET_PATH).use { raw ->
+                appCtx.assets.open(BUNDLED_ASSET_PATH).use { raw ->
                     loadFromGzipStreamLocked(raw)
                 }
+            }.onFailure { err ->
+                lastLoadError = "${err.javaClass.simpleName}: ${err.message}"
+                runCatching { android.util.Log.w("OfflinePuzzleBank", "Failed loading $BUNDLED_ASSET_PATH", err) }
             }.getOrDefault(false)
         }
     }
@@ -116,10 +127,19 @@ object OfflinePuzzleBank {
         loadFromGzipStreamLocked(stream)
     }
 
+    private fun openPossiblyGzipped(stream: InputStream): InputStream {
+        val pb = PushbackInputStream(stream.buffered(), 2)
+        val header = ByteArray(2)
+        val read = pb.read(header)
+        if (read > 0) pb.unread(header, 0, read)
+        val isGzip = read == 2 && header[0] == 0x1f.toByte() && header[1] == 0x8b.toByte()
+        return if (isGzip) GZIPInputStream(pb) else pb
+    }
+
     private fun loadFromGzipStreamLocked(stream: InputStream): Boolean {
         val list = ArrayList<CompactEntry>(18_000)
-        GZIPInputStream(stream.buffered()).use { gz ->
-            BufferedReader(InputStreamReader(gz, Charsets.UTF_8)).use { reader ->
+        openPossiblyGzipped(stream).use { decoded ->
+            BufferedReader(InputStreamReader(decoded, Charsets.UTF_8)).use { reader ->
                 while (true) {
                     val line = reader.readLine() ?: break
                     if (line.isBlank()) continue
