@@ -182,6 +182,48 @@ abstract class PrepareSherpaRuntime : DefaultTask() {
   }
 }
 
+// Generates the development-only debug key on a fresh clone. An existing key is
+// never overwritten, so installed debug APKs stay upgradable and CI's ephemeral
+// key is preserved.
+abstract class EnsureDebugKeystore : DefaultTask() {
+  @get:OutputFile
+  abstract val keystoreFile: RegularFileProperty
+
+  @TaskAction
+  fun ensure() {
+    val out = keystoreFile.get().asFile
+    if (out.isFile && out.length() > 0L) return
+    val javaBin = File(System.getProperty("java.home"), "bin")
+    val keytool = File(javaBin, "keytool").takeIf { it.isFile } ?: File(javaBin, "keytool.exe")
+    check(keytool.isFile) { "keytool not found in ${javaBin}" }
+    out.parentFile.mkdirs()
+    val part = File(out.parentFile, out.name + ".part")
+    try {
+      part.delete()
+      val process = ProcessBuilder(
+        keytool.absolutePath, "-genkeypair", "-noprompt",
+        "-keystore", part.absolutePath,
+        "-storepass", "android", "-keypass", "android",
+        "-alias", "androiddebugkey",
+        "-dname", "CN=Android Debug,O=Android,C=US",
+        "-keyalg", "RSA", "-keysize", "2048", "-validity", "10000",
+      ).redirectErrorStream(true).start()
+      val output = process.inputStream.bufferedReader().use { it.readText() }
+      val exitCode = process.waitFor()
+      check(exitCode == 0 && part.length() > 0L) { "keytool failed (exit ${exitCode}): ${output}" }
+      Files.move(part.toPath(), out.toPath(), StandardCopyOption.REPLACE_EXISTING)
+    } finally {
+      part.delete()
+    }
+  }
+}
+
+val ensureDebugKeystore = tasks.register<EnsureDebugKeystore>("ensureDebugKeystore") {
+  keystoreFile.set(rootProject.layout.projectDirectory.file("debug.keystore"))
+}
+tasks.matching { it.name == "validateSigningDebug" || it.name == "validateSigningDebugAndroidTest" }
+  .configureEach { dependsOn(ensureDebugKeystore) }
+
 // Official Sherpa-ONNX Android runtime. Download at build time, never commit the
 // large prebuilt; verify the release asset before Gradle packages it.
 val sherpaRuntime = layout.buildDirectory.file("third-party/sherpa-onnx-1.12.18.aar")

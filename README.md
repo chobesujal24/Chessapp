@@ -46,7 +46,10 @@ The optional Android system Text-to-Speech fallback can also use an independentl
 
 ### Local debug signing
 
-On a fresh clone, create the development-only debug key expected by the build:
+Debug builds (`:app:assembleDebug`, `:app:assembleDebugAndroidTest`) automatically generate the
+development-only `debug.keystore` on first use via the `ensureDebugKeystore` Gradle task; an existing
+key is never overwritten. To create it ahead of time, run `bash scripts/create_debug_keystore.sh`, or
+use `keytool` directly:
 
 ```sh
 keytool -genkeypair -keystore debug.keystore -storepass android -keypass android \
