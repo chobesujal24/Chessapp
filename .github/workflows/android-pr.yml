@@ -42,16 +42,33 @@ jobs:
           if (( result != 0 )); then
             echo "::error::Gradle process exited with status $result"
             # Surface compiler and Gradle errors as annotations as well as in the log.
-            python3 - <<'PYCODE'
-          import os
-          from pathlib import Path
-          lines = Path(os.environ['RUNNER_TEMP'], 'android-build.log').read_text(errors='replace').splitlines()
-          filtered = [line for line in lines if not line.startswith('w: ')]
-          output = "\n".join(filtered[-35:])[-7000:]
-          print('::error::' + output.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'))
-          PYCODE
+            python3 - "$RUNNER_TEMP/android-build.log" <<'PYCODE'
+import sys
+from pathlib import Path
+lines = Path(sys.argv[1]).read_text(errors='replace').splitlines()
+filtered = [line for line in lines if not line.startswith('w: ')]
+output = "\n".join(filtered[-35:])[-7000:]
+print('::error::' + output.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'))
+PYCODE
           fi
           exit "$result"
+      - name: Assert Room migration tests ran
+        shell: bash
+        run: |
+          set -euo pipefail
+          report="app/build/test-results/testDebugUnitTest/TEST-com.example.data.AcasDatabaseMigrationTest.xml"
+          if [[ ! -f "$report" ]]; then
+            echo "::error::AcasDatabaseMigrationTest did not run; the MIGRATION_1_2 regression suite is missing."
+            exit 1
+          fi
+          total="$(grep -c '<testcase' "$report" || true)"
+          problematic="$(grep -cE '<(failure|error|skipped)' "$report" || true)"
+          echo "AcasDatabaseMigrationTest: ${total} tests executed, ${problematic} failed/errored/skipped"
+          grep -o 'testcase name="[^"]*"' "$report" || true
+          if [[ "$total" -lt 4 || "$problematic" -ne 0 ]]; then
+            echo "::error::Room migration tests did not all execute cleanly (${total} run, ${problematic} failed/errored/skipped)."
+            exit 1
+          fi
       - name: Verify exported Room schemas match KSP output
         shell: bash
         run: |
