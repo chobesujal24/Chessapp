@@ -42,14 +42,7 @@ jobs:
           if (( result != 0 )); then
             echo "::error::Gradle process exited with status $result"
             # Surface compiler and Gradle errors as annotations as well as in the log.
-            python3 - "$RUNNER_TEMP/android-build.log" <<'PYCODE'
-import sys
-from pathlib import Path
-lines = Path(sys.argv[1]).read_text(errors='replace').splitlines()
-filtered = [line for line in lines if not line.startswith('w: ')]
-output = "\n".join(filtered[-35:])[-7000:]
-print('::error::' + output.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'))
-PYCODE
+            python3 -c 'import sys;from pathlib import Path;lines=[l for l in Path(sys.argv[1]).read_text(errors="replace").splitlines() if not l.startswith("w: ")];out="\n".join(lines[-35:])[-7000:];print("::error::"+out.replace("%","%25").replace("\r","%0D").replace("\n","%0A"))' "$RUNNER_TEMP/android-build.log"
           fi
           exit "$result"
       - name: Assert Room migration tests ran
