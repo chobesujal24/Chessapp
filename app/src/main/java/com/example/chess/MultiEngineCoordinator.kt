@@ -3,6 +3,7 @@ package com.example.chess
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.yield
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
@@ -700,14 +701,40 @@ class MultiEngineCoordinator(
                 activeEngineNames = listOf("Local rules")
             )
         }
-        val snapshot = nativeStockfishClient.searchStream(pos, profile, history).filter { it.isFinal }.lastOrNull()
-            ?: error("Stockfish 19 Full is unavailable; review was stopped.")
-        val top = snapshot.pvLines.firstOrNull()
+        var snapshot = nativeStockfishClient.searchStream(pos, profile, history)
+            .filter { it.isFinal }
+            .lastOrNull()
+        if (snapshot == null) {
+            currentCoroutineContext().ensureActive()
+            val firstError = NativeStockfishClient.lastErrorDetail
+            val wedged = firstError?.contains("restart the app", ignoreCase = true) == true
+            val rejected = firstError?.startsWith("Position rejected:", ignoreCase = true) == true
+            val missingLib = firstError?.contains("not available on this device", ignoreCase = true) == true
+            if (!wedged && !rejected && !missingLib) {
+                // Retry once to recover from transient mid-cutoff empty PVs, session restart,
+                // or a rejected history replay (e.g., variant castling notation).
+                yield()
+                val retryProfile = profile.copy(moveTimeMs = maxOf(profile.moveTimeMs, 400))
+                val retryHistory = if (history.isNotEmpty()) emptyList() else history
+                snapshot = nativeStockfishClient.searchStream(pos, retryProfile, retryHistory)
+                    .filter { it.isFinal }
+                    .lastOrNull()
+            }
+        }
+        val finalSnapshot = snapshot ?: run {
+            val detail = NativeStockfishClient.lastErrorDetail
+            if (detail.isNullOrBlank()) {
+                error("Stockfish 19 Full is unavailable; review was stopped.")
+            } else {
+                error("Stockfish 19 Full is unavailable ($detail); review was stopped.")
+            }
+        }
+        val top = finalSnapshot.pvLines.firstOrNull()
             ?: error("Stockfish did not return a review line.")
         return EngineEvaluation(
-            fen = pos.toFen(), variant = pos.variant, depth = snapshot.depth,
-            nodesEvaluated = snapshot.nodes, scoreCpWhite = top.scoreCp,
-            mateIn = top.mateIn, pvLines = snapshot.pvLines,
+            fen = pos.toFen(), variant = pos.variant, depth = finalSnapshot.depth,
+            nodesEvaluated = finalSnapshot.nodes, scoreCpWhite = top.scoreCp,
+            mateIn = top.mateIn, pvLines = finalSnapshot.pvLines,
             activeEngineNames = listOf(StockfishProfiles.name(profile))
         )
     }

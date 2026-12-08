@@ -152,6 +152,7 @@ fun GameReviewWorkspace(
     onUndoExploreMove: () -> Unit,
     onSelectSpeedPreset: (GameReviewSpeedPreset) -> Unit = {},
     onReanalyzeWithPreset: (GameReviewSpeedPreset) -> Unit = {},
+    onResumeReview: () -> Unit = {},
     onPlayFromPosition: (ChessPosition) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -420,7 +421,7 @@ fun GameReviewWorkspace(
                 }
                 SegmentedTickProgressBar(
                     progress = reviewState.progressFraction,
-                    label = "Stockfish MultiPV 2 · ${reviewState.speedPreset.detail}",
+                    label = "Stockfish 19 Full · ${reviewState.speedPreset.detail}",
                     activeColor = cs.primary
                 )
             }
@@ -475,6 +476,8 @@ fun GameReviewWorkspace(
                         GameReviewSummaryOverview(
                             reviewState = reviewState,
                             onJumpToPly = onJumpToPly,
+                            onResumeReview = onResumeReview,
+                            onRestartReview = { onReanalyzeWithPreset(reviewState.speedPreset) },
                             onStartReview = {
                                 if (reviewState.keyMomentPlies.isNotEmpty() && reviewState.currentPlyIndex <= 1) {
                                     onJumpToPly(reviewState.keyMomentPlies.first())
@@ -753,6 +756,8 @@ fun GameReviewWorkspace(
 private fun GameReviewSummaryOverview(
     reviewState: GameReviewUiState,
     onJumpToPly: (Int) -> Unit,
+    onResumeReview: () -> Unit,
+    onRestartReview: () -> Unit,
     onStartReview: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
@@ -927,6 +932,37 @@ private fun GameReviewSummaryOverview(
                         Text("Analysis stopped. Counts and scores are for the analyzed moves only.",
                             color = cs.error, style = MaterialTheme.typography.bodySmall)
                     }
+                    if (!reviewState.isAnalyzing && (reviewState.analysisError != null || reviewState.analysisCancelled)) {
+                        val remaining = (reviewState.totalPlies - reviewState.analyzedPlies).coerceAtLeast(0)
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (reviewState.analyzedPlies > 0 && remaining > 0) {
+                                FilledTonalButton(
+                                    onClick = onResumeReview,
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                    modifier = Modifier.testTag("review_resume_button")
+                                ) {
+                                    Text("Resume ($remaining left)")
+                                }
+                                TextButton(
+                                    onClick = onRestartReview,
+                                    modifier = Modifier.testTag("review_restart_button")
+                                ) {
+                                    Text("Restart")
+                                }
+                            } else {
+                                FilledTonalButton(
+                                    onClick = onRestartReview,
+                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                    modifier = Modifier.testTag("review_retry_button")
+                                ) {
+                                    Text("Retry Review")
+                                }
+                            }
+                        }
+                    }
                     TextButton(onClick = { showMethod = !showMethod }, modifier = Modifier.testTag("review_method_button")) {
                         Text(if (showMethod) "Hide calculation details" else "Why do scores differ?")
                     }
@@ -937,7 +973,7 @@ private fun GameReviewSummaryOverview(
                         val whiteLoss = GameReviewAnalyzer.averageCentipawnLoss(reviewState.reviewedMoves, PieceColor.WHITE)
                         val blackLoss = GameReviewAnalyzer.averageCentipawnLoss(reviewState.reviewedMoves, PieceColor.BLACK)
                         fun loss(value: Double?) = value?.let { String.format(Locale.US, "%.0f cp", it) } ?: "—"
-                        Text("Engine: $source · completed depth $depth · ${reviewState.speedPreset.label} (${reviewState.speedPreset.detail}), no depth cap. Two principal variations are requested; gap-based Great labels require both lines to complete at a comparable depth. " +
+                        Text("Engine: $source · completed depth $depth · ${reviewState.speedPreset.label} (${reviewState.speedPreset.detail}). Uses multi-threaded search with a warm transposition table, skips redundant single-legal-move searches, and verifies a second principal variation on candidate Great moves. " +
                             "Local accuracy uses a Lichess-inspired win-chance and weighted/harmonic formula; book moves count. " +
                             "Move labels are local approximations. Chess.com uses a different private model and may use a different engine or depth. " +
                             "Game rating is not supplied by the public API and is not inferred from accuracy.",
@@ -1397,7 +1433,7 @@ private fun GameReviewEmptyState(
 
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = "Analysis Speed (MultiPV 2 · Full Strength)",
+                    text = "Analysis Depth · Stockfish 19 Full Strength",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = cs.onSurfaceVariant

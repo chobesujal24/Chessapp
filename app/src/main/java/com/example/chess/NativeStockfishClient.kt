@@ -2,6 +2,7 @@ package com.example.chess
 
 import android.content.Context
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.channels.trySendBlocking
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import java.io.File
@@ -37,9 +38,48 @@ internal class NativeStockfishClient(private val context: Context?) {
         // (sfshim.h stdout_read() is explicitly single-caller and non-atomic).
         private var fullWedged = false
         private var liteWedged = false
+        @Volatile
+        internal var lastErrorDetail: String? = null
+            private set
         private const val FULL_NETWORK = "nn-1a298aa575a0.nnue"
         private const val FULL_NETWORK_SIZE = 98511183L
         private const val FULL_HASH = "1a298aa575a085434d29027978dc36867fe9c5bcea9376654b7a8eba1e52dfc2"
+
+        private fun recordError(detail: String, cause: Throwable? = null) {
+            lastErrorDetail = detail
+            runCatching { android.util.Log.w("NativeStockfishClient", detail, cause) }
+        }
+
+        /**
+         * Returns only the suffix of [history] back to the most recent irreversible move
+         * (`halfMoveClock == 0`) for Standard and Chess960 positions. Positions prior to a pawn
+         * advance or capture can never repeat, so this preserves exact repetition and 50-move
+         * rule detection while eliminating O(N^2) FEN scans on long game reviews.
+         */
+        internal fun reversibleHistorySuffix(
+            pos: ChessPosition,
+            history: List<ChessPosition>
+        ): List<ChessPosition> {
+            if (history.isEmpty() || pos.halfMoveClock <= 0) return emptyList()
+            if (pos.variant != ChessVariant.STANDARD && pos.variant != ChessVariant.CHESS960) return history
+            var start = history.lastIndex
+            while (start > 0 && history[start].halfMoveClock > 0) start--
+            return history.subList(start, history.size)
+        }
+
+        /** Matches a UCI `bestmove` token (including king-to-rook castling notation) to a legal move. */
+        internal fun normalizeBestMove(rawBest: String, legal: List<ChessMove>): String? {
+            if (rawBest.isBlank() || rawBest == "(none)") return null
+            val direct = legal.firstOrNull { it.uci.equals(rawBest, ignoreCase = true) }
+            if (direct != null) return direct.uci
+            val castle = legal.firstOrNull { move ->
+                move.isCastle && rawBest.equals(
+                    "${move.from.algebraic}${('a' + (move.castleRookFromFile ?: if (move.to.file == 6) 7 else 0))}${move.from.rank + 1}",
+                    ignoreCase = true
+                )
+            }
+            return castle?.uci
+        }
 
         private fun shutdownSession() {
             val s = session ?: return
@@ -109,13 +149,27 @@ internal class NativeStockfishClient(private val context: Context?) {
         val active = AtomicReference<Session?>(null)
         executor.execute {
             try {
-                val app = context?.applicationContext ?: return@execute
-                if (!StockfishNative.available || cancelled.get()) return@execute
-                if (!FenValidation.isSafeForStockfish(pos)) return@execute
+                lastErrorDetail = null
+                val app = context?.applicationContext ?: run {
+                    recordError("Missing application context")
+                    return@execute
+                }
+                if (cancelled.get()) return@execute
+                if (!StockfishNative.available) {
+                    recordError("Native Stockfish library is not available on this device")
+                    return@execute
+                }
+                FenValidation.diagnoseForStockfish(pos)?.let { reason ->
+                    recordError("Position rejected: $reason")
+                    return@execute
+                }
                 val legal = ChessBoardEngine.generateLegalMoves(pos)
                 if (legal.isEmpty() || cancelled.get()) return@execute
                 val lite = StockfishProfiles.isLite(profile)
-                if (if (lite) liteWedged else fullWedged) return@execute
+                if (if (lite) liteWedged else fullWedged) {
+                    recordError("Engine thread became unresponsive; restart the app to recover")
+                    return@execute
+                }
                 val sanitizedCustom = profile.customUciOptions.entries.mapNotNull { (k, v) ->
                     UciSearchSettings.sanitizeCustomOption(k, v)
                 }.toMap()
@@ -124,11 +178,17 @@ internal class NativeStockfishClient(private val context: Context?) {
                 if (session?.lite != lite || session?.requiresCustomReset(sanitizedCustom.keys) == true) {
                     shutdownSession()
                 }
-                if (if (lite) liteWedged else fullWedged) return@execute
+                if (if (lite) liteWedged else fullWedged) {
+                    recordError("Engine thread did not stop cleanly; restart the app to recover")
+                    return@execute
+                }
                 var current = session
                 if (current == null || !current.isAlive()) {
                     shutdownSession()
-                    if (if (lite) liteWedged else fullWedged) return@execute
+                    if (if (lite) liteWedged else fullWedged) {
+                        recordError("Engine thread did not stop cleanly; restart the app to recover")
+                        return@execute
+                    }
                     val network = if (lite) null else networkFile(app, cancelled)
                     if (cancelled.get()) return@execute
                     current = Session(lite)
@@ -149,7 +209,8 @@ internal class NativeStockfishClient(private val context: Context?) {
                     engine.await("readyok", 90_000)
                 }
                 if (cancelled.get()) return@execute
-                val rawHistory = UciPositionHistory.from(pos, history)
+                val suffixHistory = reversibleHistorySuffix(pos, history)
+                val rawHistory = UciPositionHistory.from(pos, suffixHistory)
                 val rootSafe = rawHistory.moves.isEmpty() ||
                     FenValidation.parse(rawHistory.rootFen, pos.variant)?.let { FenValidation.isSafeForStockfish(it) } == true
                 val posCmd = if (rootSafe && rawHistory.moves.isNotEmpty()) {
@@ -159,44 +220,75 @@ internal class NativeStockfishClient(private val context: Context?) {
                 }
                 engine.send(posCmd)
                 val tracker = UciPvTracker(multiPv)
+                val engineName = StockfishProfiles.name(profile)
                 var lastDepth = 0
                 var lastEmitMs = 0L
+                var lastBoundedLine: String? = null
+                var criticalError: String? = null
                 synchronized(active) {
                     if (cancelled.get()) return@execute
                     active.set(engine)
                     engine.send(UciSearchSettings.goCommand(profile.depth, profile.moveTimeMs, profile.searchNodes))
                 }
-                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(40)
+                val timeoutSec = maxOf(40L, (profile.moveTimeMs / 1000L) + 25L)
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSec)
                 while (System.nanoTime() < deadline) {
                     val line = engine.poll(200) ?: continue
-                    if (line == Session.EOF) error("Stockfish engine stopped")
+                    if (line == Session.EOF) error("Stockfish engine stopped unexpectedly")
                     if (line.startsWith("info string CRITICAL ERROR:")) {
                         // In-process Stockfish rejected the command safely without exiting;
                         // wait briefly for its paired bestmove (none) below.
+                        criticalError = line.removePrefix("info string CRITICAL ERROR:").trim()
                         continue
                     }
                     if (line.startsWith("bestmove ")) {
                         active.compareAndSet(engine, null)
                         if (!cancelled.get()) {
-                            val best = line.split(' ').getOrNull(1)?.takeUnless { it == "(none)" }
-                            if (best != null) tracker.snapshot(best)?.let { trySend(it) }
+                            val rawBest = line.split(' ').getOrNull(1).orEmpty()
+                            val best = normalizeBestMove(rawBest, legal)
+                            val finalSnap = if (best != null) {
+                                tracker.finalSnapshot(best)
+                                    ?: lastBoundedLine?.let { bounded ->
+                                        PersistentUciWsClient.parseUciInfoLine(bounded, pos, engineName, legal)?.let { p ->
+                                            UciStreamSnapshot(p.depth, p.nodes, listOf(p.pvLine), isFinal = true)
+                                        }
+                                    }
+                            } else {
+                                null
+                            }
+                            if (finalSnap != null) {
+                                // Never silently drop the single final frame if the channel buffer is momentarily full.
+                                runCatching { trySendBlocking(finalSnap) }
+                            } else {
+                                recordError(
+                                    criticalError?.let { "Engine rejected position: $it" }
+                                        ?: if (best == null) "Engine returned no best move ($rawBest)"
+                                        else "Engine returned bestmove $best before completing a scored line"
+                                )
+                            }
                         }
                         return@execute
                     }
-                    if (!cancelled.get() && !line.contains(" lowerbound") && !line.contains(" upperbound")) {
-                        val parsed = PersistentUciWsClient.parseUciInfoLine(line, pos, StockfishProfiles.name(profile), legal)
-                        if (parsed != null && tracker.accept(line, parsed)) tracker.snapshot()?.let { snapshot ->
-                            val now = System.nanoTime() / 1_000_000
-                            if (snapshot.depth > lastDepth || now - lastEmitMs >= 90) {
-                                lastDepth = snapshot.depth; lastEmitMs = now; trySend(snapshot)
+                    if (!cancelled.get() && line.startsWith("info ")) {
+                        if (line.contains(" lowerbound") || line.contains(" upperbound")) {
+                            if (line.contains(" pv ")) lastBoundedLine = line
+                        } else {
+                            val parsed = PersistentUciWsClient.parseUciInfoLine(line, pos, engineName, legal)
+                            if (parsed != null && tracker.accept(line, parsed)) tracker.snapshot()?.let { snapshot ->
+                                val now = System.nanoTime() / 1_000_000
+                                if (snapshot.depth > lastDepth || now - lastEmitMs >= 90) {
+                                    lastDepth = snapshot.depth; lastEmitMs = now; trySend(snapshot)
+                                }
                             }
                         }
                     }
                 }
-                error("Stockfish search timed out")
-            } catch (_: Exception) {
+                error("Stockfish search timed out after ${timeoutSec}s")
+            } catch (e: Exception) {
+                if (!cancelled.get()) recordError(e.message ?: e::class.java.simpleName, e)
                 shutdownSession()
-            } catch (_: LinkageError) {
+            } catch (e: LinkageError) {
+                if (!cancelled.get()) recordError(e.message ?: "Native linkage error", e)
                 shutdownSession()
             } finally {
                 active.set(null)

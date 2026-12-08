@@ -23,6 +23,18 @@ internal class UciPvTracker(private val targetLines: Int) {
         return candidates.firstOrNull { it.pvLines.size >= targetLines } ?: candidates.firstOrNull()
     }
 
+    /**
+     * Resolves the final snapshot when Stockfish emits `bestmove`.
+     *
+     * Prefers the deepest completed exact depth whose principal variation starts with [bestMove].
+     * When a short `movetime` cutoff fires mid-iteration right after an aspiration fail-high
+     * (`lowerbound`) on a new move, no completed exact depth may lead with [bestMove]; in that
+     * case fall back to the deepest completed exact depth already recorded instead of discarding
+     * the entire search and making the engine look unavailable.
+     */
+    fun finalSnapshot(bestMove: String): UciStreamSnapshot? =
+        snapshot(bestMove) ?: snapshot(null)?.copy(isFinal = true)
+
     private companion object {
         // One compiled pattern for the life of the class: UCI emits these on every
         // info line and recompiling per line was measurable on long searches.
