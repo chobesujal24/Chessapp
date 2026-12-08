@@ -96,7 +96,7 @@ class AcasDatabaseMigrationTest {
             )
         }
 
-        openRoomDb(dbName).use { roomDb ->
+        withRoomDb(dbName) { roomDb ->
             val dao = roomDb.acasDao()
 
             // Room validated the migrated schema against AcasDatabase while opening; verify the
@@ -222,7 +222,7 @@ class AcasDatabaseMigrationTest {
         val dbName = trackDb("acas_migration_1_2_empty.db")
         createV1Database(dbName)
 
-        openRoomDb(dbName).use { roomDb ->
+        withRoomDb(dbName) { roomDb ->
             val dao = roomDb.acasDao()
             assertEquals(0, dao.countBookEntries())
             assertEquals(0, dao.countDoppelProfiles())
@@ -249,7 +249,7 @@ class AcasDatabaseMigrationTest {
             )
         }
 
-        openRoomDb(dbName).use { roomDb ->
+        withRoomDb(dbName) { roomDb ->
             // Re-running the migration on an already-migrated database must be a no-op.
             AcasDatabase.MIGRATION_1_2.migrate(roomDb.openHelper.writableDatabase)
             roomDb.openHelper.readableDatabase.query(
@@ -300,7 +300,7 @@ class AcasDatabaseMigrationTest {
         // The compiled AcasDatabase_Impl must publish exactly the hash recorded in 2.json, or Room
         // would reject a migrated database at runtime.
         val dbName = trackDb("acas_identity_check.db")
-        openRoomDb(dbName).use { roomDb ->
+        withRoomDb(dbName) { roomDb ->
             val runtimeHash = roomDb.openHelper.readableDatabase
                 .query("SELECT identity_hash FROM room_master_table WHERE id = 42")
                 .use { cursor ->
@@ -336,11 +336,18 @@ class AcasDatabaseMigrationTest {
         }
     }
 
-    private fun openRoomDb(name: String): AcasDatabase =
-        Room.databaseBuilder(context, AcasDatabase::class.java, name)
+    /** Opens the database through Room (applying [AcasDatabase.MIGRATION_1_2]) and closes it. */
+    private fun <T> withRoomDb(name: String, block: (AcasDatabase) -> T): T {
+        val roomDb = Room.databaseBuilder(context, AcasDatabase::class.java, name)
             .addMigrations(AcasDatabase.MIGRATION_1_2)
             .allowMainThreadQueries()
             .build()
+        return try {
+            block(roomDb)
+        } finally {
+            roomDb.close()
+        }
+    }
 
     private fun trackDb(name: String): String {
         context.deleteDatabase(name)
