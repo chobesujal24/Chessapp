@@ -127,22 +127,83 @@ object AcasWebBridgeScripts {
                 viewport.content = 'width=device-width, initial-scale=1';
               }
             }
-            if (isChessCom && !window.__ACAS_BOARD_FIT__) {
-              window.__ACAS_BOARD_FIT__ = true;
-              const updateBoardFit = () => {
-                const root = document.documentElement;
-                if (!root) return;
-                const width = window.innerWidth;
-                const height = window.innerHeight;
-                const fit = width > 0 && width <= 760 && height > width;
-                root.classList.toggle('acas-portrait-board-fit', fit);
-                if (fit) {
-                  root.style.setProperty('--acas-viewport-width', width + 'px');
-                  root.style.setProperty('--acas-board-size', Math.max(0, Math.min(width, height - 104)) + 'px');
+            if (isChessCom) {
+              if (!window.__ACAS_UPDATE_BOARD_FIT__) {
+                let bodyClassObserver = null;
+                let syncRaf = 0;
+                const ensureBodyObserver = () => {
+                  if (bodyClassObserver || !document.body || typeof MutationObserver !== 'function') return;
+                  bodyClassObserver = new MutationObserver(() => scheduleBoardFit());
+                  bodyClassObserver.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+                };
+                const updateBoardFit = () => {
+                  const root = document.documentElement;
+                  if (!root) return;
+                  ensureBodyObserver();
+                  const innerW = window.innerWidth || 0;
+                  const clientW = root.clientWidth || innerW;
+                  const width = Math.floor(Math.min(innerW > 0 ? innerW : clientW, clientW > 0 ? clientW : innerW));
+                  const height = Math.floor(window.innerHeight || root.clientHeight || 0);
+                  const fit = width > 0 && width <= 760 && height > width;
+                  root.classList.toggle('acas-portrait-board-fit', fit);
+                  if (fit) {
+                    const body = document.body;
+                    const cls = body && body.classList ? body.classList : null;
+                    const rootFontPx = (window.getComputedStyle && parseFloat(window.getComputedStyle(root).fontSize)) || 10;
+                    const hasVisibleEval = !!(cls && cls.contains('with-visible-evaluation'));
+                    const hasPieces = !!(cls && cls.contains('with-pieces'));
+                    const hasOutsideCoords = !!(cls && cls.contains('outside-coords') && !hasPieces && !cls.contains('real-3d'));
+                    let sideInset = 0;
+                    if (hasVisibleEval) {
+                      const evalEl = document.querySelector('#board-layout-evaluation, .board-layout-evaluation');
+                      const evalInner = evalEl && evalEl.firstElementChild ? evalEl.firstElementChild : evalEl;
+                      const evalRect = evalInner ? evalInner.getBoundingClientRect() : null;
+                      const evalW = evalRect && evalRect.width > 4 ? Math.min(48, evalRect.width) : (2 * rootFontPx);
+                      sideInset += evalW + rootFontPx;
+                    }
+                    if (hasPieces) {
+                      const piecesEl = document.querySelector('#board-layout-pieces, .board-layout-pieces');
+                      const piecesRect = piecesEl ? piecesEl.getBoundingClientRect() : null;
+                      const piecesW = piecesRect && piecesRect.width > 4 ? Math.min(72, piecesRect.width) : Math.round(width / 11);
+                      sideInset += piecesW;
+                    }
+                    if (hasOutsideCoords && !hasVisibleEval) {
+                      sideInset += 2 * rootFontPx;
+                    }
+                    const availWidth = Math.max(0, Math.floor(width - sideInset));
+                    const boardSize = Math.max(0, Math.min(availWidth, height - 104));
+                    root.style.setProperty('--acas-viewport-width', width + 'px');
+                    root.style.setProperty('--acas-board-size', boardSize + 'px');
+                  } else {
+                    root.style.removeProperty('--acas-viewport-width');
+                    root.style.removeProperty('--acas-board-size');
+                  }
+                  if (typeof window.__ACAS_SYNC_OVERLAY__ === 'function') {
+                    window.__ACAS_SYNC_OVERLAY__();
+                  }
+                };
+                const scheduleBoardFit = () => {
+                  if (syncRaf) return;
+                  if (typeof window.requestAnimationFrame === 'function') {
+                    syncRaf = window.requestAnimationFrame(() => {
+                      syncRaf = 0;
+                      updateBoardFit();
+                    });
+                  } else {
+                    updateBoardFit();
+                  }
+                };
+                window.__ACAS_BOARD_FIT__ = true;
+                window.__ACAS_UPDATE_BOARD_FIT__ = updateBoardFit;
+                window.addEventListener('resize', scheduleBoardFit, { passive: true });
+                if (window.visualViewport) {
+                  window.visualViewport.addEventListener('resize', scheduleBoardFit, { passive: true });
                 }
-              };
-              window.addEventListener('resize', updateBoardFit, { passive: true });
-              updateBoardFit();
+                if (document.readyState === 'loading') {
+                  document.addEventListener('DOMContentLoaded', updateBoardFit, { once: true });
+                }
+              }
+              window.__ACAS_UPDATE_BOARD_FIT__();
             }
             if (!document.getElementById('acas-lite-css')) {
               const st = document.createElement('style');
@@ -151,9 +212,38 @@ object AcasWebBridgeScripts {
               if (isChessCom) {
                 css += `
                     html.acas-portrait-board-fit, html.acas-portrait-board-fit body {
+                      width: var(--acas-viewport-width) !important;
                       max-width: var(--acas-viewport-width) !important;
                       overflow-x: hidden !important;
                       overflow-y: auto !important;
+                      box-sizing: border-box !important;
+                    }
+                    /* Sync --boardContainerWidth with --boardWidth on body as well as board containers.
+                       Chess.com's @chesscom/chessboard-layout CSS computes:
+                         .board-layout-evaluation > * { margin-right: calc(var(--gutterLeftOfBoard) + var(--boardWidth) - var(--boardContainerWidth)); }
+                       Overriding --boardWidth without overriding --boardContainerWidth causes the empty
+                       [evaluation] min-content grid track to grow by (viewport - 26.4rem) and push the
+                       board halfway off the right edge of portrait phones. */
+                    html.acas-portrait-board-fit body {
+                      --boardContainerWidth: var(--acas-board-size) !important;
+                      --boardWidth: var(--acas-board-size) !important;
+                      --boardHeight: var(--acas-board-size) !important;
+                      --boardMinWidth: var(--acas-board-size) !important;
+                      --boardMaxWidth: var(--acas-viewport-width) !important;
+                      --modifiedBoardWidth: var(--acas-board-size) !important;
+                      --boardSize: var(--acas-board-size) !important;
+                      --boardLayoutChessboardLeftMargin: auto !important;
+                      --boardLayoutChessboardRightMargin: auto !important;
+                      --boardLayoutChessboardBoardMargin: 0 auto !important;
+                      --bodyBoardGutterX: 0px !important;
+                      --verticalNavWidth: 0px !important;
+                      --gutterBoardToNav: 0px !important;
+                      padding-left: 0 !important;
+                      padding-right: 0 !important;
+                    }
+                    html.acas-portrait-board-fit body:not(.with-visible-evaluation) {
+                      --evalWidth: 0px !important;
+                      --evalAndGutter: 0px !important;
                     }
                     html.acas-portrait-board-fit .board-layout-main,
                     html.acas-portrait-board-fit #board-layout-main {
@@ -164,6 +254,8 @@ object AcasWebBridgeScripts {
                       margin-right: 0 !important;
                       padding-left: 0 !important;
                       padding-right: 0 !important;
+                      box-sizing: border-box !important;
+                      --boardContainerWidth: var(--acas-board-size) !important;
                       --boardWidth: var(--acas-board-size) !important;
                       --boardHeight: var(--acas-board-size) !important;
                       --boardMinWidth: var(--acas-board-size) !important;
@@ -173,18 +265,63 @@ object AcasWebBridgeScripts {
                     }
                     html.acas-portrait-board-fit .board-layout-chessboard,
                     html.acas-portrait-board-fit #board-layout-chessboard {
-                      width: var(--acas-board-size) !important;
+                      display: grid !important;
+                      grid-template-columns: [evaluation] auto [pieces] auto [board] var(--acas-board-size) [board-controls] 0px !important;
+                      justify-content: center !important;
+                      width: var(--acas-viewport-width) !important;
                       height: var(--acas-board-size) !important;
                       max-width: var(--acas-viewport-width) !important;
                       max-height: var(--acas-board-size) !important;
                       min-width: 0 !important;
-                      margin: 0 auto !important;
+                      margin-left: 0 !important;
+                      margin-right: 0 !important;
                       padding: 0 !important;
+                      box-sizing: border-box !important;
+                      --boardContainerWidth: var(--acas-board-size) !important;
                       --boardWidth: var(--acas-board-size) !important;
                       --boardHeight: var(--acas-board-size) !important;
                       --modifiedBoardWidth: var(--acas-board-size) !important;
                       --boardSize: var(--acas-board-size) !important;
                     }
+                    html.acas-portrait-board-fit body:not(.with-visible-evaluation):not(.with-pieces) .board-layout-chessboard,
+                    html.acas-portrait-board-fit body:not(.with-visible-evaluation):not(.with-pieces) #board-layout-chessboard {
+                      grid-template-columns: [evaluation] 0px [pieces] 0px [board] var(--acas-board-size) [board-controls] 0px !important;
+                    }
+                    html.acas-portrait-board-fit body.outside-coords:not(.with-pieces):not(.real-3d):not(.with-visible-evaluation) .board-layout-chessboard,
+                    html.acas-portrait-board-fit body.outside-coords:not(.with-pieces):not(.real-3d):not(.with-visible-evaluation) #board-layout-chessboard {
+                      padding-left: var(--coordinatesGutter, 2rem) !important;
+                    }
+                    html.acas-portrait-board-fit .board-layout-evaluation > *,
+                    html.acas-portrait-board-fit #board-layout-evaluation > * {
+                      margin-left: 0 !important;
+                      margin-right: var(--gutterLeftOfBoard, 0px) !important;
+                    }
+                    html.acas-portrait-board-fit body:not(.with-visible-evaluation) .board-layout-evaluation,
+                    html.acas-portrait-board-fit body:not(.with-visible-evaluation) #board-layout-evaluation {
+                      width: 0 !important;
+                      min-width: 0 !important;
+                      margin: 0 !important;
+                      padding: 0 !important;
+                      overflow: hidden !important;
+                    }
+                    html.acas-portrait-board-fit body:not(.with-visible-evaluation) .board-layout-evaluation > *,
+                    html.acas-portrait-board-fit body:not(.with-visible-evaluation) #board-layout-evaluation > * {
+                      margin: 0 !important;
+                    }
+                    html.acas-portrait-board-fit .board-layout-pieces,
+                    html.acas-portrait-board-fit #board-layout-pieces {
+                      margin-left: 0 !important;
+                    }
+                    html.acas-portrait-board-fit body:not(.with-pieces) .board-layout-pieces,
+                    html.acas-portrait-board-fit body:not(.with-pieces) #board-layout-pieces {
+                      width: 0 !important;
+                      min-width: 0 !important;
+                      margin: 0 !important;
+                      padding: 0 !important;
+                      overflow: hidden !important;
+                    }
+                    html.acas-portrait-board-fit .board-layout-chessboard > .board,
+                    html.acas-portrait-board-fit #board-layout-chessboard > .board,
                     html.acas-portrait-board-fit .board-layout-chessboard wc-chess-board,
                     html.acas-portrait-board-fit .board-layout-chessboard chess-board,
                     html.acas-portrait-board-fit #board-layout-chessboard wc-chess-board,
@@ -193,6 +330,11 @@ object AcasWebBridgeScripts {
                     html.acas-portrait-board-fit #board-single,
                     html.acas-portrait-board-fit #board-vs-personalities,
                     html.acas-portrait-board-fit #board-analysis-board {
+                      grid-column: board !important;
+                      grid-row: 1 !important;
+                      justify-self: center !important;
+                      left: auto !important;
+                      right: auto !important;
                       width: var(--acas-board-size) !important;
                       height: var(--acas-board-size) !important;
                       max-width: var(--acas-viewport-width) !important;
@@ -1483,6 +1625,7 @@ object AcasWebBridgeScripts {
           }
 
           window.__ACAS_SCAN_NOW__ = scanBoard;
+          window.__ACAS_SYNC_OVERLAY__ = scheduleOverlaySync;
           // Capturing scroll listener catches scrolling inside nested containers too (rAF-throttled)
           document.addEventListener('scroll', scheduleOverlaySync, { passive: true, capture: true });
           window.addEventListener('resize', scheduleOverlaySync, { passive: true });
