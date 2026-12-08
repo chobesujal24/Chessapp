@@ -85,7 +85,17 @@ class NativeThread {
     pthread_t thread;
     bool      running_ = false;
 
+#if defined(__ANDROID__)
+    // Deep searches need >1 MiB; avoid reserving 8 MiB per worker thread on mobile
+    // (critical on 32-bit VA budgets and multi-WebView Android processes).
+    #if defined(IS_64BIT)
+    static constexpr usize TH_STACK_SIZE = 4 * 1024 * 1024;
+    #else
+    static constexpr usize TH_STACK_SIZE = 3 * 1024 * 1024;
+    #endif
+#else
     static constexpr usize TH_STACK_SIZE = 8 * 1024 * 1024;
+#endif
 
     void start(NativeThreadOptions options, ThreadCallableBase* func) {
         pthread_attr_t attr_storage, *attr = &attr_storage;

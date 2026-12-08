@@ -8,6 +8,7 @@ import com.example.data.AcasPreferencesStore
 import com.example.data.LlmAdvancedConfig
 import com.example.data.UpdatePreferencesConfig
 import com.example.live.AcasWebBridgeScripts
+import com.example.live.LiveChessSite
 import com.example.live.LiveOriginPolicy
 import com.example.net.SharedHttpClients
 import com.example.net.readUtf8Limited
@@ -283,6 +284,26 @@ class Phase2AuditHardeningTest {
         assertTrue(shim.contains("__ACAS_UPDATE_BOARD_FIT__"))
         assertTrue(shim.contains("with-visible-evaluation"))
         assertTrue(shim.contains(".board-layout-chessboard > .board"))
+    }
+
+    @Test
+    fun lichessLiveArenaUsesValidAiUrlBoardFitAndPrimaryBoardPriority() {
+        assertEquals("https://lichess.org/#ai", LiveChessSite.LICHESS.botPracticeUrl)
+        assertFalse(LiveChessSite.LICHESS.botPracticeUrl.contains("/setup/ai"))
+
+        val shim = AcasWebBridgeScripts.RENDERER_STABILITY_SHIM
+        assertTrue(shim.contains("__ACAS_UPDATE_LICHESS_FIT__"))
+        assertTrue(shim.contains("acas-lichess-board-fit"))
+        assertTrue(shim.contains("chessground.resize"))
+        assertTrue(shim.contains("data-nonce"))
+        assertTrue(shim.contains("acas-lichess-fallback-board"))
+
+        val inject = AcasWebBridgeScripts.INJECTION_SCRIPT
+        val mainBoardIdx = inject.indexOf("'.main-board cg-board'")
+        val genericCgIdx = inject.indexOf("'cg-board'")
+        assertTrue(mainBoardIdx in 0 until genericCgIdx)
+        assertTrue(inject.contains("r7lV aux8"))
+        assertTrue(inject.contains("DV2X aux8"))
     }
 
     private fun writeTarBz2(target: File, populate: (TarArchiveOutputStream) -> Unit) {

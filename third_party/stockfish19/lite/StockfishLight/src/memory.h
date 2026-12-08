@@ -74,7 +74,9 @@ constexpr usize HugePageSize = usize(1) << 30;
 
 [[noreturn]] inline void report_failed_allocation(usize bytes) {
     std::cerr << "Failed to allocate " << bytes << " bytes." << std::endl;
-    std::exit(EXIT_FAILURE);
+    // Throw instead of std::exit(EXIT_FAILURE) so sfshim.h catches OOM cleanly
+    // instead of terminating the host Android application process.
+    throw std::bad_alloc();
 }
 
 void* std_aligned_alloc(usize alignment, usize size);

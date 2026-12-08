@@ -48,6 +48,7 @@ import com.example.chess.StockfishProfiles
 import com.example.chess.StudioMoveAnalysis
 import com.example.chess.MoveRecord
 import com.example.chess.MultiEngineCoordinator
+import com.example.chess.NativeStockfishClient
 import com.example.chess.OpeningExplorer
 import com.example.chess.OpeningRecognition
 import com.example.chess.ParsedPgnGame
@@ -1109,21 +1110,42 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             this.model == model && this.fen == fen && this.frames == frames
     }
 
-    // The native engines share one UCI session. Submit the bar first and keep it
-    // alive across arrow-profile changes; never label a fallback as Stockfish.
+    // The native engines share one single-threaded UCI session. Align bar, main, bot,
+    // and puzzle searches to one bounded (threads, hashMb) pair so alternating calls do
+    // not destroy and reallocate threads, SharedHistories, and the TT on every move.
     private val barProfile = EngineProfile(
         id = StockfishProfiles.FULL_ID, name = StockfishProfiles.FULL_NAME,
         kind = EngineKind.NATIVE_STOCKFISH_UCI, multiPv = 1, depth = 0,
         skillLevel = 20, limitStrength = false,
-        // The bar is a single-PV sanity check; one thread keeps it from stealing the
-        // cores the main analysis needs. Read hash from the live device budget via
-        // [barHashMb] so "Re-detect" is reflected here too.
         threads = 1, hashMb = AcasSettings.defaultEngineBudget().stockfishHashMb.coerceAtMost(64),
         moveTimeMs = 2000
     )
 
-    /** Hash size for [barProfile], taken from the real device budget when loaded. */
-    private fun barHashMb(): Int = settings.value.engineBudget.stockfishHashMb.coerceAtMost(64)
+    private fun interactiveBudget(conserveMemory: Boolean): Pair<Int, Int> {
+        val s = settings.value
+        return NativeStockfishClient.interactiveSessionBudget(
+            profiles = s.engineProfiles,
+            budgetThreads = s.engineBudget.stockfishThreads,
+            budgetHashMb = s.engineBudget.stockfishHashMb,
+            conserveMemory = conserveMemory
+        )
+    }
+
+    private fun barProfileFor(conserveMemory: Boolean): EngineProfile {
+        val (threads, hashMb) = interactiveBudget(conserveMemory)
+        return barProfile.copy(threads = threads, hashMb = hashMb)
+    }
+
+    private fun shouldConserveStudioMemory(playMode: StudioPlayMode = _studioState.value.playMode): Boolean =
+        playMode != StudioPlayMode.ANALYZE || _isLiveMatchActive.value || neuralMaia.selected()
+
+    /** Releases cached native engine and GGUF allocations under critical Android memory pressure. */
+    fun onLowMemoryPressure() {
+        localGgufCoach.close()
+        if (!_gameReviewState.value.isAnalyzing) {
+            engineCoordinator.releaseNativeEngine()
+        }
+    }
 
     private fun evaluateStudioBar(pos: ChessPosition, history: List<ChessPosition>) {
         if (usesMaiaEvalBarFor(pos.variant)) {
@@ -1138,8 +1160,9 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         studioBarTarget = target
         _studioState.update { it.copy(barEvaluation = null) }
         if (pos.variant !in setOf(ChessVariant.STANDARD, ChessVariant.CHESS960)) return
+        val alignedBar = barProfileFor(shouldConserveStudioMemory())
         studioBarJob = viewModelScope.launch {
-            engineCoordinator.evaluatePositionStream(pos, listOf(barProfile.copy(hashMb = barHashMb())), bookHitUci = repository.lookupBookMoveUci(pos.toFen()), positionHistory = history).collect { update ->
+            engineCoordinator.evaluatePositionStream(pos, listOf(alignedBar), bookHitUci = repository.lookupBookMoveUci(pos.toFen()), positionHistory = history).collect { update ->
                 val eval = update.evaluation
                 // Only accept a completed evaluation: a depth-0 snapshot means no
                 // legal line was produced and must not replace the bar.
@@ -1167,8 +1190,9 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         liveBarJob?.cancel()
         liveBarTarget = target
         _liveState.update { it.copy(barEvaluation = null) }
+        val alignedBar = barProfileFor(conserveMemory = true)
         liveBarJob = viewModelScope.launch {
-            engineCoordinator.evaluatePositionStream(pos, listOf(barProfile.copy(hashMb = barHashMb())), positionHistory = history).collect { update ->
+            engineCoordinator.evaluatePositionStream(pos, listOf(alignedBar), positionHistory = history).collect { update ->
                 val eval = update.evaluation
                 // Only accept a completed evaluation: a depth-0 snapshot means no
                 // legal line was produced and must not replace the bar.
@@ -1542,15 +1566,20 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             }
 
             var finalEval: EngineEvaluation? = null
-            // Keep live native Stockfish hash aligned with barHashMb (<=64 MB) while
-            // Chromium WebView(s) are live so alternating bar/main searches do not
-            // free & reallocate 128-256 MB transposition tables mid-game.
+            // Keep live native Stockfish threads (<=2) and hash (<=64 MB) aligned with
+            // barProfile while Chromium WebView(s) are live so alternating bar/main searches
+            // do not free & reallocate ThreadPool/SharedHistories/TT mid-game.
             // In Fusion mode, request at least 4 PV lines so Maia can rank safe candidates.
-            val liveHashCap = barHashMb()
+            val (liveThreadCap, liveHashCap) = interactiveBudget(conserveMemory = true)
             val liveProfiles = (if (neuralMaia.selected()) s.engineProfiles.filterNot { it.kind == EngineKind.MAIA_HUMAN } else s.engineProfiles)
                 .map { profile ->
-                    var adjusted = if (profile.kind == EngineKind.NATIVE_STOCKFISH_UCI && profile.hashMb > liveHashCap) {
-                        profile.copy(hashMb = liveHashCap)
+                    var adjusted = if (profile.kind == EngineKind.NATIVE_STOCKFISH_UCI &&
+                        (profile.threads > liveThreadCap || profile.hashMb > liveHashCap)
+                    ) {
+                        profile.copy(
+                            threads = profile.threads.coerceAtMost(liveThreadCap),
+                            hashMb = profile.hashMb.coerceAtMost(liveHashCap)
+                        )
                     } else profile
                     if (useLiveFusion && adjusted.enabled && adjusted.multiPv < 4) {
                         adjusted = adjusted.copy(multiPv = 4)
@@ -1638,7 +1667,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 liveBarJob?.join()
                 if (_liveState.value.detectedFen != fen) return@launch
                 _liveState.value.barEvaluation?.takeIf { it.fen == fen }
-                    ?: engineCoordinator.evaluatePosition(pos = pos, profiles = listOf(barProfile.copy(hashMb = barHashMb())),
+                    ?: engineCoordinator.evaluatePosition(pos = pos, profiles = listOf(barProfileFor(conserveMemory = true)),
                         bookHitUci = bookHit, perspective = perspective, positionHistory = historySnapshot)
             }
             if (_liveState.value.detectedFen != fen) return@launch
@@ -2546,14 +2575,19 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 if (legal.isEmpty()) return@withContext null
 
                 if (bot.rating >= 1800) {
+                    val (botThreads, botHashMb) = interactiveBudget(conserveMemory = true)
+                    val useLiteBot = bot.rating < 2300 &&
+                        NativeStockfishClient.prefersLiteOnly(settings.value.engineProfiles)
                     val botProfile = EngineProfile(
-                        id = bot.id,
+                        id = if (useLiteBot) StockfishProfiles.LITE_ID else StockfishProfiles.FULL_ID,
                         name = bot.name,
                         kind = EngineKind.NATIVE_STOCKFISH_UCI,
                         enabled = true,
                         multiPv = 1,
                         depth = if (bot.rating >= 2300) 20 else bot.searchDepth.coerceAtLeast(8),
                         skillLevel = if (bot.rating >= 2300) 20 else 17,
+                        threads = botThreads,
+                        hashMb = botHashMb,
                         moveTimeMs = if (bot.rating >= 2300) 1800 else 700
                     )
                     val eval = engineCoordinator.evaluatePosition(
@@ -2687,9 +2721,10 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
 
                 // Hybrid Primary + Stockfish eval bar: wait for the independent Stockfish 19 Full
                 // bar job to confirm objective move quality (Best / Mistake / Blunder) & Coach.
+                val hybridBar = barProfileFor(shouldConserveStudioMemory(stSnapshot.playMode))
                 val before = if (moverColor != null && beforePosition != null) {
                     beforeEvaluation ?: engineCoordinator.evaluatePosition(
-                        pos = beforePosition, profiles = listOf(barProfile.copy(hashMb = barHashMb())),
+                        pos = beforePosition, profiles = listOf(hybridBar),
                         bookHitUci = repository.lookupBookMoveUci(beforePosition.toFen()),
                         perspective = perspective, positionHistory = beforeHistory
                     )
@@ -2697,7 +2732,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 studioBarJob?.join()
                 if (_studioState.value.position.toFen() != targetFen) return@launch
                 val coachEval = _studioState.value.barEvaluation?.takeIf { it.fen == targetFen && it.variant == pos.variant }
-                    ?: engineCoordinator.evaluatePosition(pos = pos, profiles = listOf(barProfile.copy(hashMb = barHashMb())),
+                    ?: engineCoordinator.evaluatePosition(pos = pos, profiles = listOf(hybridBar),
                         bookHitUci = bookHit, perspective = perspective, positionHistory = stSnapshot.positionHistory)
                 if (_studioState.value.position.toFen() != targetFen) return@launch
                 val quality = if (moverColor != null && playedMoveUci != null) {
@@ -2757,20 +2792,36 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             }
 
             val useStudioFusion = isMaiaFusionFor(pos.variant, s)
+            val conserveStudioMem = shouldConserveStudioMemory(stSnapshot.playMode)
+            val (studioThreadCap, studioHashCap) = interactiveBudget(conserveStudioMem)
+            val studioBar = barProfile.copy(threads = studioThreadCap, hashMb = studioHashCap)
             // Keep heuristic MAIA_HUMAN available when no neural model is active for
             // this variant; exclude it while neural Maia is active so they don't compete.
+            // Align native Stockfish threads/hash with studioBar to avoid per-move native
+            // pool & TT reallocations (especially during bot play and while WebViews run).
             // In Fusion mode, request at least 4 PV lines so Maia has rich safe candidates.
             val profiles = (if (pos.variant == ChessVariant.STANDARD && neuralMaia.selected()) {
                 s.engineProfiles.filterNot { it.kind == EngineKind.MAIA_HUMAN }
             } else s.engineProfiles).map { p ->
-                if (useStudioFusion && p.enabled && p.multiPv < 4) p.copy(multiPv = 4) else p
+                var adjusted = if (p.kind == EngineKind.NATIVE_STOCKFISH_UCI &&
+                    (p.threads > studioThreadCap || p.hashMb > studioHashCap)
+                ) {
+                    p.copy(
+                        threads = p.threads.coerceAtMost(studioThreadCap),
+                        hashMb = p.hashMb.coerceAtMost(studioHashCap)
+                    )
+                } else p
+                if (useStudioFusion && adjusted.enabled && adjusted.multiPv < 4) {
+                    adjusted = adjusted.copy(multiPv = 4)
+                }
+                adjusted
             }
             // A fast move may arrive while the previous position is still being searched.
             // Obtain a completed before-evaluation instead of inventing a zero baseline
             // (skipped when Stockfish bar is intentionally paused for Maia win %).
             val before = if (!useMaiaBar && moverColor != null && beforePosition != null) {
                 beforeEvaluation ?: engineCoordinator.evaluatePosition(
-                    pos = beforePosition, profiles = listOf(barProfile.copy(hashMb = barHashMb())),
+                    pos = beforePosition, profiles = listOf(studioBar),
                     bookHitUci = repository.lookupBookMoveUci(beforePosition.toFen()),
                     perspective = perspective, positionHistory = beforeHistory
                 )
@@ -2838,7 +2889,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 studioBarJob?.join()
                 if (_studioState.value.position.toFen() != targetFen) return@launch
                 _studioState.value.barEvaluation?.takeIf { it.fen == targetFen && it.variant == pos.variant }
-                    ?: engineCoordinator.evaluatePosition(pos = pos, profiles = listOf(barProfile.copy(hashMb = barHashMb())),
+                    ?: engineCoordinator.evaluatePosition(pos = pos, profiles = listOf(studioBar),
                         bookHitUci = bookHit, perspective = perspective, positionHistory = stSnapshot.positionHistory)
             }
             if (_studioState.value.position.toFen() != targetFen) return@launch
@@ -3066,8 +3117,12 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 }
             }
 
+            // Avoid silently auto-loading a multi-GB GGUF model alongside Stockfish + WebView(s)
+            // during Live Arena, active Studio bot play, or Neural Maia unless explicitly selected.
             val allowAutoLocalLlm = llmConfig.coachBackendMode == "local_lfm3" ||
-                !(_isLiveMatchActive.value && neuralMaia.selected())
+                (!_isLiveMatchActive.value &&
+                    _studioState.value.playMode == StudioPlayMode.ANALYZE &&
+                    !neuralMaia.selected())
             if (!streamedAny && !useCustomApi && llmConfig.coachBackendMode != "gemini_cloud" && installedLlm != null && allowAutoLocalLlm) {
                 try {
                     val text = localGgufCoach.answer(installedLlm, persona,
@@ -3982,7 +4037,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 if (!isActive) break
                 val eval = engineCoordinator.evaluatePosition(
                     pos = pos,
-                    profiles = listOf(barProfile.copy(hashMb = barHashMb())),
+                    profiles = listOf(barProfileFor(conserveMemory = true)),
                     maiaConfig = maiaCfg
                 )
                 val bestUci = eval.pvLines.firstOrNull()?.movesUci?.firstOrNull()
@@ -5190,15 +5245,19 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 .firstOrNull { it.uci.equals(expectedUci, ignoreCase = true) }
             val expectedAfterPos = expectedMove?.let { ChessBoardEngine.applyMoveUnchecked(posBefore, it) }
 
+            val (puzzleThreads, puzzleHashMb) = interactiveBudget(conserveMemory = true)
+            val puzzleUseLite = NativeStockfishClient.prefersLiteOnly(settings.value.engineProfiles)
             val tacticalProfile = listOf(
                 EngineProfile(
-                    id = "puzzle_verifier",
+                    id = if (puzzleUseLite) StockfishProfiles.LITE_ID else StockfishProfiles.FULL_ID,
                     name = "Stockfish Tactical Verifier",
                     kind = EngineKind.NATIVE_STOCKFISH_UCI,
                     enabled = true,
                     multiPv = 1,
                     depth = 3,
                     skillLevel = 20,
+                    threads = puzzleThreads,
+                    hashMb = puzzleHashMb,
                     moveTimeMs = 340
                 )
             )

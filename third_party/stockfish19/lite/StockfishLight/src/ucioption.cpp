@@ -25,6 +25,7 @@
 #include <cstdlib>
 #include <iostream>
 #include <sstream>
+#include <stdexcept>
 #include <utility>
 
 #include "misc.h"
@@ -79,7 +80,7 @@ void OptionsMap::add(const std::string& name, const Option& option) {
     else
     {
         std::cerr << "Option \"" << name << "\" was already added!" << std::endl;
-        std::exit(EXIT_FAILURE);
+        throw std::runtime_error("Option \"" + name + "\" was already added!");
     }
 }
 

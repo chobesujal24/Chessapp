@@ -481,6 +481,8 @@ char *SF_SYMBOL(stdout_read)()
 
     if (count < 0)
     {
+      if (errno == EINTR)
+        continue;
       set_error("stdout_read: read failed: %s", strerror(errno));
       carry_length = 0;
       return NULL;
