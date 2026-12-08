@@ -454,6 +454,8 @@ fun AnalysisStudioScreen(
                                 onNextPuzzle = { viewModel.nextTrainingPuzzle() },
                                 onFlipBoard = { viewModel.flipPuzzleBoard() },
                                 onAnalyzeInStudio = { viewModel.analyzePuzzleInStudio() },
+                                onSelectOfflineDifficulty = { viewModel.selectOfflinePuzzleDifficulty(it) },
+                                onSelectOfflineTheme = { viewModel.selectOfflinePuzzleTheme(it) },
                                 modifier = Modifier.fillMaxSize()
                             )
                         }

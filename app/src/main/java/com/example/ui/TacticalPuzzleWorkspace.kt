@@ -59,6 +59,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.chess.OfflinePuzzleDifficulty
+import com.example.chess.OfflinePuzzleTheme
 import com.example.chess.PieceColor
 import com.example.chess.PuzzleSolveStatus
 import com.example.chess.PuzzleSource
@@ -95,6 +97,8 @@ fun TacticalPuzzleWorkspace(
     onNextPuzzle: () -> Unit,
     onFlipBoard: () -> Unit,
     onAnalyzeInStudio: () -> Unit,
+    onSelectOfflineDifficulty: (OfflinePuzzleDifficulty) -> Unit = {},
+    onSelectOfflineTheme: (OfflinePuzzleTheme) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val cs = MaterialTheme.colorScheme
@@ -185,6 +189,94 @@ fun TacticalPuzzleWorkspace(
                         tint = cs.primary,
                         modifier = Modifier.size(21.dp)
                     )
+                }
+            }
+        }
+
+        // 1b. Offline Bank filters (adaptive rating / Elo bands + tactical motif chips)
+        AnimatedVisibility(visible = puzzleState.selectedSource == PuzzleSource.OFFLINE_PACK) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("puzzle_offline_filters"),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                val totalFormatted = String.format(java.util.Locale.US, "%,d", puzzleState.offlineTotalCount)
+                val matchingFormatted = String.format(java.util.Locale.US, "%,d", puzzleState.offlineMatchingCount)
+                val solvedText = if (puzzleState.offlineSolvedCount > 0) {
+                    " • ${String.format(java.util.Locale.US, "%,d", puzzleState.offlineSolvedCount)} solved"
+                } else {
+                    ""
+                }
+                Text(
+                    text = "$totalFormatted verified offline tactics • $matchingFormatted in filter$solvedText",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = cs.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OfflinePuzzleDifficulty.entries.forEach { diff ->
+                        val selected = puzzleState.offlineDifficulty == diff
+                        Surface(
+                            onClick = { onSelectOfflineDifficulty(diff) },
+                            shape = CircleShape,
+                            color = if (selected) cs.secondaryContainer else if (palette.isDark) palette.surfaceHigh else Color.White,
+                            border = BorderStroke(
+                                1.dp,
+                                if (selected) cs.secondary.copy(alpha = 0.55f)
+                                else if (palette.isDark) palette.outlineSubtle
+                                else Color(0x140F172A)
+                            ),
+                            modifier = Modifier.testTag("puzzle_diff_${diff.id}")
+                        ) {
+                            Text(
+                                text = diff.label,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) cs.onSecondaryContainer else cs.onSurfaceVariant,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OfflinePuzzleTheme.entries.forEach { motif ->
+                        val selected = puzzleState.offlineTheme == motif
+                        Surface(
+                            onClick = { onSelectOfflineTheme(motif) },
+                            shape = CircleShape,
+                            color = if (selected) cs.tertiaryContainer else if (palette.isDark) palette.surfaceHigh else Color.White,
+                            border = BorderStroke(
+                                1.dp,
+                                if (selected) cs.tertiary.copy(alpha = 0.55f)
+                                else if (palette.isDark) palette.outlineSubtle
+                                else Color(0x140F172A)
+                            ),
+                            modifier = Modifier.testTag("puzzle_theme_${motif.id}")
+                        ) {
+                            Text(
+                                text = motif.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) cs.onTertiaryContainer else cs.onSurfaceVariant,
+                                maxLines = 1,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
                 }
             }
         }

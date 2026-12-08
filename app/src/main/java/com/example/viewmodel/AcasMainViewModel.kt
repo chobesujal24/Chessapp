@@ -49,6 +49,9 @@ import com.example.chess.StudioMoveAnalysis
 import com.example.chess.MoveRecord
 import com.example.chess.MultiEngineCoordinator
 import com.example.chess.NativeStockfishClient
+import com.example.chess.OfflinePuzzleBank
+import com.example.chess.OfflinePuzzleDifficulty
+import com.example.chess.OfflinePuzzleTheme
 import com.example.chess.OpeningExplorer
 import com.example.chess.OpeningRecognition
 import com.example.chess.ParsedPgnGame
@@ -405,6 +408,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
 
     private val _puzzleState = MutableStateFlow(TacticalPuzzleUiState())
     val puzzleState: StateFlow<TacticalPuzzleUiState> = _puzzleState.asStateFlow()
+    private val recentOfflinePuzzleIds = ArrayDeque<String>()
+    private var cachedSolvedPuzzleIds: MutableSet<String>? = null
 
     private var studioBarJob: Job? = null
     private var liveBarJob: Job? = null
@@ -450,6 +455,9 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             )
             voiceEngine.applyConfig(initialSettings.voiceAdvanced, initialSettings.selectedLocaleCode)
             voiceEngine.updateSherpaPackStatus(initialSettings.activeSherpaVoicePath.takeIf { it.endsWith(".tar.bz2", true) && java.io.File(it).isFile } ?: modelManager.findBestInstalledSherpaVoicePath())
+            launch(Dispatchers.IO) {
+                OpeningExplorer.ensureBundledLoaded(getApplication())
+            }
             if (initialSettings.updatePrefs.autoCheckUpdates) {
                 updateManager.checkForUpdates(
                     manifestUrl = initialSettings.updatePrefs.customManifestUrl,
@@ -4542,6 +4550,9 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         }
         gameReviewJob = viewModelScope.launch {
             try {
+                withContext(Dispatchers.IO) {
+                    OpeningExplorer.ensureBundledLoaded(getApplication())
+                }
                 GameReviewAnalyzer.analyzeGame(
                     game = game,
                     coordinator = engineCoordinator,
@@ -4553,6 +4564,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                     initialSources = initialSources,
                     initialMinDepth = initialMinDepth,
                     initialMaxDepth = initialMaxDepth,
+                    customBook = activeOpeningBook,
                     onProgress = { progressState ->
                         _gameReviewState.update { prev ->
                             if (prev.sessionId != sessionId || !prev.isActive || prev.analysisCancelled) return@update prev
@@ -4914,6 +4926,65 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun selectOfflinePuzzleDifficulty(difficulty: OfflinePuzzleDifficulty) {
+        if (_puzzleState.value.offlineDifficulty == difficulty && _puzzleState.value.selectedSource == PuzzleSource.OFFLINE_PACK) return
+        _puzzleState.update { it.copy(offlineDifficulty = difficulty) }
+        loadPuzzleForSource(PuzzleSource.OFFLINE_PACK, forceRefresh = true)
+    }
+
+    fun selectOfflinePuzzleTheme(theme: OfflinePuzzleTheme) {
+        if (_puzzleState.value.offlineTheme == theme && _puzzleState.value.selectedSource == PuzzleSource.OFFLINE_PACK) return
+        _puzzleState.update { it.copy(offlineTheme = theme) }
+        loadPuzzleForSource(PuzzleSource.OFFLINE_PACK, forceRefresh = true)
+    }
+
+    private suspend fun ensureSolvedPuzzleIds(): MutableSet<String> {
+        cachedSolvedPuzzleIds?.let { return it }
+        val loaded = repository.getSolvedPuzzleIds().toMutableSet()
+        cachedSolvedPuzzleIds = loaded
+        return loaded
+    }
+
+    private fun rememberRecentOfflinePuzzle(id: String) {
+        recentOfflinePuzzleIds.addLast(id)
+        while (recentOfflinePuzzleIds.size > 200) {
+            recentOfflinePuzzleIds.removeFirst()
+        }
+    }
+
+    private suspend fun pickVerifiedOfflinePuzzle(
+        difficulty: OfflinePuzzleDifficulty,
+        theme: OfflinePuzzleTheme
+    ): TacticalPuzzle {
+        withContext(Dispatchers.IO) {
+            OfflinePuzzleBank.ensureLoaded(getApplication())
+        }
+        val solvedIds = ensureSolvedPuzzleIds()
+        val userRating = settings.value.puzzleRating
+        val recentSnapshot = recentOfflinePuzzleIds.toHashSet()
+        val picked = withContext(Dispatchers.Default) {
+            OfflinePuzzleBank.pickNextPuzzle(
+                userRating = userRating,
+                difficulty = difficulty,
+                theme = theme,
+                solvedIds = solvedIds,
+                recentIds = recentSnapshot
+            )
+        }
+        rememberRecentOfflinePuzzle(picked.id)
+        val total = OfflinePuzzleBank.totalAvailableCount
+        val matching = OfflinePuzzleBank.countMatching(difficulty, theme)
+        val offlineSolved = solvedIds.count { it.startsWith("offline_") }
+        _puzzleState.update {
+            it.copy(
+                offlineTotalCount = total,
+                offlineMatchingCount = matching,
+                offlineSolvedCount = offlineSolved
+            )
+        }
+        return picked
+    }
+
     fun selectPuzzleSource(source: PuzzleSource) {
         loadPuzzleForSource(source, forceRefresh = false)
     }
@@ -4957,9 +5028,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             val today = TacticalPuzzleClient.todayDateKey()
 
             if (source == PuzzleSource.OFFLINE_PACK) {
-                val pack = TacticalPuzzleClient.offlinePuzzlePack
-                val idx = _puzzleState.value.offlinePackIndex.coerceIn(0, pack.lastIndex)
-                val puzzle = pack[idx]
+                val stNow = _puzzleState.value
+                val puzzle = pickVerifiedOfflinePuzzle(stNow.offlineDifficulty, stNow.offlineTheme)
                 val cached = repository.findPuzzleById(puzzle.id)
                 presentPuzzle(puzzle, fallbackNotice = null, alreadySolved = cached?.solved == true)
                 return@launch
@@ -4979,7 +5049,9 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 PuzzleSource.LICHESS_DAILY -> puzzleClient.fetchLichessDaily()
                 PuzzleSource.CHESSCOM_DAILY -> puzzleClient.fetchChessComDaily()
                 PuzzleSource.CHESSCOM_RANDOM -> puzzleClient.fetchChessComRandom()
-                PuzzleSource.OFFLINE_PACK -> Result.success(TacticalPuzzleClient.offlinePuzzlePack.first())
+                PuzzleSource.OFFLINE_PACK -> Result.success(
+                    pickVerifiedOfflinePuzzle(_puzzleState.value.offlineDifficulty, _puzzleState.value.offlineTheme)
+                )
             }
 
             result.fold(
@@ -4995,11 +5067,11 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                     )
                 },
                 onFailure = { err ->
-                    // Graceful offline fallback so training never dead-ends without connectivity
-                    val pack = TacticalPuzzleClient.offlinePuzzlePack
-                    val idx = (_puzzleState.value.offlinePackIndex).mod(pack.size)
-                    val fallback = pack[idx]
-                    val notice = "Offline mode active (${err.message?.take(48) ?: "network unavailable"}) — loaded curated tactic."
+                    // Graceful offline fallback drawing from the full verified offline puzzle bank
+                    val stNow = _puzzleState.value
+                    val fallback = pickVerifiedOfflinePuzzle(stNow.offlineDifficulty, stNow.offlineTheme)
+                    val bankSize = OfflinePuzzleBank.totalAvailableCount
+                    val notice = "Offline mode (${err.message?.take(42) ?: "network unavailable"}) — loaded from ${"%,d".format(java.util.Locale.US, bankSize)} verified offline tactics."
                     presentPuzzle(puzzle = fallback, fallbackNotice = notice, alreadySolved = false)
                 }
             )
@@ -5008,11 +5080,10 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
 
     fun nextTrainingPuzzle() {
         val current = _puzzleState.value
-        val packSize = TacticalPuzzleClient.offlinePuzzlePack.size
+        val packSize = OfflinePuzzleBank.totalAvailableCount.coerceAtLeast(1)
         when (current.selectedSource) {
             PuzzleSource.OFFLINE_PACK -> {
-                val nextIdx = (current.offlinePackIndex + 1) % packSize
-                _puzzleState.update { it.copy(offlinePackIndex = nextIdx) }
+                _puzzleState.update { it.copy(offlinePackIndex = (it.offlinePackIndex + 1) % packSize) }
                 loadPuzzleForSource(PuzzleSource.OFFLINE_PACK, forceRefresh = true)
             }
             PuzzleSource.CHESSCOM_RANDOM -> {
@@ -5574,6 +5645,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                     solvedAtMs = System.currentTimeMillis()
                 )
             )
+            ensureSolvedPuzzleIds().add(puzzle.id)
+            val offlineSolved = cachedSolvedPuzzleIds?.count { it.startsWith("offline_") } ?: 0
             val solvedCount = repository.countSolvedPuzzles()
             val streak = computeDailyStreak(repository.getSolvedDateKeys())
             val bestStreak = maxOf(settings.value.puzzleBestStreak, streak)
@@ -5581,6 +5654,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             _puzzleState.update {
                 it.copy(
                     totalSolved = solvedCount,
+                    offlineSolvedCount = offlineSolved,
                     currentStreak = streak,
                     bestStreak = bestStreak,
                     puzzleRating = newRating

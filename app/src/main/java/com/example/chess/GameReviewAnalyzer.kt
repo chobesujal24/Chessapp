@@ -313,6 +313,55 @@ object GameReviewAnalyzer {
      * Includes a centipawn backstop so already-crushing (+7.0+) or already-hopeless positions
      * are not unfairly escalated into Blunders on minor practical slips.
      */
+    private const val MAX_BOOK_PLY = OpeningExplorer.MAX_INDEXED_BOOK_PLY
+    private const val MAX_OPENING_RECOGNITION_PLY = 30
+    internal const val BOOK_MAX_EPL = 0.08
+
+    /**
+     * Computes a per-position array indicating whether the game has stayed continuously in
+     * established opening theory from the standard starting position through that ply.
+     * Supports exact ECO prefixes, same-ply transpositions, and optional user Polyglot/EPD books.
+     * Once a move leaves theory, subsequent moves are never marked as book.
+     */
+    internal fun computeContinuousBookPositions(
+        game: ParsedPgnGame,
+        customBook: PolyglotOpeningBook? = null
+    ): BooleanArray {
+        val isBookPos = BooleanArray(game.positions.size)
+        val standardStart = game.variant == ChessVariant.STANDARD &&
+            game.startPosition.toFen() == ChessBoardEngine.initialPosition(ChessVariant.STANDARD).toFen()
+        if (!standardStart || game.plies.isEmpty()) return isBookPos
+        isBookPos[0] = true
+        val limit = minOf(MAX_BOOK_PLY, game.plies.size)
+        val prefix = ArrayList<String>(limit)
+        for (i in 0 until limit) {
+            prefix.add(game.plies[i].uci)
+            val inTheory = OpeningExplorer.isKnownBookContinuation(
+                playedUcis = prefix,
+                posAfter = game.positions[i + 1],
+                posBefore = game.positions[i],
+                customBook = customBook
+            )
+            if (inTheory) {
+                isBookPos[i + 1] = true
+            } else {
+                break
+            }
+        }
+        return isBookPos
+    }
+
+    private fun isNamedOpening(rec: OpeningRecognition?): Boolean =
+        rec != null &&
+            rec.eco.isNotBlank() &&
+            rec.eco != "—" &&
+            rec.name.isNotBlank() &&
+            rec.name != "Starting Position" &&
+            rec.name != "Custom / Middlegame"
+
+    /**
+     * Classify a move into one of 10 Chess.com-style tiers.
+     */
     fun classifyPly(
         isBookMove: Boolean,
         isTopEngineMove: Boolean,
@@ -338,7 +387,7 @@ object GameReviewAnalyzer {
             else -> rawEpl
         }
 
-        if (isBookMove && epl <= 0.04) return MoveQuality.BOOK
+        if (isBookMove && !allowedForcedMate && epl <= BOOK_MAX_EPL) return MoveQuality.BOOK
         if (allowedForcedMate && rawEpl > 0.08) return MoveQuality.BLUNDER
         if (isSacrifice && epl <= 0.02 && epAfter >= 0.44 && epBefore <= 0.93) {
             return MoveQuality.BRILLIANT
@@ -370,24 +419,10 @@ object GameReviewAnalyzer {
         initialSources: Set<String> = emptySet(),
         initialMinDepth: Int? = null,
         initialMaxDepth: Int? = null,
+        customBook: PolyglotOpeningBook? = null,
         onProgress: (GameReviewUiState) -> Unit
     ): GameReviewUiState {
-        val standardStart = game.variant == ChessVariant.STANDARD &&
-            game.startPosition.toFen() == ChessBoardEngine.initialPosition(ChessVariant.STANDARD).toFen()
-        val isBookPos = BooleanArray(game.positions.size)
-        if (standardStart && game.plies.isNotEmpty()) {
-            isBookPos[0] = true
-            val prefix = ArrayList<String>(12)
-            val limit = minOf(12, game.plies.size)
-            for (i in 0 until limit) {
-                prefix.add(game.plies[i].uci)
-                if (OpeningExplorer.isKnownBookPrefix(prefix)) {
-                    isBookPos[i + 1] = true
-                } else {
-                    break
-                }
-            }
-        }
+        val isBookPos = computeContinuousBookPositions(game, customBook)
         val secondLineDepth = (preset.targetDepth - 2).coerceIn(10, preset.targetDepth)
         val secondLineTimeMs = (preset.moveTimeMs * 2 / 3).coerceIn(200, preset.moveTimeMs)
         return analyzeGameWithEvaluator(
@@ -399,6 +434,7 @@ object GameReviewAnalyzer {
             initialSources = initialSources,
             initialMinDepth = initialMinDepth,
             initialMaxDepth = initialMaxDepth,
+            customBook = customBook,
             secondLineEvaluator = { pos, history ->
                 evaluateReviewPosition(
                     pos = pos,
@@ -560,6 +596,7 @@ object GameReviewAnalyzer {
         initialSources: Set<String> = emptySet(),
         initialMinDepth: Int? = null,
         initialMaxDepth: Int? = null,
+        customBook: PolyglotOpeningBook? = null,
         secondLineEvaluator: (suspend (ChessPosition, List<ChessPosition>) -> EngineEvaluation?)? = null,
         onProgress: (GameReviewUiState) -> Unit,
         evaluate: suspend (ChessPosition, List<ChessPosition>) -> EngineEvaluation
@@ -631,8 +668,26 @@ object GameReviewAnalyzer {
             return@withContext done
         }
 
-        val standardStart = game.variant == ChessVariant.STANDARD &&
-            game.startPosition.toFen() == ChessBoardEngine.initialPosition(ChessVariant.STANDARD).toFen()
+        val isBookPos = computeContinuousBookPositions(game, customBook)
+        var detectedOpeningEco = game.eco.trim()
+        var detectedOpeningName = game.openingName.trim()
+        if (game.variant == ChessVariant.STANDARD && (detectedOpeningName.isBlank() || detectedOpeningEco.isBlank())) {
+            val scanLimit = minOf(MAX_OPENING_RECOGNITION_PLY, game.plies.size)
+            val scanPrefix = ArrayList<String>(scanLimit)
+            var deepest: OpeningRecognition? = null
+            for (i in 0 until scanLimit) {
+                scanPrefix.add(game.plies[i].uci)
+                val rec = OpeningExplorer.recognize(scanPrefix, game.positions[i + 1])
+                if (isNamedOpening(rec)) deepest = rec
+            }
+            if (deepest != null) {
+                if (detectedOpeningEco.isBlank()) detectedOpeningEco = deepest.eco
+                if (detectedOpeningName.isBlank()) detectedOpeningName = deepest.name
+            }
+        }
+        if (detectedOpeningEco != baseState.eco || detectedOpeningName != baseState.openingName) {
+            baseState = baseState.copy(eco = detectedOpeningEco, openingName = detectedOpeningName)
+        }
         val evalCache = arrayOfNulls<EngineEvaluation>(total + 1)
         suspend fun evalAt(index: Int): EngineEvaluation {
             evalCache[index]?.let { return it }
@@ -720,11 +775,10 @@ object GameReviewAnalyzer {
             }
 
             uciPrefix.add(ply.uci)
-            val recognizedOpening = if (idx < 14 && game.variant == ChessVariant.STANDARD) {
-                OpeningExplorer.recognize(uciPrefix, posAfter)
+            val recognizedOpening = if (idx < MAX_OPENING_RECOGNITION_PLY && game.variant == ChessVariant.STANDARD) {
+                OpeningExplorer.recognize(uciPrefix, posAfter)?.takeIf { isNamedOpening(it) }
             } else null
-            val isBookMove = idx < 12 && standardStart &&
-                OpeningExplorer.isKnownBookPrefix(uciPrefix)
+            val isBookMove = idx + 1 < isBookPos.size && isBookPos[idx + 1]
 
             val isSacrifice = isMaterialSacrifice(posBefore, posAfter, ply.move, ply.mover)
             val prevWasOppError = prevQuality == MoveQuality.MISTAKE ||
@@ -737,7 +791,7 @@ object GameReviewAnalyzer {
             val epAfterCandidate = (effectiveWinAfterMover / 100.0).coerceIn(0.0, 1.0)
             val needsSecondLine = pv2 == null &&
                 secondLineEvaluator != null &&
-                !(isBookMove && rawEplCandidate <= 0.04) &&
+                !(isBookMove && !allowedForcedMate && rawEplCandidate <= BOOK_MAX_EPL) &&
                 !(allowedForcedMate && rawEplCandidate > 0.08) &&
                 !(isSacrifice && rawEplCandidate <= 0.02 && epAfterCandidate >= 0.44 && epBeforeCandidate <= 0.93) &&
                 (topMoveWithoutMateSwing || rawEplCandidate <= 0.005) &&
@@ -798,7 +852,8 @@ object GameReviewAnalyzer {
                 evalBeforeCp = evalBeforeCp,
                 evalAfterCp = evalAfterCp,
                 mateAfter = mateAfter,
-                openingName = recognizedOpening?.name
+                openingName = recognizedOpening?.name ?: detectedOpeningName.takeIf { it.isNotBlank() && isBookMove },
+                openingEco = recognizedOpening?.eco ?: detectedOpeningEco.takeIf { it.isNotBlank() && isBookMove }
             )
 
             reviewed.add(
@@ -1004,7 +1059,8 @@ object GameReviewAnalyzer {
         evalBeforeCp: Int,
         evalAfterCp: Int,
         mateAfter: Int?,
-        openingName: String?
+        openingName: String?,
+        openingEco: String? = null
     ): Pair<String, String> {
         val scoreStr = formatCp(evalAfterCp, mateAfter)
         val headline = when (quality) {
@@ -1020,13 +1076,17 @@ object GameReviewAnalyzer {
             MoveQuality.BLUNDER -> "${ply.san} is a Blunder"
         }
 
+        val cleanOpening = openingName?.takeIf {
+            it.isNotBlank() && it != "Custom / Middlegame" && it != "Starting Position"
+        }
+        val ecoSuffix = openingEco?.takeIf { it.isNotBlank() && it != "—" }?.let { " ($it)" }.orEmpty()
         val body = when (quality) {
             MoveQuality.BRILLIANT -> "A possible material sacrifice that the engine evaluates at $scoreStr. Verify the continuation at greater depth."
             MoveQuality.GREAT -> "A strong move with a large gap to the engine’s next line ($scoreStr)."
             MoveQuality.BEST -> if (bestSan == ply.san) "The engine’s top choice at this search depth ($scoreStr)." else "Close to the engine’s top choice, $bestSan ($scoreStr)."
             MoveQuality.EXCELLENT -> "Very accurate move ($scoreStr). ${if (bestSan != ply.san) "$bestSan was slightly sharper." else ""}".trim()
             MoveQuality.GOOD -> "Solid continuation ($scoreStr), though $bestSan kept a bit more pressure."
-            MoveQuality.BOOK -> if (!openingName.isNullOrBlank()) "Standard opening theory in the $openingName." else "Mainline opening theory."
+            MoveQuality.BOOK -> if (cleanOpening != null) "Standard opening theory in the $cleanOpening$ecoSuffix." else "Standard mainline opening theory."
             MoveQuality.INACCURACY -> "Allows the opponent some counterplay ($scoreStr). $bestSan was more precise."
             MoveQuality.MISTAKE -> "Gives away significant advantage (${formatCp(evalBeforeCp, null)} → $scoreStr). $bestSan was stronger."
             MoveQuality.MISS -> "The engine preferred $bestSan; review the line for the missed opportunity ($scoreStr)."

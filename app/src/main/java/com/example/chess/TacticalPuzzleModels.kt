@@ -133,7 +133,12 @@ data class TacticalPuzzleUiState(
     val totalSolved: Int = 0,
     val offlineFallbackNotice: String? = null,
     val errorMessage: String? = null,
-    val offlinePackIndex: Int = 0
+    val offlinePackIndex: Int = 0,
+    val offlineDifficulty: OfflinePuzzleDifficulty = OfflinePuzzleDifficulty.ADAPTIVE,
+    val offlineTheme: OfflinePuzzleTheme = OfflinePuzzleTheme.ALL,
+    val offlineTotalCount: Int = TacticalPuzzleClient.offlinePuzzlePack.size,
+    val offlineMatchingCount: Int = TacticalPuzzleClient.offlinePuzzlePack.size,
+    val offlineSolvedCount: Int = 0
 ) {
     val playerMovesCompleted: Int
         get() = when (status) {
