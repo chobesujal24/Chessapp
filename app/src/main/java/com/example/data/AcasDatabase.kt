@@ -219,7 +219,7 @@ interface AcasDao {
         DailyPuzzleRecordEntity::class
     ],
     version = 2,
-    exportSchema = false
+    exportSchema = true
 )
 abstract class AcasDatabase : RoomDatabase() {
     abstract fun acasDao(): AcasDao

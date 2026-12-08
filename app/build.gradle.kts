@@ -12,8 +12,12 @@ import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.InputDirectory
 import org.gradle.api.tasks.OutputFile
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
+import org.gradle.process.CommandLineArgumentProvider
 
 plugins {
   alias(libs.plugins.android.application)
@@ -117,6 +121,20 @@ secrets {
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
+
+// Exports Room's schema JSONs to app/schemas so MIGRATION_1_2 is validated in unit tests.
+// Wired as a tracked task input so the schemas regenerate whenever the entities change.
+class RoomSchemaArgProvider(
+  @get:InputDirectory
+  @get:PathSensitive(PathSensitivity.RELATIVE)
+  val schemaDir: File
+) : CommandLineArgumentProvider {
+  override fun asArguments(): Iterable<String> = listOf("room.schemaLocation=${schemaDir.path}")
+}
+
+ksp {
+  arg(RoomSchemaArgProvider(File(projectDir, "schemas")))
+}
 
 // A typed task keeps the action independent of the build script, so it can be
 // serialized by Gradle's configuration cache. The URL and digest are inputs:

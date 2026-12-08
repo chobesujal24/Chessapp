@@ -52,6 +52,23 @@ jobs:
           PYCODE
           fi
           exit "$result"
+      - name: Verify exported Room schemas match KSP output
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! git diff --quiet -- app/schemas && [[ -n "$(git ls-files -- app/schemas)" ]]; then
+            diff_out="$(git diff -- app/schemas | head -c 7000)"
+            echo "::error::Committed Room schemas differ from KSP output. Commit the regenerated app/schemas.$diff_out"
+            git diff -- app/schemas
+            exit 1
+          fi
+      - name: Upload exported Room schemas
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: room-schemas
+          path: app/schemas
+          if-no-files-found: warn
       - name: Native Stockfish 19 Full and Lite UCI smoke tests
         run: tests/stockfish_native_smoke.sh app/build/generated/stockfish-assets/stockfish/nn-1a298aa575a0.nnue
       - name: Maia data and adapter tests
