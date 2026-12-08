@@ -62,6 +62,35 @@ jobs:
             echo "::error::Room migration tests did not all execute cleanly (${total} run, ${problematic} failed/errored/skipped)."
             exit 1
           fi
+      - name: Assert Stockfish safety tests ran
+        shell: bash
+        run: |
+          set -euo pipefail
+          report="app/build/test-results/testDebugUnitTest/TEST-com.example.chess.NativeStockfishSafetyTest.xml"
+          if [[ ! -f "$report" ]]; then
+            echo "::error::NativeStockfishSafetyTest did not run; search-handoff and eval-bar guards are missing."
+            exit 1
+          fi
+          total="$(grep -c '<testcase' "$report" || true)"
+          problematic="$(grep -cE '<(failure|error|skipped)' "$report" || true)"
+          echo "NativeStockfishSafetyTest: ${total} tests executed, ${problematic} failed/errored/skipped"
+          for name in \
+            searchTimeoutTracksMovetimeAndKeepsDepthOnlyHeadroom \
+            cancellationSwitchesPollToShortDrainDeadline \
+            drainingStaleLinesPreservesEngineExitMarker \
+            searchStateRejectsStaleAndCancelledLines \
+            shutdownJoinSharesOneDeadline \
+            barSearchIsSharedOnlyWhenMainSearchIsFullStrengthStockfishFull \
+            onlyScoredFullSnapshotsMirrorIntoBar; do
+            if ! grep -qF "name=\"$name\"" "$report"; then
+              echo "::error::Missing NativeStockfishSafetyTest.$name"
+              exit 1
+            fi
+          done
+          if [[ "$problematic" -ne 0 ]]; then
+            echo "::error::NativeStockfishSafetyTest reported failed/errored/skipped cases."
+            exit 1
+          fi
       - name: Verify exported Room schemas match KSP output
         shell: bash
         run: |
