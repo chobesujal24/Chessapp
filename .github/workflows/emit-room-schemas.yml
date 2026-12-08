@@ -1,0 +1,38 @@
+name: Emit Room schemas
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  emit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install Android SDK packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager="${ANDROID_HOME:?Android SDK is not available}/cmdline-tools/latest/bin/sdkmanager"
+          (yes || true) | "$sdkmanager" --licenses > /dev/null
+          "$sdkmanager" --install "platforms;android-36.1" "build-tools;36.0.0" "ndk;29.0.13113456" "cmake;3.22.1"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Generate Room schemas
+        run: |
+          ./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8" :app:kspDebugKotlin
+      - name: Emit schema JSON through check annotations
+        shell: bash
+        run: |
+          set -euo pipefail
+          for f in app/schemas/com.example.data.AcasDatabase/*.json; do
+            name="$(basename "$f")"
+            encoded="$(base64 -w 0 "$f")"
+            echo "::error title=SCHEMA:$name::$encoded"
+          done
