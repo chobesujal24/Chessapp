@@ -1,6 +1,7 @@
 package com.example.chess
 
 import androidx.compose.runtime.Immutable
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -41,13 +42,16 @@ enum class GameReviewSpeedPreset(
     val label: String,
     val detail: String,
     val moveTimeMs: Int,
-    val multiPv: Int = 2
+    val multiPv: Int = 2,
+    val targetDepth: Int = 18,
+    val estimatedMsPerPly: Int = moveTimeMs
 ) {
-    QUICK("Quick", "0.15s / position · lower depth", moveTimeMs = 150, multiPv = 2),
-    FAST("Fast", "0.4s / ply", moveTimeMs = 400, multiPv = 2),
-    BALANCED("Balanced", "1.5s / ply", moveTimeMs = 1500, multiPv = 2),
-    THOROUGH("Thorough", "5s / ply", moveTimeMs = 5000, multiPv = 2),
-    DEEP("Deep", "15s / ply", moveTimeMs = 15000, multiPv = 2);
+    QUICK("Quick", "Depth 12 · ≤0.25s", moveTimeMs = 250, multiPv = 2, targetDepth = 12, estimatedMsPerPly = 80),
+    FAST("Fast", "Depth 16 · ≤0.5s", moveTimeMs = 500, multiPv = 2, targetDepth = 16, estimatedMsPerPly = 170),
+    BALANCED("Standard", "Depth 18 · ≤1.2s", moveTimeMs = 1200, multiPv = 2, targetDepth = 18, estimatedMsPerPly = 380),
+    THOROUGH("Deep", "Depth 20 · ≤2.5s", moveTimeMs = 2500, multiPv = 2, targetDepth = 20, estimatedMsPerPly = 750),
+    DEEP("Ultra", "Depth 22 · ≤4.5s", moveTimeMs = 4500, multiPv = 2, targetDepth = 22, estimatedMsPerPly = 1400),
+    MAXIMUM("Max", "Depth 24 · ≤8s", moveTimeMs = 8000, multiPv = 2, targetDepth = 24, estimatedMsPerPly = 2500);
 
     companion object {
         fun fromStored(raw: String?): GameReviewSpeedPreset =
@@ -141,23 +145,54 @@ data class GameReviewUiState(
  */
 object GameReviewAnalyzer {
 
-    internal fun reviewEngineProfileFor(preset: GameReviewSpeedPreset): List<EngineProfile> = listOf(
+    /**
+     * Picks a cool, responsive multi-thread count for batch game review on mobile big.LITTLE SoCs.
+     * Capped at 4 threads so performance cores saturate without stalling UI or triggering LMKD.
+     */
+    fun defaultReviewThreads(cpuCount: Int = Runtime.getRuntime().availableProcessors()): Int {
+        val cores = cpuCount.coerceIn(1, 16)
+        return when {
+            cores <= 2 -> 1
+            cores <= 4 -> 2
+            else -> (cores / 2).coerceIn(2, 4)
+        }
+    }
+
+    fun reviewThreadsFor(budgetThreads: Int): Int = budgetThreads.coerceIn(1, 4)
+
+    fun reviewHashMbFor(budgetHashMb: Int): Int = budgetHashMb.coerceIn(32, 128)
+
+    fun estimateInitialEtaSec(remainingPlies: Int, preset: GameReviewSpeedPreset): Int? {
+        if (remainingPlies <= 0) return null
+        val totalMs = (remainingPlies.toLong() + 1L) * preset.estimatedMsPerPly.toLong()
+        return ((totalMs + 999L) / 1000L).toInt().coerceAtLeast(1)
+    }
+
+    internal fun reviewEngineProfileFor(
+        preset: GameReviewSpeedPreset,
+        threads: Int = defaultReviewThreads(),
+        hashMb: Int = 64,
+        multiPvOverride: Int? = null,
+        depthOverride: Int? = null,
+        moveTimeOverrideMs: Int? = null
+    ): List<EngineProfile> = listOf(
         EngineProfile(
             id = StockfishProfiles.FULL_ID,
             name = "Game Review Engine",
             kind = EngineKind.NATIVE_STOCKFISH_UCI,
             enabled = true,
-            multiPv = preset.multiPv,
-            depth = 0,
+            multiPv = (multiPvOverride ?: preset.multiPv).coerceIn(1, 5),
+            depth = (depthOverride ?: preset.targetDepth).coerceAtLeast(0),
             skillLevel = 20,
-            threads = 1,
+            threads = threads.coerceIn(1, 8),
+            hashMb = hashMb.coerceIn(16, 256),
             limitStrength = false,
-            moveTimeMs = preset.moveTimeMs
+            moveTimeMs = (moveTimeOverrideMs ?: preset.moveTimeMs).coerceIn(150, 15_000)
         )
     )
 
     internal val reviewEngineProfile: List<EngineProfile> =
-        reviewEngineProfileFor(GameReviewSpeedPreset.DEEP)
+        reviewEngineProfileFor(GameReviewSpeedPreset.MAXIMUM)
 
     /**
      * Converts White centipawn evaluation (or forced mate) to Expected Points in [0.00, 1.00],
@@ -329,29 +364,158 @@ object GameReviewAnalyzer {
         coordinator: MultiEngineCoordinator,
         sessionId: Long = System.nanoTime(),
         preset: GameReviewSpeedPreset = GameReviewSpeedPreset.BALANCED,
+        threads: Int = defaultReviewThreads(),
+        hashMb: Int = 64,
+        resumeFrom: List<ReviewedMove> = emptyList(),
+        initialSources: Set<String> = emptySet(),
+        initialMinDepth: Int? = null,
+        initialMaxDepth: Int? = null,
         onProgress: (GameReviewUiState) -> Unit
-    ): GameReviewUiState = analyzeGameWithEvaluator(
-        game = game,
-        sessionId = sessionId,
-        onProgress = onProgress,
-        evaluate = { pos, history ->
-            evaluateReviewPosition(pos, coordinator, history, preset = preset)
-        },
-        preset = preset
-    )
+    ): GameReviewUiState {
+        val standardStart = game.variant == ChessVariant.STANDARD &&
+            game.startPosition.toFen() == ChessBoardEngine.initialPosition(ChessVariant.STANDARD).toFen()
+        val isBookPos = BooleanArray(game.positions.size)
+        if (standardStart && game.plies.isNotEmpty()) {
+            isBookPos[0] = true
+            val prefix = ArrayList<String>(12)
+            val limit = minOf(12, game.plies.size)
+            for (i in 0 until limit) {
+                prefix.add(game.plies[i].uci)
+                if (OpeningExplorer.isKnownBookPrefix(prefix)) {
+                    isBookPos[i + 1] = true
+                } else {
+                    break
+                }
+            }
+        }
+        val secondLineDepth = (preset.targetDepth - 2).coerceIn(10, preset.targetDepth)
+        val secondLineTimeMs = (preset.moveTimeMs * 2 / 3).coerceIn(200, preset.moveTimeMs)
+        return analyzeGameWithEvaluator(
+            game = game,
+            sessionId = sessionId,
+            preset = preset,
+            skipForcedMoves = true,
+            resumeFrom = resumeFrom,
+            initialSources = initialSources,
+            initialMinDepth = initialMinDepth,
+            initialMaxDepth = initialMaxDepth,
+            secondLineEvaluator = { pos, history ->
+                evaluateReviewPosition(
+                    pos = pos,
+                    coordinator = coordinator,
+                    history = history,
+                    preset = preset,
+                    threads = threads,
+                    hashMb = hashMb,
+                    multiPvOverride = 2,
+                    depthOverride = secondLineDepth,
+                    moveTimeOverrideMs = secondLineTimeMs
+                )
+            },
+            onProgress = onProgress,
+            evaluate = { pos, history ->
+                val posIdx = history.size
+                // Known book theory moves are evaluated with Stockfish 19 Full at up to depth 16
+                // (never capping the position where the game exits theory).
+                val fastBook = posIdx < game.plies.size && isBookPos[posIdx] && isBookPos[posIdx + 1]
+                evaluateReviewPosition(
+                    pos = pos,
+                    coordinator = coordinator,
+                    history = history,
+                    preset = preset,
+                    threads = threads,
+                    hashMb = hashMb,
+                    multiPvOverride = 1,
+                    depthOverride = if (fastBook) minOf(preset.targetDepth, 16) else null,
+                    moveTimeOverrideMs = if (fastBook) minOf(preset.moveTimeMs, 350) else null
+                )
+            }
+        )
+    }
 
     internal suspend fun evaluateReviewPosition(
         pos: ChessPosition,
         coordinator: MultiEngineCoordinator,
         history: List<ChessPosition> = emptyList(),
-        preset: GameReviewSpeedPreset = GameReviewSpeedPreset.BALANCED
+        preset: GameReviewSpeedPreset = GameReviewSpeedPreset.BALANCED,
+        threads: Int = defaultReviewThreads(),
+        hashMb: Int = 64,
+        multiPvOverride: Int? = null,
+        depthOverride: Int? = null,
+        moveTimeOverrideMs: Int? = null
     ): EngineEvaluation {
         require(pos.variant in setOf(ChessVariant.STANDARD, ChessVariant.CHESS960)) { "Stockfish review supports standard chess and Chess960 only." }
         val result = coordinator.evaluateForGameReview(
-            pos = pos, profile = reviewEngineProfileFor(preset).single(), history = history
+            pos = pos,
+            profile = reviewEngineProfileFor(
+                preset = preset,
+                threads = threads,
+                hashMb = hashMb,
+                multiPvOverride = multiPvOverride,
+                depthOverride = depthOverride,
+                moveTimeOverrideMs = moveTimeOverrideMs
+            ).single(),
+            history = history
         )
         require(result.activeEngineNames.any { it == StockfishProfiles.FULL_NAME || it == "Local rules" }) { "Stockfish 19 Full is unavailable; review was stopped." }
         return result
+    }
+
+    /**
+     * Exact evaluation of a position with a single legal move derived directly from the
+     * evaluation of its unique successor position, avoiding a redundant engine search.
+     */
+    internal fun deriveForcedMoveEval(
+        posBefore: ChessPosition,
+        forcedMove: ChessMove,
+        afterEval: EngineEvaluation
+    ): EngineEvaluation {
+        val san = ChessBoardEngine.moveToSan(posBefore, forcedMove)
+        val adjustedMate = afterEval.mateIn?.let { m ->
+            when {
+                m == 0 -> when {
+                    afterEval.scoreCpWhite > 0 -> 1
+                    afterEval.scoreCpWhite < 0 -> -1
+                    else -> 0
+                }
+                m > 0 -> if (posBefore.sideToMove == PieceColor.WHITE) m + 1 else m
+                else -> if (posBefore.sideToMove == PieceColor.BLACK) m - 1 else m
+            }
+        }
+        val adjustedCp = if (adjustedMate != null && adjustedMate != 0) {
+            val mag = (29000 - abs(adjustedMate).coerceAtMost(200) * 10).coerceAtLeast(25001)
+            if (adjustedMate > 0) mag else -mag
+        } else {
+            afterEval.scoreCpWhite
+        }
+        val afterPv = afterEval.pvLines.firstOrNull()
+        val movesUci = (listOf(forcedMove.uci) + afterPv?.movesUci.orEmpty()).take(8)
+        val movesSan = (listOf(san) + afterPv?.movesSan.orEmpty()).take(8)
+        val spokenFirst = ChessBoardEngine.sanToSpoken(san)
+        val pvSpoken = (listOf(spokenFirst) + afterPv?.pvSpoken.orEmpty()).take(8)
+        val source = afterPv?.sourceEngine
+            ?: afterEval.activeEngineNames.firstOrNull { it != "Local rules" }
+            ?: "Local rules"
+        val line = PvLine(
+            rank = 1,
+            scoreCp = adjustedCp,
+            mateIn = adjustedMate,
+            movesUci = movesUci,
+            movesSan = movesSan,
+            bestMoveSpoken = spokenFirst,
+            pvSpoken = pvSpoken,
+            sourceEngine = source
+        )
+        return EngineEvaluation(
+            fen = posBefore.toFen(),
+            variant = posBefore.variant,
+            depth = (afterEval.depth + 1).coerceAtLeast(1),
+            nodesEvaluated = afterEval.nodesEvaluated,
+            scoreCpWhite = adjustedCp,
+            mateIn = adjustedMate,
+            pvLines = listOf(line),
+            activeEngineNames = afterEval.activeEngineNames
+        )
     }
 
     internal suspend fun analyzeGameWithEvaluator(
@@ -373,20 +537,68 @@ object GameReviewAnalyzer {
         preset: GameReviewSpeedPreset,
         onProgress: (GameReviewUiState) -> Unit,
         evaluate: suspend (ChessPosition, List<ChessPosition>) -> EngineEvaluation
+    ): GameReviewUiState = analyzeGameWithEvaluator(
+        game = game,
+        sessionId = sessionId,
+        preset = preset,
+        skipForcedMoves = false,
+        resumeFrom = emptyList(),
+        initialSources = emptySet(),
+        initialMinDepth = null,
+        initialMaxDepth = null,
+        secondLineEvaluator = null,
+        onProgress = onProgress,
+        evaluate = evaluate
+    )
+
+    internal suspend fun analyzeGameWithEvaluator(
+        game: ParsedPgnGame,
+        sessionId: Long,
+        preset: GameReviewSpeedPreset,
+        skipForcedMoves: Boolean,
+        resumeFrom: List<ReviewedMove>,
+        initialSources: Set<String> = emptySet(),
+        initialMinDepth: Int? = null,
+        initialMaxDepth: Int? = null,
+        secondLineEvaluator: (suspend (ChessPosition, List<ChessPosition>) -> EngineEvaluation?)? = null,
+        onProgress: (GameReviewUiState) -> Unit,
+        evaluate: suspend (ChessPosition, List<ChessPosition>) -> EngineEvaluation
     ): GameReviewUiState = withContext(Dispatchers.Default) {
         require(game.positions.size == game.plies.size + 1) { "Incomplete game positions." }
         val total = game.plies.size
-        val reviewed = mutableListOf<ReviewedMove>()
-        val uciPrefix = mutableListOf<String>()
-        val initialEtaSec = ((total.toLong() + 1L) * preset.moveTimeMs.toLong() / 1000L).toInt().takeIf { total > 0 }
+        val validResumeCount = if (resumeFrom.size in 1 until total &&
+            resumeFrom.indices.all { i ->
+                resumeFrom[i].plyIndex == game.plies[i].plyIndex &&
+                    resumeFrom[i].uci.equals(game.plies[i].uci, ignoreCase = true)
+            }
+        ) resumeFrom.size else 0
 
+        val reviewed = ArrayList<ReviewedMove>(total).apply {
+            if (validResumeCount > 0) addAll(resumeFrom.take(validResumeCount))
+        }
+        val uciPrefix = ArrayList<String>(total).apply {
+            for (i in 0 until validResumeCount) add(game.plies[i].uci)
+        }
+        val sources = initialSources.toMutableSet()
+        var minDepth: Int? = initialMinDepth
+        var maxDepth: Int? = initialMaxDepth
+        fun recordSearch(eval: EngineEvaluation) {
+            val active = eval.activeEngineNames.filterNot { it == "Local rules" }
+            if (active.isNotEmpty()) {
+                sources.addAll(active)
+                minDepth = minDepth?.let { minOf(it, eval.depth) } ?: eval.depth
+                maxDepth = maxDepth?.let { maxOf(it, eval.depth) } ?: eval.depth
+            }
+        }
+
+        val initialEtaSec = estimateInitialEtaSec(total - validResumeCount, preset)
         var baseState = GameReviewUiState(
             sessionId = sessionId,
             isActive = true,
             isAnalyzing = true,
             speedPreset = preset,
             estimatedRemainingSec = initialEtaSec,
-            analyzedPlies = 0,
+            analyzedPlies = reviewed.size,
             totalPlies = total,
             whiteName = game.whiteName,
             blackName = game.blackName,
@@ -400,11 +612,17 @@ object GameReviewAnalyzer {
             sourceUrl = game.sourceUrl,
             sourceWhiteAccuracy = game.sourceWhiteAccuracy,
             sourceBlackAccuracy = game.sourceBlackAccuracy,
+            analysisSources = sources.toSet(),
+            minAnalysisDepth = minDepth,
+            maxAnalysisDepth = maxDepth,
             variant = game.variant,
             positions = game.positions,
             currentPlyIndex = 0,
             selectedTabIndex = 1 // Open on Summary Overview first
         )
+        if (reviewed.isNotEmpty()) {
+            baseState = buildSummarySnapshot(baseState, reviewed.toList(), isAnalyzing = true)
+        }
         onProgress(baseState)
 
         if (total == 0) {
@@ -413,27 +631,54 @@ object GameReviewAnalyzer {
             return@withContext done
         }
 
-        // Pre-evaluate starting position once.
-        val analysisStartNanos = System.nanoTime()
-        var prevEval = evaluate(game.positions[0], emptyList())
-        val sources = mutableSetOf<String>()
-        val depths = mutableListOf<Int>()
-        fun recordSearch(eval: EngineEvaluation) {
-            val active = eval.activeEngineNames.filterNot { it == "Local rules" }
-            if (active.isNotEmpty()) { sources.addAll(active); depths.add(eval.depth) }
+        val standardStart = game.variant == ChessVariant.STANDARD &&
+            game.startPosition.toFen() == ChessBoardEngine.initialPosition(ChessVariant.STANDARD).toFen()
+        val evalCache = arrayOfNulls<EngineEvaluation>(total + 1)
+        suspend fun evalAt(index: Int): EngineEvaluation {
+            evalCache[index]?.let { return it }
+            if (!skipForcedMoves || index >= total) {
+                val e = evaluate(game.positions[index], game.positions.take(index))
+                evalCache[index] = e
+                recordSearch(e)
+                return e
+            }
+            val forcedChain = mutableListOf<Pair<Int, ChessMove>>()
+            var cursor = index
+            while (cursor < total && evalCache[cursor] == null) {
+                val legal = ChessBoardEngine.generateLegalMoves(game.positions[cursor])
+                val onlyMove = legal.singleOrNull()
+                if (onlyMove != null && onlyMove.uci.equals(game.plies[cursor].uci, ignoreCase = true)) {
+                    forcedChain.add(cursor to onlyMove)
+                    cursor++
+                } else {
+                    break
+                }
+            }
+            var resolved = evalCache[cursor] ?: evaluate(game.positions[cursor], game.positions.take(cursor)).also {
+                evalCache[cursor] = it
+                recordSearch(it)
+            }
+            for (i in forcedChain.lastIndex downTo 0) {
+                val (plyPosIdx, move) = forcedChain[i]
+                resolved = deriveForcedMoveEval(game.positions[plyPosIdx], move, resolved)
+                evalCache[plyPosIdx] = resolved
+            }
+            return evalCache[index]!!
         }
-        recordSearch(prevEval)
-        var prevQuality: MoveQuality? = null
 
-        for (idx in 0 until total) {
+        // Pre-evaluate starting (or resume) position once.
+        val analysisStartNanos = System.nanoTime()
+        var prevEval = evalAt(validResumeCount)
+        var prevQuality: MoveQuality? = reviewed.lastOrNull()?.quality
+
+        for (idx in validResumeCount until total) {
             currentCoroutineContext().ensureActive()
             val ply = game.plies[idx]
             val posBefore = game.positions[idx]
             val posAfter = game.positions[idx + 1]
 
             // Preserve real position history for repetition-aware engine evaluation.
-            val afterEval = evaluate(posAfter, game.positions.take(idx + 1))
-            recordSearch(afterEval)
+            val afterEval = evalAt(idx + 1)
 
             val pv1 = prevEval.pvLines.getOrNull(0)
             val pv2 = prevEval.pvLines.getOrNull(1)
@@ -474,28 +719,62 @@ object GameReviewAnalyzer {
                 rawWinAfterMover
             }
 
-            val secondBestGapWin = if (pv1 != null && pv2 != null) {
-                val w1 = winProbabilityWhite(pv1.scoreCp, pv1.mateIn)
-                val w2 = winProbabilityWhite(pv2.scoreCp, pv2.mateIn)
-                val m1 = if (isWhiteMove) w1 else 100.0 - w1
-                val m2 = if (isWhiteMove) w2 else 100.0 - w2
-                (m1 - m2).coerceAtLeast(0.0)
-            } else {
-                0.0
-            }
-
             uciPrefix.add(ply.uci)
             val recognizedOpening = if (idx < 14 && game.variant == ChessVariant.STANDARD) {
                 OpeningExplorer.recognize(uciPrefix, posAfter)
             } else null
-            val isBookMove = idx < 12 && game.variant == ChessVariant.STANDARD &&
-                game.startPosition.toFen() == ChessBoardEngine.initialPosition(ChessVariant.STANDARD).toFen() &&
+            val isBookMove = idx < 12 && standardStart &&
                 OpeningExplorer.isKnownBookPrefix(uciPrefix)
 
             val isSacrifice = isMaterialSacrifice(posBefore, posAfter, ply.move, ply.mover)
             val prevWasOppError = prevQuality == MoveQuality.MISTAKE ||
                 prevQuality == MoveQuality.BLUNDER ||
                 prevQuality == MoveQuality.MISS
+
+            val rawEplCandidate = if (topMoveWithoutMateSwing) 0.0
+                else ((rawWinBeforeMover - effectiveWinAfterMover) / 100.0).coerceAtLeast(0.0)
+            val epBeforeCandidate = (rawWinBeforeMover / 100.0).coerceIn(0.0, 1.0)
+            val epAfterCandidate = (effectiveWinAfterMover / 100.0).coerceIn(0.0, 1.0)
+            val needsSecondLine = pv2 == null &&
+                secondLineEvaluator != null &&
+                !(isBookMove && rawEplCandidate <= 0.04) &&
+                !(allowedForcedMate && rawEplCandidate > 0.08) &&
+                !(isSacrifice && rawEplCandidate <= 0.02 && epAfterCandidate >= 0.44 && epBeforeCandidate <= 0.93) &&
+                (topMoveWithoutMateSwing || rawEplCandidate <= 0.005) &&
+                epAfterCandidate >= 0.35 &&
+                ChessBoardEngine.generateLegalMoves(posBefore).size >= 2
+
+            val secondBestGapWin = if (pv1 != null && pv2 != null) {
+                val w1 = winProbabilityWhite(pv1.scoreCp, pv1.mateIn)
+                val w2 = winProbabilityWhite(pv2.scoreCp, pv2.mateIn)
+                val m1 = if (isWhiteMove) w1 else 100.0 - w1
+                val m2 = if (isWhiteMove) w2 else 100.0 - w2
+                (m1 - m2).coerceAtLeast(0.0)
+            } else if (needsSecondLine) {
+                // Selective TT-warmed MultiPV 2 probe only for moves that can qualify as Great (!).
+                val multiEval = try {
+                    secondLineEvaluator?.invoke(posBefore, game.positions.take(idx))
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+                val mpv1 = multiEval?.pvLines?.getOrNull(0)
+                val mpv2 = multiEval?.pvLines?.getOrNull(1)
+                if (mpv1 != null && mpv2 != null &&
+                    mpv1.movesUci.firstOrNull().equals(ply.uci, ignoreCase = true)
+                ) {
+                    val w1 = winProbabilityWhite(mpv1.scoreCp, mpv1.mateIn)
+                    val w2 = winProbabilityWhite(mpv2.scoreCp, mpv2.mateIn)
+                    val m1 = if (isWhiteMove) w1 else 100.0 - w1
+                    val m2 = if (isWhiteMove) w2 else 100.0 - w2
+                    (m1 - m2).coerceAtLeast(0.0)
+                } else {
+                    0.0
+                }
+            } else {
+                0.0
+            }
 
             val quality = classifyPly(
                 isBookMove = isBookMove,
@@ -552,19 +831,20 @@ object GameReviewAnalyzer {
             prevEval = afterEval
             prevQuality = quality
 
-            if ((idx + 1) % 2 == 0 || idx == 0 || idx == total - 1) {
+            if ((idx + 1) % 2 == 0 || idx == validResumeCount || idx == total - 1) {
                 val donePlies = idx + 1
+                val sessionDone = (donePlies - validResumeCount).coerceAtLeast(1)
                 val remainingPlies = (total - donePlies).coerceAtLeast(0)
                 val elapsedMs = (System.nanoTime() - analysisStartNanos) / 1_000_000L
                 val etaSec = if (remainingPlies == 0) 0 else {
-                    val avgPerEvalMs = (elapsedMs / (donePlies + 1L)).coerceAtLeast(50L)
+                    val avgPerEvalMs = (elapsedMs / (sessionDone + 1L)).coerceAtLeast(30L)
                     ((avgPerEvalMs * remainingPlies + 999L) / 1000L).toInt()
                 }
                 baseState = buildSummarySnapshot(
                     base = baseState.copy(
                         analysisSources = sources.toSet(),
-                        minAnalysisDepth = depths.minOrNull(),
-                        maxAnalysisDepth = depths.maxOrNull(),
+                        minAnalysisDepth = minDepth,
+                        maxAnalysisDepth = maxDepth,
                         estimatedRemainingSec = etaSec
                     ),
                     reviewed = reviewed.toList(),
@@ -577,8 +857,8 @@ object GameReviewAnalyzer {
         val finalState = buildSummarySnapshot(
             base = baseState.copy(
                 analysisSources = sources.toSet(),
-                minAnalysisDepth = depths.minOrNull(),
-                maxAnalysisDepth = depths.maxOrNull(),
+                minAnalysisDepth = minDepth,
+                maxAnalysisDepth = maxDepth,
                 estimatedRemainingSec = null
             ),
             reviewed = reviewed.toList(),
@@ -603,7 +883,9 @@ object GameReviewAnalyzer {
         attemptedMove: ChessMove,
         variant: ChessVariant,
         coordinator: MultiEngineCoordinator,
-        preset: GameReviewSpeedPreset = GameReviewSpeedPreset.BALANCED
+        preset: GameReviewSpeedPreset = GameReviewSpeedPreset.BALANCED,
+        threads: Int = defaultReviewThreads(),
+        hashMb: Int = 64
     ): RetryFeedback = withContext(Dispatchers.Default) {
         val posBefore = ChessBoardEngine.fromFen(reviewedMove.fenBefore, variant)
         val san = ChessBoardEngine.moveToSan(posBefore, attemptedMove)
@@ -624,7 +906,14 @@ object GameReviewAnalyzer {
         }
 
         val posAfter = ChessBoardEngine.applyMoveUnchecked(posBefore, attemptedMove)
-        val evalAfter = evaluateReviewPosition(posAfter, coordinator, preset = preset)
+        val evalAfter = evaluateReviewPosition(
+            posAfter,
+            coordinator,
+            preset = preset,
+            threads = threads,
+            hashMb = hashMb,
+            multiPvOverride = 1
+        )
         val winAfterWhite = winProbabilityWhite(evalAfter.scoreCpWhite, evalAfter.mateIn)
         val isWhite = reviewedMove.mover == PieceColor.WHITE
         val winBeforeMover = if (isWhite) reviewedMove.winPctBeforeWhite else 100.0 - reviewedMove.winPctBeforeWhite

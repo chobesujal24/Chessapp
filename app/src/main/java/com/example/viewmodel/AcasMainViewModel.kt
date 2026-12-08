@@ -36,6 +36,7 @@ import com.example.chess.GameReviewAnalyzer
 import com.example.chess.GameReviewSpeedPreset
 import com.example.chess.GameReviewSubMode
 import com.example.chess.GameReviewUiState
+import com.example.chess.ReviewedMove
 import com.example.chess.GameStatus
 import com.example.chess.GameTermination
 import com.example.chess.MaiaMoveCandidate
@@ -715,6 +716,31 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { prefsStore.setGameReviewSpeedPreset(preset) }
         startGameReview(game, flipForBlack = lastReviewedFlip, preset = preset)
     }
+
+    fun resumeCurrentGameReview() {
+        val game = lastReviewedGame ?: return
+        val current = _gameReviewState.value
+        if (current.isAnalyzing) return
+        if (current.reviewedMoves.isNotEmpty() && current.reviewedMoves.size < game.plies.size) {
+            startGameReview(
+                game = game,
+                flipForBlack = current.boardFlipped,
+                preset = current.speedPreset,
+                resumeFrom = current.reviewedMoves,
+                initialSources = current.analysisSources,
+                initialMinDepth = current.minAnalysisDepth,
+                initialMaxDepth = current.maxAnalysisDepth
+            )
+        } else {
+            startGameReview(game, flipForBlack = current.boardFlipped, preset = current.speedPreset)
+        }
+    }
+
+    private fun reviewThreads(): Int =
+        GameReviewAnalyzer.reviewThreadsFor(settings.value.engineBudget.stockfishThreads)
+
+    private fun reviewHashMb(): Int =
+        GameReviewAnalyzer.reviewHashMbFor(settings.value.engineBudget.stockfishHashMb)
 
     fun setEvalBarSource(source: EvalBarSource) {
         viewModelScope.launch { prefsStore.setEvalBarSource(source) }
@@ -4408,24 +4434,57 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     fun startGameReview(
         game: ParsedPgnGame,
         flipForBlack: Boolean = false,
-        preset: GameReviewSpeedPreset = settings.value.gameReviewSpeedPreset
+        preset: GameReviewSpeedPreset = settings.value.gameReviewSpeedPreset,
+        resumeFrom: List<ReviewedMove> = emptyList(),
+        initialSources: Set<String> = emptySet(),
+        initialMinDepth: Int? = null,
+        initialMaxDepth: Int? = null
     ) {
         requestNotificationPermission()
         gameReviewJob?.cancel()
-        clearCoachConversation()
+        // Pause competing engine searches so Stockfish keeps a dedicated hot transposition table
+        // and does not stall reconfiguring Threads/Hash between plies.
+        studioEvalJob?.cancel()
+        studioBarJob?.cancel()
+        studioThreatJob?.cancel()
+        studioBotJob?.cancel()
+        liveEvalJob?.cancel()
+        liveBarJob?.cancel()
+        puzzleEvalJob?.cancel()
+        eloEyeJob?.cancel()
+        reviewVariationEvalJob?.cancel()
+        if (resumeFrom.isEmpty()) clearCoachConversation()
         lastReviewedGame = game
         lastReviewedFlip = flipForBlack
+        val threads = reviewThreads()
+        val hashMb = reviewHashMb()
         val sessionId = System.nanoTime()
-        _gameReviewState.value = GameReviewUiState(
-            sessionId = sessionId, isActive = true, isAnalyzing = true,
-            speedPreset = preset,
-            estimatedRemainingSec = ((game.plies.size.toLong() + 1L) * preset.moveTimeMs.toLong() / 1000L).toInt().takeIf { game.plies.isNotEmpty() },
-            totalPlies = game.plies.size,
-            positions = game.positions, boardFlipped = flipForBlack, selectedTabIndex = 1,
-            whiteName = game.whiteName, blackName = game.blackName, whiteElo = game.whiteElo,
-            blackElo = game.blackElo, result = game.result, variant = game.variant,
-            sourceWhiteAccuracy = game.sourceWhiteAccuracy, sourceBlackAccuracy = game.sourceBlackAccuracy
-        )
+        val remainingPlies = (game.plies.size - resumeFrom.size).coerceAtLeast(0)
+        val initialEta = GameReviewAnalyzer.estimateInitialEtaSec(remainingPlies, preset)
+        _gameReviewState.update { prev ->
+            if (resumeFrom.isNotEmpty() && prev.isActive && prev.totalPlies == game.plies.size) {
+                prev.copy(
+                    sessionId = sessionId,
+                    isAnalyzing = true,
+                    analysisCancelled = false,
+                    analysisError = null,
+                    speedPreset = preset,
+                    estimatedRemainingSec = initialEta,
+                    boardFlipped = flipForBlack
+                )
+            } else {
+                GameReviewUiState(
+                    sessionId = sessionId, isActive = true, isAnalyzing = true,
+                    speedPreset = preset,
+                    estimatedRemainingSec = initialEta,
+                    totalPlies = game.plies.size,
+                    positions = game.positions, boardFlipped = flipForBlack, selectedTabIndex = 1,
+                    whiteName = game.whiteName, blackName = game.blackName, whiteElo = game.whiteElo,
+                    blackElo = game.blackElo, result = game.result, variant = game.variant,
+                    sourceWhiteAccuracy = game.sourceWhiteAccuracy, sourceBlackAccuracy = game.sourceBlackAccuracy
+                )
+            }
+        }
         gameReviewJob = viewModelScope.launch {
             try {
                 GameReviewAnalyzer.analyzeGame(
@@ -4433,6 +4492,12 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                     coordinator = engineCoordinator,
                     sessionId = sessionId,
                     preset = preset,
+                    threads = threads,
+                    hashMb = hashMb,
+                    resumeFrom = resumeFrom,
+                    initialSources = initialSources,
+                    initialMinDepth = initialMinDepth,
+                    initialMaxDepth = initialMaxDepth,
                     onProgress = { progressState ->
                         _gameReviewState.update { prev ->
                             if (prev.sessionId != sessionId || !prev.isActive || prev.analysisCancelled) return@update prev
@@ -4712,7 +4777,15 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         reviewVariationEvalJob?.cancel()
         val targetFen = pos.toFen()
         reviewVariationEvalJob = viewModelScope.launch {
-            val eval = try { GameReviewAnalyzer.evaluateReviewPosition(pos, engineCoordinator, preset = _gameReviewState.value.speedPreset) }
+            val eval = try {
+                GameReviewAnalyzer.evaluateReviewPosition(
+                    pos,
+                    engineCoordinator,
+                    preset = _gameReviewState.value.speedPreset,
+                    threads = reviewThreads(),
+                    hashMb = reviewHashMb()
+                )
+            }
             catch (e: CancellationException) { throw e }
             catch (e: Exception) {
                 _gameReviewState.update { current ->
@@ -4751,7 +4824,9 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 attemptedMove = candidate,
                 variant = st.variant,
                 coordinator = engineCoordinator,
-                preset = st.speedPreset
+                preset = st.speedPreset,
+                threads = reviewThreads(),
+                hashMb = reviewHashMb()
             ) } catch (e: CancellationException) { throw e } catch (e: Exception) {
                 _statusBanner.value = e.message ?: "Retry evaluation failed."
                 return@launch

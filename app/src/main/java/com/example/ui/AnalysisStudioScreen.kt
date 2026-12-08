@@ -487,6 +487,7 @@ fun AnalysisStudioScreen(
                                 onUndoExploreMove = { viewModel.reviewUndoExploreMove() },
                                 onSelectSpeedPreset = { viewModel.setGameReviewSpeedPreset(it) },
                                 onReanalyzeWithPreset = { viewModel.reanalyzeCurrentGameReview(it) },
+                                onResumeReview = { viewModel.resumeCurrentGameReview() },
                                 onPlayFromPosition = { pos ->
                                     viewModel.playFromPosition(
                                         pos = pos,
