@@ -23,9 +23,12 @@
 #include <cmath>
 #include <cstdlib>
 #include <deque>
+#include <exception>
 #include <iostream>
 #include <map>
 #include <memory>
+#include <new>
+#include <stdexcept>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -62,21 +65,42 @@ Thread::Thread(Search::SharedState&                    sharedState,
     if (!stdThread.joinable())
     {
         std::cerr << "Failed to create search thread\n";
-        std::exit(EXIT_FAILURE);
+        throw std::runtime_error("Failed to create search thread");
     }
 
     wait_for_search_finished();
 
-    run_custom_job([this, &binder, &sharedState, &sm, n]() {
-        // Use the binder to [maybe] bind the threads to a NUMA node before doing
-        // the Worker allocation. Ideally we would also allocate the SearchManager
-        // here, but that's minor.
-        this->numaAccessToken = binder();
-        this->worker          = make_unique_large_page<Search::Worker>(
-          sharedState, std::move(sm), n, idxInNuma, totalNuma, this->numaAccessToken);
+    std::exception_ptr initError;
+    run_custom_job([this, &binder, &sharedState, &sm, n, &initError]() {
+        try
+        {
+            // Use the binder to [maybe] bind the threads to a NUMA node before doing
+            // the Worker allocation. Ideally we would also allocate the SearchManager
+            // here, but that's minor.
+            this->numaAccessToken = binder();
+            this->worker          = make_unique_large_page<Search::Worker>(
+              sharedState, std::move(sm), n, idxInNuma, totalNuma, this->numaAccessToken);
+        }
+        catch (...)
+        {
+            initError = std::current_exception();
+        }
     });
 
     wait_for_search_finished();
+
+    if (initError)
+    {
+        {
+            std::lock_guard<std::mutex> lk(mutex);
+            exit      = true;
+            searching = true;
+        }
+        cv.notify_one();
+        if (stdThread.joinable())
+            stdThread.join();
+        std::rethrow_exception(initError);
+    }
 }
 
 
@@ -85,6 +109,9 @@ Thread::Thread(Search::SharedState&                    sharedState,
 Thread::~Thread() {
 
     assert(!searching);
+
+    if (!stdThread.joinable())
+        return;
 
     exit = true;
     start_searching();
@@ -210,8 +237,30 @@ void ThreadPool::set(const NumaConfig&                           numaConfig,
         {
             NumaIndex numaIndex = pair.first;
             u64       count     = pair.second;
-            auto      f         = [&]() {
-                sharedState.sharedHistories.try_emplace(numaIndex, next_power_of_two(count));
+            usize     buckets   = next_power_of_two(count);
+#if defined(__ANDROID__)
+            // PawnHistory allocates buckets * 16 MiB as a single contiguous block
+            // (128 MiB at 5-8 threads). Cap on Android to avoid OOM/LMKD kills
+            // alongside Chromium WebView(s), and step down to 1 bucket if allocation fails.
+    #if defined(IS_64BIT)
+            constexpr usize kMaxAndroidHistoryBuckets = 2;
+    #else
+            constexpr usize kMaxAndroidHistoryBuckets = 1;
+    #endif
+            if (buckets > kMaxAndroidHistoryBuckets)
+                buckets = kMaxAndroidHistoryBuckets;
+#endif
+            auto f = [&]() {
+                try
+                {
+                    sharedState.sharedHistories.try_emplace(numaIndex, buckets);
+                }
+                catch (const std::bad_alloc&)
+                {
+                    if (buckets <= 1)
+                        throw;
+                    sharedState.sharedHistories.try_emplace(numaIndex, usize(1));
+                }
             };
             if (doBindThreads)
                 numaConfig.execute_on_numa_node(numaIndex, f);

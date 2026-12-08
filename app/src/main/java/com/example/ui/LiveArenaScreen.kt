@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.net.Uri
+import android.net.http.SslError
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -15,7 +16,9 @@ import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -256,6 +259,8 @@ fun LiveArenaScreen(
     val liteShieldAtomic = remember { AtomicBoolean(false) }
     var showLiveEvalBar by remember { mutableStateOf(true) }
     var lastLoadedUrl by remember { mutableStateOf("") }
+    var loadTrigger by remember { mutableIntStateOf(0) }
+    var pageLoadError by remember { mutableStateOf<String?>(null) }
     var pageLoaded by remember { mutableStateOf(false) }
     var pageProgress by remember { mutableIntStateOf(0) }
     var pillOffsetX by remember { mutableFloatStateOf(16f) }
@@ -317,11 +322,14 @@ fun LiveArenaScreen(
             override fun onTrimMemory(level: Int) {
                 if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
                     mainHandler.post {
-                        val wv = webViewRef ?: return@post
-                        if (wv !in destroyedWebViews) {
+                        val wv = webViewRef
+                        if (wv != null && wv !in destroyedWebViews) {
                             runCatching { wv.clearCache(false) }
                         }
                     }
+                }
+                if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
+                    viewModel.onLowMemoryPressure()
                 }
             }
 
@@ -330,11 +338,12 @@ fun LiveArenaScreen(
             @Deprecated("Deprecated in Java")
             override fun onLowMemory() {
                 mainHandler.post {
-                    val wv = webViewRef ?: return@post
-                    if (wv !in destroyedWebViews) {
+                    val wv = webViewRef
+                    if (wv != null && wv !in destroyedWebViews) {
                         runCatching { wv.clearCache(false) }
                     }
                 }
+                viewModel.onLowMemoryPressure()
             }
         }
         context.applicationContext.registerComponentCallbacks(memCallback)
@@ -435,7 +444,7 @@ fun LiveArenaScreen(
     }
 
     // Single source of truth for URL loading when connected
-    LaunchedEffect(isLiveSessionConnected, webViewRef, live.currentUrl, rendererCrashed) {
+    LaunchedEffect(isLiveSessionConnected, webViewRef, live.currentUrl, rendererCrashed, loadTrigger) {
         if (!isLiveSessionConnected || rendererCrashed) return@LaunchedEffect
         val wv = webViewRef ?: return@LaunchedEffect
         if (live.currentUrl != lastLoadedUrl) {
@@ -444,6 +453,7 @@ fun LiveArenaScreen(
             }
             lastLoadedUrl = live.currentUrl
             pageLoaded = false
+            pageLoadError = null
             runCatching { wv.loadUrl(live.currentUrl) }
         }
     }
@@ -527,6 +537,8 @@ fun LiveArenaScreen(
                                 onClick = {
                                     lastLoadedUrl = ""
                                     pageLoaded = false
+                                    pageLoadError = null
+                                    loadTrigger++
                                     if (rendererCrashed) {
                                         rendererCrashed = false
                                         webViewGeneration++
@@ -922,6 +934,10 @@ fun LiveArenaScreen(
                                 .testTag("live_arena_webview"),
                             factory = { ctx ->
                                 WebView(ctx).apply {
+                                    layoutParams = ViewGroup.LayoutParams(
+                                        ViewGroup.LayoutParams.MATCH_PARENT,
+                                        ViewGroup.LayoutParams.MATCH_PARENT
+                                    )
                                     setBackgroundColor(webViewBgArgb)
                                     // Keep renderer IMPORTANT while visible, but waive when covered so LMKD
                                     // targets the background WebView rather than killing the entire app process.
@@ -1053,6 +1069,7 @@ fun LiveArenaScreen(
 
                                         override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                                             super.onPageStarted(view, url, favicon)
+                                            pageLoadError = null
                                             val candidate = url ?: view?.url
                                             if (LiveOriginPolicy.isTrustedBridgeUrl(candidate)) {
                                                 runCatching {
@@ -1099,6 +1116,44 @@ fun LiveArenaScreen(
                                             }
                                         }
 
+                                        override fun onReceivedError(
+                                            view: WebView?,
+                                            request: WebResourceRequest?,
+                                            error: WebResourceError?
+                                        ) {
+                                            super.onReceivedError(view, request, error)
+                                            if (request?.isForMainFrame != true) return
+                                            val desc = error?.description?.toString()?.takeIf { it.isNotBlank() }
+                                            val host = request.url?.host ?: "chess site"
+                                            pageLoadError = desc?.let { "Could not load $host: $it" }
+                                                ?: "Could not load $host. Check your connection and retry."
+                                            pageLoaded = true
+                                        }
+
+                                        override fun onReceivedHttpError(
+                                            view: WebView?,
+                                            request: WebResourceRequest?,
+                                            errorResponse: WebResourceResponse?
+                                        ) {
+                                            super.onReceivedHttpError(view, request, errorResponse)
+                                            if (request?.isForMainFrame != true) return
+                                            val status = errorResponse?.statusCode ?: return
+                                            if (status >= 400) {
+                                                val host = request.url?.host ?: "site"
+                                                pageLoadError = "$host returned HTTP $status. Reload or tap the site tab."
+                                            }
+                                        }
+
+                                        override fun onReceivedSslError(
+                                            view: WebView?,
+                                            handler: SslErrorHandler?,
+                                            error: SslError?
+                                        ) {
+                                            handler?.cancel()
+                                            pageLoadError = "Secure (TLS) connection failed. Check device date/time or network."
+                                            pageLoaded = true
+                                        }
+
                                         override fun onRenderProcessGone(
                                             view: WebView?,
                                             detail: RenderProcessGoneDetail?
@@ -1116,6 +1171,7 @@ fun LiveArenaScreen(
                                             }
                                             if (webViewRef == view) webViewRef = null
                                             pageLoaded = false
+                                            pageLoadError = null
                                             lastLoadedUrl = ""
                                             // Never auto-reload in a loop; show a recovery card instead.
                                             rendererDidCrash = detail?.didCrash() == true
@@ -1146,6 +1202,63 @@ fun LiveArenaScreen(
                                 lastLoadedUrl = ""
                             }
                         )
+                    }
+
+                    val loadErr = pageLoadError
+                    if (loadErr != null && !rendererCrashed) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = cs.errorContainer.copy(alpha = 0.96f),
+                            border = BorderStroke(1.dp, cs.error.copy(alpha = 0.45f)),
+                            shadowElevation = 4.dp,
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                                .testTag("webview_load_error_banner")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            ) {
+                                Text(
+                                    text = loadErr,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = cs.onErrorContainer,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                FilledTonalButton(
+                                    onClick = {
+                                        pageLoadError = null
+                                        pageLoaded = false
+                                        val wv = webViewRef
+                                        if (wv != null && wv !in destroyedWebViews) {
+                                            runCatching { wv.reload() }
+                                        } else {
+                                            lastLoadedUrl = ""
+                                            loadTrigger++
+                                        }
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Text("Reload", style = MaterialTheme.typography.labelSmall)
+                                }
+                                IconButton(
+                                    onClick = { pageLoadError = null },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = "Dismiss error",
+                                        tint = cs.onErrorContainer,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
                     }
 
                     // Draggable Modern M3 Floating Tactical Pill (strictly verified against fresh FEN)

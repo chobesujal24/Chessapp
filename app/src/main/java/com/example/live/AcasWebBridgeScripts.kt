@@ -33,7 +33,7 @@ enum class LiveChessSite(
         id = "lichess",
         displayName = "Lichess.org",
         playUrl = "https://lichess.org/analysis",
-        botPracticeUrl = "https://lichess.org/setup/ai"
+        botPracticeUrl = "https://lichess.org/#ai"
     ),
     PYCHESS(
         id = "pychess",
@@ -114,9 +114,10 @@ object AcasWebBridgeScripts {
           try {
             const host = (location.hostname || '').toLowerCase();
             const isChessCom = host === 'chess.com' || host.endsWith('.chess.com');
+            const isLichess = host === 'lichess.org' || host.endsWith('.lichess.org');
             // A page without a mobile viewport otherwise renders in WebView's ~980px
             // desktop viewport; the portrait board CSS below would never match.
-            if (isChessCom) {
+            if (isChessCom || isLichess) {
               let viewport = document.querySelector('meta[name="viewport"]');
               if (!viewport) {
                 viewport = document.createElement('meta');
@@ -205,9 +206,112 @@ object AcasWebBridgeScripts {
               }
               window.__ACAS_UPDATE_BOARD_FIT__();
             }
+            if (isLichess) {
+              if (!window.__ACAS_UPDATE_LICHESS_FIT__) {
+                let lichessRaf = 0;
+                const syncLichessChessground = () => {
+                  const root = document.documentElement;
+                  const isTransp = !!(root && root.classList && root.classList.contains('transp'));
+                  const wraps = document.querySelectorAll(
+                    '.main-board .cg-wrap, .analyse__board .cg-wrap, .round__app__board .cg-wrap, .puzzle__board .cg-wrap'
+                  );
+                  let needsResizeEvent = false;
+                  for (let i = 0; i < wraps.length; i++) {
+                    const wrap = wraps[i];
+                    const wr = wrap.getBoundingClientRect ? wrap.getBoundingClientRect() : null;
+                    const container = wrap.querySelector('cg-container');
+                    if (container && wr && wr.width > 80) {
+                      const cr = container.getBoundingClientRect ? container.getBoundingClientRect() : null;
+                      const badStyle = container.style && (container.style.width === '0px' || container.style.height === '0px');
+                      const badRect = !cr || !isFinite(cr.width) || !isFinite(cr.height) || cr.width < 40 || cr.height < 40;
+                      if (badStyle || badRect) {
+                        if (container.style) {
+                          container.style.removeProperty('width');
+                          container.style.removeProperty('height');
+                        }
+                        needsResizeEvent = true;
+                      }
+                    }
+                    const cgBoard = wrap.querySelector('cg-board');
+                    if (cgBoard && wrap.classList && typeof window.getComputedStyle === 'function') {
+                      const in2d = !!(wrap.closest && wrap.closest('.is2d'));
+                      if (in2d && !isTransp) {
+                        const beforeStyle = window.getComputedStyle(cgBoard, '::before');
+                        const bgImg = beforeStyle ? beforeStyle.backgroundImage : '';
+                        wrap.classList.toggle('acas-lichess-fallback-board', !bgImg || bgImg === 'none');
+                      } else {
+                        wrap.classList.remove('acas-lichess-fallback-board');
+                      }
+                    }
+                  }
+                  if (needsResizeEvent) {
+                    try { window.dispatchEvent(new Event('resize')); } catch (e) {}
+                    try { if (document.body) document.body.dispatchEvent(new Event('chessground.resize')); } catch (e) {}
+                  }
+                };
+                const updateLichessFit = () => {
+                  const root = document.documentElement;
+                  if (!root) return;
+                  const innerW = window.innerWidth || 0;
+                  const clientW = root.clientWidth || innerW;
+                  const width = Math.floor(Math.min(innerW > 0 ? innerW : clientW, clientW > 0 ? clientW : innerW));
+                  const height = Math.floor(window.innerHeight || root.clientHeight || 0);
+                  // Lichess mq-is-col1 requires (orientation: portrait); when app chrome / HUD / IME
+                  // makes innerHeight <= innerWidth or < 440px on narrow phones, Lichess falls into
+                  // col2 (calc(100vw - 270px) -> 90-120px wide) or shrinks ---main-max-width toward 0.
+                  const fit = width > 0 && width <= 800 && height > 0 && (height <= width || height < 440);
+                  root.classList.toggle('acas-lichess-board-fit', fit);
+                  if (fit) {
+                    const boardSize = Math.max(
+                      200,
+                      Math.min(width, height > 280 ? Math.max(height - 56, Math.min(width, 320)) : width)
+                    );
+                    root.style.setProperty('--acas-lichess-viewport-width', width + 'px');
+                    root.style.setProperty('--acas-lichess-board-size', boardSize + 'px');
+                  } else {
+                    root.style.removeProperty('--acas-lichess-viewport-width');
+                    root.style.removeProperty('--acas-lichess-board-size');
+                  }
+                  syncLichessChessground();
+                  if (typeof window.__ACAS_SYNC_OVERLAY__ === 'function') {
+                    window.__ACAS_SYNC_OVERLAY__();
+                  }
+                };
+                const scheduleLichessFit = () => {
+                  if (lichessRaf) return;
+                  if (typeof window.requestAnimationFrame === 'function') {
+                    lichessRaf = window.requestAnimationFrame(() => {
+                      lichessRaf = 0;
+                      updateLichessFit();
+                    });
+                  } else {
+                    updateLichessFit();
+                  }
+                };
+                window.__ACAS_LICHESS_FIT__ = true;
+                window.__ACAS_UPDATE_LICHESS_FIT__ = updateLichessFit;
+                window.addEventListener('resize', scheduleLichessFit, { passive: true });
+                if (window.visualViewport) {
+                  window.visualViewport.addEventListener('resize', scheduleLichessFit, { passive: true });
+                }
+                if (document.readyState === 'loading') {
+                  document.addEventListener('DOMContentLoaded', () => {
+                    updateLichessFit();
+                    setTimeout(syncLichessChessground, 350);
+                    setTimeout(syncLichessChessground, 1200);
+                  }, { once: true });
+                } else {
+                  setTimeout(syncLichessChessground, 350);
+                  setTimeout(syncLichessChessground, 1200);
+                }
+              }
+              window.__ACAS_UPDATE_LICHESS_FIT__();
+            }
             if (!document.getElementById('acas-lite-css')) {
               const st = document.createElement('style');
               st.id = 'acas-lite-css';
+              const cspNonce = document.body && document.body.getAttribute ? document.body.getAttribute('data-nonce') : null;
+              if (cspNonce) st.setAttribute('nonce', cspNonce);
               let css = 'iframe[src*="doubleclick"], iframe[src*="googlesyndication"], [class*="sidebar-ad"], .ad-banner-container { display: none !important; }';
               if (isChessCom) {
                 css += `
@@ -364,6 +468,76 @@ object AcasWebBridgeScripts {
                     }
                 `;
               }
+              if (isLichess) {
+                css += `
+                    html.acas-lichess-board-fit, html.acas-lichess-board-fit body {
+                      width: var(--acas-lichess-viewport-width) !important;
+                      max-width: var(--acas-lichess-viewport-width) !important;
+                      overflow-x: hidden !important;
+                      overflow-y: auto !important;
+                    }
+                    html.acas-lichess-board-fit #main-wrap {
+                      ---main-max-width: var(--acas-lichess-board-size) !important;
+                      grid-template-columns: 0px 1fr minmax(0, var(--acas-lichess-board-size)) 1fr 0px !important;
+                      width: var(--acas-lichess-viewport-width) !important;
+                      max-width: var(--acas-lichess-viewport-width) !important;
+                    }
+                    html.acas-lichess-board-fit main.analyse,
+                    html.acas-lichess-board-fit main.round,
+                    html.acas-lichess-board-fit main.puzzle,
+                    html.acas-lichess-board-fit main.study,
+                    html.acas-lichess-board-fit main.board-editor,
+                    html.acas-lichess-board-fit .round__app {
+                      grid-template-columns: var(--acas-lichess-board-size) !important;
+                      width: var(--acas-lichess-board-size) !important;
+                      max-width: 100% !important;
+                    }
+                    html.acas-lichess-board-fit main.analyse {
+                      grid-template-areas: 'board' 'controls' 'kb-move' 'tools' 'side' 'under' !important;
+                      grid-template-rows: auto !important;
+                    }
+                    html.acas-lichess-board-fit main.round {
+                      grid-template-areas: 'board' 'side' 'under' !important;
+                      grid-template-rows: auto !important;
+                    }
+                    html.acas-lichess-board-fit .round__app {
+                      grid-template-rows: auto 30px 20px auto auto 20px 30px auto auto auto auto 0 !important;
+                      grid-template-areas: 'pocket-top' 'user-top' 'mat-top' 'board' 'expi-bot' 'mat-bot' 'user-bot' 'pocket-bot' 'controls' 'moves' 'voice' 'kb-move' !important;
+                    }
+                    html.acas-lichess-board-fit .round__app .rclock-top {
+                      grid-area: 2 / 1 / 4 / 2 !important;
+                    }
+                    html.acas-lichess-board-fit .round__app .rclock-bottom {
+                      grid-area: 6 / 1 / 8 / 2 !important;
+                    }
+                    html.acas-lichess-board-fit main.puzzle {
+                      grid-template-areas: 'board' 'controls' 'tools' 'side' 'under' !important;
+                      grid-template-rows: auto !important;
+                    }
+                    html.acas-lichess-board-fit .main-board {
+                      width: var(--acas-lichess-board-size) !important;
+                      height: var(--acas-lichess-board-size) !important;
+                      min-width: var(--acas-lichess-board-size) !important;
+                      min-height: var(--acas-lichess-board-size) !important;
+                      padding-bottom: 0 !important;
+                      aspect-ratio: 1 / 1 !important;
+                      position: relative !important;
+                      display: block !important;
+                    }
+                    html.acas-lichess-board-fit .main-board > .cg-wrap {
+                      position: relative !important;
+                      width: 100% !important;
+                      height: 100% !important;
+                      min-height: var(--acas-lichess-board-size) !important;
+                      display: block !important;
+                    }
+                    .is2d .main-board > .cg-wrap.acas-lichess-fallback-board {
+                      background-color: #b58863 !important;
+                      background-image: repeating-conic-gradient(#f0d9b5 0% 25%, #b58863 0% 50%) !important;
+                      background-size: 25% 25% !important;
+                    }
+                `;
+              }
               st.textContent = css;
               (document.head || document.documentElement).appendChild(st);
             }
@@ -469,11 +643,14 @@ object AcasWebBridgeScripts {
               '.board-layout-chessboard chess-board',
               '#board-play-computer',
               '#board-single',
+              '.main-board cg-board',
+              '.analyse__board cg-board',
+              '.round__app__board cg-board',
+              '.puzzle__board cg-board',
               'cg-board',
               '.cg-board',
               '.cg-wrap cg-board',
               '.cg-wrap .cg-board',
-              '.main-board cg-board',
               '.cm-chessboard',
               '.ct-board-squares',
               '.ct-board',
@@ -482,8 +659,18 @@ object AcasWebBridgeScripts {
               '.game-board cg-board'
             ];
             for (const sel of selectors) {
-              const el = document.querySelector(sel);
-              if (el && el.getBoundingClientRect().width > 120) return el;
+              const list = document.querySelectorAll(sel);
+              let best = null;
+              let bestWidth = 120;
+              for (let i = 0; i < list.length; i++) {
+                const candidate = list[i];
+                const w = candidate.getBoundingClientRect().width;
+                if (w > bestWidth) {
+                  bestWidth = w;
+                  best = candidate;
+                }
+              }
+              if (best) return best;
             }
             // Targeted Shadow DOM check only on known board container hosts (never querySelectorAll('*'))
             const containerHosts = document.querySelectorAll('.board-layout-chessboard, .board-layout-main, main, [id^="board-"]');
@@ -944,7 +1131,7 @@ object AcasWebBridgeScripts {
             }
 
             const moveNodes = document.querySelectorAll(
-              'wc-simple-move-list .main-line-ply, vertical-move-list .node, .move-list .node, l4x kwdb, .tview2 move, .ct-move-list .ct-move'
+              'wc-simple-move-list .main-line-ply, vertical-move-list .node, .move-list .node, r7lV aux8, DV2X aux8, l4x kwdb, .tview2 move, .ct-move-list .ct-move'
             );
             if (moveNodes.length > 0) {
               return (moveNodes.length % 2 === 0) ? 'w' : 'b';
@@ -1462,7 +1649,9 @@ object AcasWebBridgeScripts {
           }
 
           function scanBoard() {
-            const boardEl = (activeBoardEl && document.contains(activeBoardEl)) ? activeBoardEl : findBoardElement();
+            const activeVisible = activeBoardEl && document.contains(activeBoardEl) &&
+              activeBoardEl.getBoundingClientRect().width > 80;
+            const boardEl = activeVisible ? activeBoardEl : findBoardElement();
             if (!boardEl) {
               activeBoardEl = null;
               ensureSvgOverlay(null);
@@ -1528,7 +1717,7 @@ object AcasWebBridgeScripts {
           function extractLiveSanMoves() {
             const out = [];
             const nodes = document.querySelectorAll(
-              'wc-simple-move-list .main-line-ply, vertical-move-list .node, .move-list .node, l4x kwdb, .tview2 move, .ct-move-list .ct-move'
+              'wc-simple-move-list .main-line-ply, vertical-move-list .node, .move-list .node, r7lV aux8, DV2X aux8, l4x kwdb, .tview2 move, .ct-move-list .ct-move'
             );
             for (let i = 0; i < nodes.length; i++) {
               const raw = (nodes[i].textContent || '').trim();

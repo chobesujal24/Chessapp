@@ -73,4 +73,91 @@ class NativeStockfishSafetyTest {
         )
         assertFalse(FenValidation.isSafeForStockfish(crazyhouse))
     }
+
+    @Test
+    fun clampsNativeThreadsAndHashForRuntimeBitness() {
+        assertEquals(4, NativeStockfishClient.clampThreadsForRuntime(8, is64Bit = true))
+        assertEquals(1, NativeStockfishClient.clampThreadsForRuntime(0, is64Bit = true))
+        assertEquals(2, NativeStockfishClient.clampThreadsForRuntime(8, is64Bit = false))
+
+        assertEquals(128, NativeStockfishClient.clampHashMbForRuntime(256, is64Bit = true))
+        assertEquals(8, NativeStockfishClient.clampHashMbForRuntime(2, is64Bit = true))
+        assertEquals(32, NativeStockfishClient.clampHashMbForRuntime(128, is64Bit = false))
+    }
+
+    @Test
+    fun interactiveSessionBudgetAlignsBarMainAndBotWithoutThrashing() {
+        val flagshipFull = EngineProfile(
+            id = StockfishProfiles.FULL_ID,
+            name = StockfishProfiles.FULL_NAME,
+            kind = EngineKind.NATIVE_STOCKFISH_UCI,
+            enabled = true,
+            threads = 8,
+            hashMb = 256
+        )
+        // Live Arena / Studio Bot Play cap to <=2t / <=64 MB on 64-bit to share RAM with WebViews.
+        assertEquals(
+            2 to 64,
+            NativeStockfishClient.interactiveSessionBudget(
+                profiles = listOf(flagshipFull),
+                budgetThreads = 8,
+                budgetHashMb = 256,
+                conserveMemory = true,
+                is64Bit = true
+            )
+        )
+        // Offline Studio Analyze caps to <=4t / <=128 MB on 64-bit.
+        assertEquals(
+            4 to 128,
+            NativeStockfishClient.interactiveSessionBudget(
+                profiles = listOf(flagshipFull),
+                budgetThreads = 8,
+                budgetHashMb = 256,
+                conserveMemory = false,
+                is64Bit = true
+            )
+        )
+        // Low-RAM 32-bit device never defaults upward to 2t/64 MB.
+        assertEquals(
+            1 to 32,
+            NativeStockfishClient.interactiveSessionBudget(
+                profiles = listOf(flagshipFull),
+                budgetThreads = 1,
+                budgetHashMb = 32,
+                conserveMemory = true,
+                is64Bit = false
+            )
+        )
+        // User-lowered custom profile is respected so bar and main search stay aligned.
+        val customLow = flagshipFull.copy(threads = 1, hashMb = 24)
+        assertEquals(
+            1 to 24,
+            NativeStockfishClient.interactiveSessionBudget(
+                profiles = listOf(customLow),
+                budgetThreads = 7,
+                budgetHashMb = 128,
+                conserveMemory = true,
+                is64Bit = true
+            )
+        )
+    }
+
+    @Test
+    fun prefersLiteOnlyMatchesWhenOnlyLiteIsEnabled() {
+        val full = EngineProfile(
+            id = StockfishProfiles.FULL_ID,
+            name = StockfishProfiles.FULL_NAME,
+            kind = EngineKind.NATIVE_STOCKFISH_UCI,
+            enabled = false
+        )
+        val lite = EngineProfile(
+            id = StockfishProfiles.LITE_ID,
+            name = StockfishProfiles.LITE_NAME,
+            kind = EngineKind.NATIVE_STOCKFISH_UCI,
+            enabled = true
+        )
+        assertTrue(NativeStockfishClient.prefersLiteOnly(listOf(full, lite)))
+        assertFalse(NativeStockfishClient.prefersLiteOnly(listOf(full.copy(enabled = true), lite)))
+        assertFalse(NativeStockfishClient.prefersLiteOnly(listOf(full, lite.copy(enabled = false))))
+    }
 }

@@ -3,6 +3,7 @@ package com.example.maia
 import android.annotation.SuppressLint
 import android.content.Context
 import android.net.Uri
+import android.os.Build
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -24,6 +25,11 @@ object MaiaWebView {
 
     @SuppressLint("SetJavaScriptEnabled")
     fun create(context: Context, onRendererGone: () -> Unit = {}, onPageLoaded: (WebView) -> Unit = {}): WebView = WebView(context).apply {
+        // Keep the offscreen/local ONNX WebView renderer waivable when hidden so Android LMKD
+        // reclaims this renderer under memory pressure instead of killing the host app process.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_BOUND, true)
+        }
         // Keep our trusted, locally served pages in their own persistent profile.
         // Only opt this exact origin into WebView's relaxed isolation on versions
         // that explicitly support it; never allowlist arbitrary browsing content.
@@ -44,8 +50,8 @@ object MaiaWebView {
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
                 // A dead renderer cannot be reused. Detach and destroy every affected
                 // WebView or Android may terminate the app after an OOM/crash.
-                (view.parent as? ViewGroup)?.removeView(view)
-                view.destroy()
+                runCatching { (view.parent as? ViewGroup)?.removeView(view) }
+                runCatching { view.destroy() }
                 onRendererGone()
                 return true
             }

@@ -47,6 +47,11 @@ class MultiEngineCoordinator(
         nativeStockfishClient.close()
     }
 
+    /** Releases the in-process native Stockfish session under system memory pressure; lazily restarts on next search. */
+    fun releaseNativeEngine() {
+        nativeStockfishClient.close()
+    }
+
     val wsConnectionState: UciWsConnectionState
         get() = uciWsClient.connectionState
 

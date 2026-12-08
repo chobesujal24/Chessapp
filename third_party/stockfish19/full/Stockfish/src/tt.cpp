@@ -23,6 +23,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <new>
 #include <numeric>
 #include <vector>
 
@@ -205,7 +206,7 @@ void TranspositionTable::resize(usize mbSize, ThreadPool& threads) {
     if (!table)
     {
         std::cerr << "Failed to allocate " << mbSize << "MB for transposition table." << std::endl;
-        exit(EXIT_FAILURE);
+        throw std::bad_alloc();
     }
 
     clear(threads);

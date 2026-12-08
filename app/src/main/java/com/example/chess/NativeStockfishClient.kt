@@ -1,6 +1,7 @@
 package com.example.chess
 
 import android.content.Context
+import android.os.Process
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.channels.trySendBlocking
 import kotlinx.coroutines.flow.Flow
@@ -43,6 +44,61 @@ internal class NativeStockfishClient(private val context: Context?) {
             private set
         private const val FULL_NETWORK = "nn-1a298aa575a0.nnue"
         private const val FULL_NETWORK_SIZE = 98511183L
+
+        // Stockfish 19 allocates per-thread Workers (~4.5 MiB + pthread stack) and SharedHistories
+        // on top of the 98.5 MB NNUE + TT while Chromium WebView(s) share the same app process.
+        internal const val MAX_THREADS_64BIT = 4
+        internal const val MAX_THREADS_32BIT = 2
+        internal const val MAX_LIVE_OR_BOT_THREADS = 2
+        internal const val MAX_HASH_MB_64BIT = 128
+        internal const val MAX_HASH_MB_32BIT = 32
+        internal const val MAX_LIVE_OR_BOT_HASH_MB = 64
+
+        internal fun is64BitProcess(): Boolean =
+            runCatching { Process.is64Bit() }
+                .getOrElse { System.getProperty("os.arch")?.contains("64") == true }
+
+        internal fun clampThreadsForRuntime(requested: Int, is64Bit: Boolean = is64BitProcess()): Int =
+            requested.coerceIn(1, if (is64Bit) MAX_THREADS_64BIT else MAX_THREADS_32BIT)
+
+        internal fun clampHashMbForRuntime(requested: Int, is64Bit: Boolean = is64BitProcess()): Int =
+            requested.coerceIn(8, if (is64Bit) MAX_HASH_MB_64BIT else MAX_HASH_MB_32BIT)
+
+        /**
+         * Returns a single aligned `(threads, hashMb)` pair shared by the eval bar, main search,
+         * and bot/puzzle searches on the single native UCI executor so alternating calls do not
+         * tear down and reallocate threads, `SharedHistories`, and the transposition table per move.
+         */
+        internal fun interactiveSessionBudget(
+            profiles: List<EngineProfile>,
+            budgetThreads: Int,
+            budgetHashMb: Int,
+            conserveMemory: Boolean,
+            is64Bit: Boolean = is64BitProcess()
+        ): Pair<Int, Int> {
+            val threadCap = clampThreadsForRuntime(
+                if (conserveMemory) minOf(budgetThreads, MAX_LIVE_OR_BOT_THREADS) else budgetThreads,
+                is64Bit
+            )
+            val hashCap = clampHashMbForRuntime(
+                if (conserveMemory) minOf(budgetHashMb, MAX_LIVE_OR_BOT_HASH_MB) else budgetHashMb,
+                is64Bit
+            )
+            val activeFull = profiles.firstOrNull {
+                it.enabled && it.kind == EngineKind.NATIVE_STOCKFISH_UCI && !StockfishProfiles.isLite(it)
+            }
+            val activeNative = activeFull ?: profiles.firstOrNull {
+                it.enabled && it.kind == EngineKind.NATIVE_STOCKFISH_UCI
+            }
+            val threads = (activeNative?.threads ?: threadCap).coerceIn(1, threadCap)
+            val hashMb = (activeNative?.hashMb ?: hashCap).coerceIn(8, hashCap)
+            return threads to hashMb
+        }
+
+        internal fun prefersLiteOnly(profiles: List<EngineProfile>): Boolean {
+            val nativeEnabled = profiles.filter { it.enabled && it.kind == EngineKind.NATIVE_STOCKFISH_UCI }
+            return nativeEnabled.isNotEmpty() && nativeEnabled.all { StockfishProfiles.isLite(it) }
+        }
         private const val FULL_HASH = "1a298aa575a085434d29027978dc36867fe9c5bcea9376654b7a8eba1e52dfc2"
 
         private fun recordError(detail: String, cause: Throwable? = null) {
@@ -197,8 +253,8 @@ internal class NativeStockfishClient(private val context: Context?) {
                 }
                 if (cancelled.get()) return@execute
                 val engine = current
-                val threads = profile.threads.coerceIn(1, 16)
-                val hashMb = profile.hashMb.coerceIn(8, 512)
+                val threads = clampThreadsForRuntime(profile.threads)
+                val hashMb = clampHashMbForRuntime(profile.hashMb)
                 val multiPv = minOf(profile.multiPv.coerceIn(1, 5), legal.size).coerceAtLeast(1)
                 val skill = profile.skillLevel.coerceIn(0, 20)
                 val limitStrength = profile.limitStrength
