@@ -143,7 +143,9 @@ object AcasWebBridgeScripts {
                   ensureBodyObserver();
                   const innerW = window.innerWidth || 0;
                   const clientW = root.clientWidth || innerW;
-                  const width = Math.floor(Math.min(innerW > 0 ? innerW : clientW, clientW > 0 ? clientW : innerW));
+                  // Before the mobile viewport settles, root.clientWidth can reflect the
+                  // body's default margins; using it leaves the board permanently undersized.
+                  const width = Math.floor(innerW > 0 ? innerW : clientW);
                   const height = Math.floor(window.innerHeight || root.clientHeight || 0);
                   const fit = width > 0 && width <= 760 && height > width;
                   root.classList.toggle('acas-portrait-board-fit', fit);
@@ -254,7 +256,9 @@ object AcasWebBridgeScripts {
                   if (!root) return;
                   const innerW = window.innerWidth || 0;
                   const clientW = root.clientWidth || innerW;
-                  const width = Math.floor(Math.min(innerW > 0 ? innerW : clientW, clientW > 0 ? clientW : innerW));
+                  // Before the mobile viewport settles, root.clientWidth can reflect the
+                  // body's default margins; using it leaves the board permanently undersized.
+                  const width = Math.floor(innerW > 0 ? innerW : clientW);
                   const height = Math.floor(window.innerHeight || root.clientHeight || 0);
                   // Lichess mq-is-col1 requires (orientation: portrait); when app chrome / HUD / IME
                   // makes innerHeight <= innerWidth or < 440px on narrow phones, Lichess falls into
@@ -344,6 +348,8 @@ object AcasWebBridgeScripts {
                       --gutterBoardToNav: 0px !important;
                       padding-left: 0 !important;
                       padding-right: 0 !important;
+                      margin-left: 0 !important;
+                      margin-right: 0 !important;
                     }
                     html.acas-portrait-board-fit body:not(.with-visible-evaluation) {
                       --evalWidth: 0px !important;

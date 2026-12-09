@@ -71,6 +71,8 @@ class LiveBoardViewportTest {
         val data = inspectPage("www.chess.com")
         assertTrue(data.toString(), data.getInt("viewport") <= 400)
         assertTrue(data.toString(), data.getDouble("board") >= data.getDouble("viewport") - 2)
+        assertTrue(data.toString(), data.getDouble("boardLeft") >= -1.0)
+        assertTrue(data.toString(), data.getDouble("boardRight") <= data.getDouble("viewport") + 1.0)
         assertEquals(data.getDouble("board"), data.getDouble("boardHeight"), 1.0)
         assertEquals("CHESS-BOARD", data.getString("hit"))
         assertTrue(data.getString("meta").contains("width=device-width"))
