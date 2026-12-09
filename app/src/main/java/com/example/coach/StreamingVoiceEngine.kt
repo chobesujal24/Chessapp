@@ -30,6 +30,9 @@ class StreamingVoiceEngine(context: Context) {
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private var focusRequest: AudioFocusRequest? = null
     private var tts: TextToSpeech? = null
+    // Written from the TextToSpeech init callback, read from playback call sites possibly on
+    // other threads; without @Volatile a reader may never observe the successful init.
+    @Volatile
     private var isReady = false
     private var sherpaPackFileName: String? = null
     private var sherpaPackPath: String? = null

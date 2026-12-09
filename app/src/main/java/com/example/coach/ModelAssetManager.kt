@@ -16,6 +16,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -257,7 +258,7 @@ class ModelAssetManager(
                 throw ce
             } catch (e: Exception) {
                 partFile.delete()
-                if (!currentCoroutineContext()[Job]!!.isActive) {
+                if (!currentCoroutineContext().isActive) {
                     updateState(modelId) { it.copy(isDownloading = false, errorMessage = "Download cancelled") }
                     return@launch
                 }
@@ -434,7 +435,7 @@ class ModelAssetManager(
                 throw ce
             } catch (e: Exception) {
                 partFile.delete()
-                if (!currentCoroutineContext()[Job]!!.isActive) {
+                if (!currentCoroutineContext().isActive) {
                     _customDownloadState.value = null
                     return@launch
                 }

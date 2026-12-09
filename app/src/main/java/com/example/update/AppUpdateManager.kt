@@ -23,6 +23,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import okhttp3.Call
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -405,7 +406,7 @@ class AppUpdateManager(
                 throw ce
             } catch (e: Exception) {
                 tmpDir.deleteRecursively()
-                if (!currentCoroutineContext()[Job]!!.isActive) {
+                if (!currentCoroutineContext().isActive) {
                     _state.update { it.copy(status = AppUpdateState.Idle, isDownloading = false, downloadProgress = 0f) }
                     return@launch
                 }
@@ -447,11 +448,7 @@ class AppUpdateManager(
                     throw IllegalStateException("APK SHA-256 verification failed! Update aborted for safety.")
                 }
                 currentCoroutineContext().ensureActive()
-                if (apkFile.exists()) apkFile.delete()
-                if (!partFile.renameTo(apkFile)) {
-                    partFile.copyTo(apkFile, overwrite = true)
-                    partFile.delete()
-                }
+                promoteDownloadedApk(partFile, apkFile)
                 _state.update {
                     it.copy(
                         status = AppUpdateState.ReadyToInstall(apkFile, manifest.appVersionName, manifest.appVersionCode),
@@ -469,7 +466,7 @@ class AppUpdateManager(
                 throw ce
             } catch (e: Exception) {
                 partFile.delete()
-                if (!currentCoroutineContext()[Job]!!.isActive) {
+                if (!currentCoroutineContext().isActive) {
                     _state.update { it.copy(status = AppUpdateState.Idle, isDownloading = false, downloadProgress = 0f) }
                     return@launch
                 }
@@ -615,4 +612,21 @@ class AppUpdateManager(
             coachPromptsSha256 = obj.optString("coachPromptsSha256", "")
         )
     }
+}
+
+/**
+ * Promotes a verified `.part` download to its final APK path. Falls back from rename to copy
+ * when needed and guarantees no partially copied APK is left behind for the installer to find
+ * if that copy fails; the `.part` file is left for the caller's cancellation/error cleanup.
+ */
+internal fun promoteDownloadedApk(partFile: File, apkFile: File) {
+    if (apkFile.exists()) apkFile.delete()
+    if (partFile.renameTo(apkFile)) return
+    try {
+        partFile.copyTo(apkFile, overwrite = true)
+    } catch (e: Exception) {
+        apkFile.delete()
+        throw e
+    }
+    partFile.delete()
 }
