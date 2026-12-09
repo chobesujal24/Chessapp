@@ -320,6 +320,16 @@ object FusionBlender {
             opponentThreatSpoken = ""
         )
 
+    /** The same search profile and movetime must be used for both WASM and Maia wait. */
+    fun fusionBaseProfile(profiles: List<EngineProfile>): EngineProfile =
+        profiles.firstOrNull { it.enabled && it.kind == EngineKind.NATIVE_STOCKFISH_UCI }
+            ?: EngineProfile(id = "fusion_wasm", name = FUSION_ALPHA_LABEL,
+                kind = EngineKind.NATIVE_STOCKFISH_UCI, depth = 12)
+
+    fun fusionMoveTime(profile: EngineProfile): Int? =
+        if (profile.searchNodes > 0 && profile.moveTimeMs <= 0) null
+        else profile.moveTimeMs.coerceIn(150, 15_000)
+
     /** Fusion's objective search must not inherit a deliberately weakened bot profile. */
     fun fusionSearchProfile(profile: EngineProfile, options: FusionAlphaOptions, legalMoveCount: Int): EngineProfile {
         if (!profile.enabled || profile.kind != EngineKind.NATIVE_STOCKFISH_UCI) return profile

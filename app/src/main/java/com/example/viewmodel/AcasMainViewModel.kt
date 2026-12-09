@@ -1762,8 +1762,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                     finalEval = eval
                     if (useLiveFusion) {
                         val pending = neuralLiveJob
-                        val native = liveProfiles.firstOrNull { it.enabled && it.kind == EngineKind.NATIVE_STOCKFISH_UCI }
-                        val moveTime = native?.let { if (it.searchNodes > 0 && it.moveTimeMs <= 0) null else it.moveTimeMs.coerceIn(150, 15000) }
+                        val moveTime = FusionBlender.fusionMoveTime(FusionBlender.fusionBaseProfile(liveProfiles))
                         val wait = FusionBlender.maiaWaitAfterSearch(s.fusionAlpha.maiaWaitMs, moveTime,
                             (System.nanoTime() - fusionLiveStartedNanos) / 1_000_000)
                         if (pending?.isActive == true) {
@@ -3065,8 +3064,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                     finalEval = update.evaluation
                     if (useStudioFusion) {
                         val pending = neuralStudioJob
-                        val native = profiles.firstOrNull { it.enabled && it.kind == EngineKind.NATIVE_STOCKFISH_UCI }
-                        val moveTime = native?.let { if (it.searchNodes > 0 && it.moveTimeMs <= 0) null else it.moveTimeMs.coerceIn(150, 15000) }
+                        val moveTime = FusionBlender.fusionMoveTime(FusionBlender.fusionBaseProfile(profiles))
                         val wait = FusionBlender.maiaWaitAfterSearch(s.fusionAlpha.maiaWaitMs, moveTime,
                             (System.nanoTime() - fusionStudioStartedNanos) / 1_000_000)
                         if (pending?.isActive == true) {

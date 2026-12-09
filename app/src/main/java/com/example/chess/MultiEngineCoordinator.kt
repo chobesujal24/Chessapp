@@ -423,7 +423,7 @@ class MultiEngineCoordinator(
             var completed = false
             try {
                 val searchProfile = FusionBlender.fusionSearchProfile(
-                    stockfishProfile ?: EngineProfile(id = "fusion_wasm", name = "Fusion α", kind = EngineKind.NATIVE_STOCKFISH_UCI, depth = 12),
+                    FusionBlender.fusionBaseProfile(profiles),
                     fusionStockfish, legal.size
                 )
                 val client = fusionStockfishClient ?: error("Fusion Stockfish requires an Android context.")
