@@ -740,7 +740,8 @@ val AcasBoardThemes = listOf(
         highlightTo = Color(0x94C9A84C),
         coordLight = Color(0xFF946B49),
         coordDark = Color(0xFFF0D9B5),
-        surfaceStyle = BoardSurfaceStyle.WOOD_GRAIN
+        surfaceStyle = BoardSurfaceStyle.WOOD_GRAIN,
+        finish = BoardFinishPalette(stroke = Color(0x247A5329), sheen = Color(0x36FFF6E2))
     ),
     BoardThemeColors(
         id = "glass_board",
@@ -752,7 +753,8 @@ val AcasBoardThemes = listOf(
         highlightTo = Color(0x945283E8),
         coordLight = Color(0xFF202733),
         coordDark = Color(0xFFB8C6DB),
-        surfaceStyle = BoardSurfaceStyle.GLASS_BEVEL
+        surfaceStyle = BoardSurfaceStyle.GLASS_BEVEL,
+        finish = BoardFinishPalette(stroke = Color(0x59DDEBFF), sheen = Color(0x4DFFFFFF))
     ),
     BoardThemeColors(
         id = "purple_velvet",
@@ -775,7 +777,8 @@ val AcasBoardThemes = listOf(
         highlightTo = Color(0x904C7CE0),
         coordLight = Color(0xFF39404D),
         coordDark = Color(0xFFDFE3EA),
-        surfaceStyle = BoardSurfaceStyle.GLASS_BEVEL
+        surfaceStyle = BoardSurfaceStyle.GLASS_BEVEL,
+        finish = BoardFinishPalette(stroke = Color(0x66FFFFFF), sheen = Color(0x59FFFFFF))
     ),
     BoardThemeColors(
         id = "dark_wood",
@@ -787,7 +790,8 @@ val AcasBoardThemes = listOf(
         highlightTo = Color(0x94B89443),
         coordLight = Color(0xFF5C3C24),
         coordDark = Color(0xFFDDC09C),
-        surfaceStyle = BoardSurfaceStyle.WOOD_GRAIN
+        surfaceStyle = BoardSurfaceStyle.WOOD_GRAIN,
+        finish = BoardFinishPalette(stroke = Color(0x2E43180F), sheen = Color(0x3AFFF2E8))
     ),
     BoardThemeColors(
         id = "newspaper_print",
@@ -799,7 +803,8 @@ val AcasBoardThemes = listOf(
         highlightTo = Color(0x8E5682D9),
         coordLight = Color(0xFF636A75),
         coordDark = Color(0xFFF2F4F8),
-        surfaceStyle = BoardSurfaceStyle.NEWSPRINT
+        surfaceStyle = BoardSurfaceStyle.NEWSPRINT,
+        finish = BoardFinishPalette(stroke = Color(0x2A20201E), sheen = Color(0x30FFFFFF))
     ),
     BoardThemeColors(
         id = "brown_classic",
@@ -811,7 +816,8 @@ val AcasBoardThemes = listOf(
         highlightTo = Color(0x94C4A44C),
         coordLight = Color(0xFF805D42),
         coordDark = Color(0xFFEDD6B0),
-        surfaceStyle = BoardSurfaceStyle.WOOD_GRAIN
+        surfaceStyle = BoardSurfaceStyle.WOOD_GRAIN,
+        finish = BoardFinishPalette(stroke = Color(0x266A4C30), sheen = Color(0x38FFF4E4))
     ),
     BoardThemeColors(
         id = "obsidian_emerald",
