@@ -128,7 +128,12 @@ data class GameReviewUiState(
 
     val currentPosition: ChessPosition
         get() = positions.getOrElse(currentPlyIndex.coerceIn(0, (positions.size - 1).coerceAtLeast(0))) {
-            ChessBoardEngine.initialPosition(variant)
+            // Degenerate-state fallback must be deterministic: a random Chess960 back rank would
+            // make the review board jump between renders.
+            ChessBoardEngine.initialPosition(
+                variant,
+                chess960Index = if (variant == ChessVariant.CHESS960) ChessBoardEngine.CHESS960_STANDARD_INDEX else null
+            )
         }
 
     val isExploringVariation: Boolean
