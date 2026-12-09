@@ -14,6 +14,8 @@ import com.example.chess.BoardTacticalAnalyzer
 import com.example.chess.BookMoveEntry
 import com.example.chess.ConcealTrigger
 import com.example.chess.FusionBlender
+import com.example.chess.FusionAlphaOptions
+import com.example.chess.FusionMoveFeaturesCalc
 import com.example.chess.HangingPieceMarker
 import com.example.chess.HintFilters
 import com.example.chess.LiveMoveFeedback
@@ -39,7 +41,6 @@ import com.example.chess.GameReviewUiState
 import com.example.chess.ReviewedMove
 import com.example.chess.GameStatus
 import com.example.chess.GameTermination
-import com.example.chess.MaiaMoveCandidate
 import com.example.chess.MaiaMoveSampler
 import com.example.chess.MaiaPersonalityConfig
 import com.example.chess.MoveQuality
@@ -704,12 +705,28 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun setFusionMaxCpLoss(cpLoss: Int) {
-        val clamped = cpLoss.coerceIn(10, 300)
+        val clamped = cpLoss.coerceIn(0, 1000)
         viewModelScope.launch {
             prefsStore.setFusionMaxCpLoss(clamped)
             if (isMaiaFusionFor(_studioState.value.position.variant)) {
                 evaluateStudioPosition(speakAlert = false)
             }
+            val live = _liveState.value
+            if (live.boardDetected && isMaiaFusionFor(ChessVariant.STANDARD)) {
+                evaluateLiveFen(live.detectedFen, live.orientationWhite, live.detectedHost, speakAlert = false)
+            }
+        }
+    }
+
+    private var fusionSettingsJob: Job? = null
+
+    fun setFusionAlpha(options: FusionAlphaOptions) {
+        fusionSettingsJob?.cancel()
+        fusionSettingsJob = viewModelScope.launch {
+            prefsStore.setFusionAlpha(options)
+            delay(400)
+            neuralMaiaPredictionCache = null
+            if (isMaiaFusionFor(_studioState.value.position.variant)) evaluateStudioPosition(speakAlert = false)
             val live = _liveState.value
             if (live.boardDetected && isMaiaFusionFor(ChessVariant.STANDARD)) {
                 evaluateLiveFen(live.detectedFen, live.orientationWhite, live.detectedHost, speakAlert = false)
@@ -792,6 +809,15 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             _statusBanner.value = "Neural Maia supports standard chess only."
             return null
         }
+        val fusionMode = isMaiaFusionFor(pos.variant)
+        if (fusionMode && _neuralMaiaSelection.value.isLegacy) {
+            onNeuralMaiaUnavailable("Fusion α requires a Maia 3 model; select Maia 3 in the engine settings.")
+            return null
+        }
+        val fusionOptions = settings.value.fusionAlpha.clamped()
+        val identitySeed = if (fusionMode) {
+            if (fusionOptions.randomSeed > 0) fusionOptions.randomSeed else prefsStore.ensureFusionIdentitySeed()
+        } else 0
         val sourceFen = pos.toFen()
         val predictsCurrent = forceCurrent || isMaiaFusionFor(pos.variant) || neuralMaia.predictsCurrentPosition()
         // Without an engine line (or in primary/current mode) predict the side to move directly.
@@ -816,7 +842,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         val isTargetCurrentBoard = !predictingReply
         // Reuse a verified prediction for this exact analysed position and history.
         neuralMaiaPredictionCache?.let { cached ->
-            if (cached.matches(model, targetFen, frames)) {
+            if (cached.matches(model, targetFen, frames) && (!fusionMode ||
+                (cached.fusionElo == fusionOptions.uciElo && cached.fusionEnemyElo == fusionOptions.enemyElo))) {
                 val updatedPrediction = cached.prediction.copy(predictsCurrent = isTargetCurrentBoard)
                 neuralMaiaPredictionCache = cached.copy(
                     sourceFen = sourceFen,
@@ -830,7 +857,9 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             }
         }
         return try {
-            when (val prediction = neuralMaia.predict(targetFen, frames)) {
+            when (val prediction = neuralMaia.predict(targetFen, frames,
+                selfElo = if (fusionMode) fusionOptions.uciElo else null,
+                enemyElo = if (fusionMode) fusionOptions.enemyElo else null)) {
                 is MaiaPrediction.Ready -> {
                     val legalByUci = targetLegal.associateBy { it.uci }
                     val resolvedMoves = buildList {
@@ -846,7 +875,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                                     )
                                 )
                             }
-                            if (size >= 5) break
+                            if (!fusionMode && size >= 5) break
                         }
                         if (isEmpty()) {
                             val fallback = legalByUci[prediction.uci]
@@ -863,10 +892,13 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                     val result = ResolvedNeuralPrediction(
                         topMoves = resolvedMoves,
                         winProbWhite = prediction.winProbWhite?.coerceIn(0f, 1f),
-                        predictsCurrent = isTargetCurrentBoard
+                        predictsCurrent = isTargetCurrentBoard,
+                        identitySeed = identitySeed
                     )
                     neuralMaiaPredictionCache = NeuralPredictionCache(
                         model = model,
+                        fusionElo = if (fusionMode) fusionOptions.uciElo else null,
+                        fusionEnemyElo = if (fusionMode) fusionOptions.enemyElo else null,
                         sourceFen = sourceFen,
                         sourceSideToMove = pos.sideToMove,
                         perspective = perspective,
@@ -954,16 +986,23 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         val top = predicted.primary
         val blendedLines = if (applyFusion && predicted.predictsCurrent && pvLines.isNotEmpty() &&
             activeEngineNames.any { it == StockfishProfiles.FULL_NAME || it == StockfishProfiles.LITE_NAME }) {
-            val candidates = predicted.topMoves.map { item ->
-                MaiaMoveCandidate(uci = item.move.uci, san = item.san, probability = item.confidence)
-            }
-            FusionBlender.blend(
-                sideToMove = sideToMove,
-                engineLines = pvLines,
-                maiaCandidates = candidates,
-                maxCpLoss = settings.value.fusionMaxCpLoss,
-                modelLabel = _neuralMaiaSelection.value.label
-            )
+            runCatching {
+                val position = ChessBoardEngine.fromFen(fen)
+                val legal = ChessBoardEngine.generateLegalMoves(position)
+                val policy = predicted.topMoves.associate { it.move.uci.lowercase() to it.confidence }
+                val features = FusionMoveFeaturesCalc.moveFeatures(fen, legal.filter { it.uci.lowercase() in policy })
+                val opts = settings.value.fusionAlpha.clamped()
+                val result = FusionBlender.blendAlpha(
+                    options = opts,
+                    legalUci = legal.map { it.uci.lowercase() }.toSet(),
+                    policy = policy,
+                    candidates = FusionBlender.fusionCandidates(pvLines, sideToMove, depth),
+                    features = features,
+                    identitySeed = if (opts.randomSeed > 0) opts.randomSeed else predicted.identitySeed,
+                    fen = fen
+                )
+                FusionBlender.fusionPvLines(result.copy(ranked = result.ranked.take(opts.multiPv)), pvLines, fen)
+            }.getOrElse { pvLines }
         } else pvLines
         val topLine = blendedLines.firstOrNull()
         val didBlend = blendedLines.any { it.isFusionLine }
@@ -1096,13 +1135,16 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     private data class ResolvedNeuralPrediction(
         val topMoves: List<ResolvedMaiaMove>,
         val winProbWhite: Float?,
-        val predictsCurrent: Boolean
+        val predictsCurrent: Boolean,
+        val identitySeed: Int = 0
     ) {
         val primary: ResolvedMaiaMove get() = topMoves.first()
     }
 
     private data class NeuralPredictionCache(
         val model: String?,
+        val fusionElo: Int?,
+        val fusionEnemyElo: Int?,
         /** Board shown on screen when the prediction was requested. */
         val sourceFen: String,
         val sourceSideToMove: PieceColor,
@@ -1609,7 +1651,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             // Keep live native Stockfish threads (<=2) and hash (<=64 MB) aligned with
             // barProfile while Chromium WebView(s) are live so alternating bar/main searches
             // do not free & reallocate ThreadPool/SharedHistories/TT mid-game.
-            // In Fusion mode, request at least 4 PV lines so Maia can rank safe candidates.
+            // In Fusion mode request the configured number of candidate PV lines.
             val (liveThreadCap, liveHashCap) = interactiveBudget(conserveMemory = true)
             val liveProfiles = (if (neuralMaia.selected()) s.engineProfiles.filterNot { it.kind == EngineKind.MAIA_HUMAN } else s.engineProfiles)
                 .map { profile ->
@@ -1621,8 +1663,9 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                             hashMb = profile.hashMb.coerceAtMost(liveHashCap)
                         )
                     } else profile
-                    if (useLiveFusion && adjusted.enabled && adjusted.multiPv < 4) {
-                        adjusted = adjusted.copy(multiPv = 4)
+                    if (useLiveFusion && adjusted.enabled && adjusted.kind == EngineKind.NATIVE_STOCKFISH_UCI) {
+                        val count = if (s.fusionAlpha.stockfishWeight == 0) ChessBoardEngine.generateLegalMoves(pos).size else s.fusionAlpha.candidateMoves
+                        adjusted = adjusted.copy(multiPv = maxOf(adjusted.multiPv, s.fusionAlpha.multiPv, count))
                     }
                     adjusted
                 }
@@ -1665,6 +1708,16 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 }
                 if (update.isFinal) {
                     finalEval = eval
+                    if (useLiveFusion) {
+                        val pending = neuralLiveJob
+                        if (pending?.isActive == true) viewModelScope.launch {
+                            delay(s.fusionAlpha.maiaWaitMs.toLong())
+                            if (neuralLiveJob === pending && pending.isActive && _liveState.value.detectedFen == fen) {
+                                pending.cancel()
+                                onNeuralMaiaUnavailable("Fusion α: Maia did not respond within the wait limit.")
+                            }
+                        }
+                    }
                 }
             }
 
@@ -2861,7 +2914,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             // this variant; exclude it while neural Maia is active so they don't compete.
             // Align native Stockfish threads/hash with studioBar to avoid per-move native
             // pool & TT reallocations (especially during bot play and while WebViews run).
-            // In Fusion mode, request at least 4 PV lines so Maia has rich safe candidates.
+            // In Fusion mode request the configured number of candidate PV lines.
             val profiles = (if (pos.variant == ChessVariant.STANDARD && neuralMaia.selected()) {
                 s.engineProfiles.filterNot { it.kind == EngineKind.MAIA_HUMAN }
             } else s.engineProfiles).map { p ->
@@ -2873,8 +2926,9 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                         hashMb = p.hashMb.coerceAtMost(studioHashCap)
                     )
                 } else p
-                if (useStudioFusion && adjusted.enabled && adjusted.multiPv < 4) {
-                    adjusted = adjusted.copy(multiPv = 4)
+                if (useStudioFusion && adjusted.enabled && adjusted.kind == EngineKind.NATIVE_STOCKFISH_UCI) {
+                    val count = if (s.fusionAlpha.stockfishWeight == 0) ChessBoardEngine.generateLegalMoves(pos).size else s.fusionAlpha.candidateMoves
+                    adjusted = adjusted.copy(multiPv = maxOf(adjusted.multiPv, s.fusionAlpha.multiPv, count))
                 }
                 adjusted
             }
@@ -2941,6 +2995,16 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                     }
                 } else {
                     finalEval = update.evaluation
+                    if (useStudioFusion) {
+                        val pending = neuralStudioJob
+                        if (pending?.isActive == true) viewModelScope.launch {
+                            delay(s.fusionAlpha.maiaWaitMs.toLong())
+                            if (neuralStudioJob === pending && pending.isActive && _studioState.value.position.toFen() == targetFen) {
+                                pending.cancel()
+                                onNeuralMaiaUnavailable("Fusion α: Maia did not respond within the wait limit.")
+                            }
+                        }
+                    }
                     if (mirrorBar) {
                         _studioState.update { current ->
                             if (current.position.toFen() != targetFen || current.position.variant != pos.variant) current

@@ -198,7 +198,7 @@ async function predict(request, id, elo, opponentElo, fen, history) {
                     .filter(item => item && typeof item.move === 'string' && Number.isFinite(item.confidence))
                     .map(item => ({ move: item.move, confidence: Math.min(1, Math.max(0, item.confidence)) }))
                 : [{ move: entry[0], confidence: Math.min(1, Math.max(0, entry[1])) }])
-            : policyEntries.slice(0, 8)
+            : policyEntries.slice(0, 256)
                 .filter(([, prob]) => Number.isFinite(prob))
                 .map(([move, prob]) => ({ move, confidence: Math.min(1, Math.max(0, prob)) }));
         const winProbWhite = typeof result.value === 'number' && Number.isFinite(result.value)

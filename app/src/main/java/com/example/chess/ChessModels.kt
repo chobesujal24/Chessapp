@@ -240,7 +240,13 @@ data class PvLine(
     val pvSpoken: List<String>,
     val sourceEngine: String = "Stockfish-UCI",
     val policyProbability: Float? = null,
-    val isFusionLine: Boolean = false
+    val isFusionLine: Boolean = false,
+    /**
+     * False for an unsearched Fusion α fallback line: the centipawn/mate fields are
+     * placeholders and must never be displayed as an evaluation (upstream keeps
+     * missing candidate scores missing rather than showing 0 cp).
+     */
+    val scoreAvailable: Boolean = true
 ) {
     private val formattedEngineScore: String
         get() = when {
@@ -251,6 +257,8 @@ data class PvLine(
 
     val formattedScore: String
         get() = when {
+            policyProbability != null && isFusionLine && !scoreAvailable ->
+                "${(policyProbability.coerceIn(0f, 1f) * 100f).roundToInt()}%"
             policyProbability != null && isFusionLine ->
                 "${(policyProbability.coerceIn(0f, 1f) * 100f).roundToInt()}% · $formattedEngineScore"
             policyProbability != null ->

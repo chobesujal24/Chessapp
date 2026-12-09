@@ -194,7 +194,7 @@ class NeuralMaia(private val context: Context) {
                 @JavascriptInterface fun resultDetail(id: Int, payloadJson: String) {
                     handler.post {
                         val waiter = pending.remove(id) ?: return@post
-                        if (payloadJson.length !in 2..16_384) {
+                        if (payloadJson.length !in 2..65_536) {
                             waiter.complete(MaiaPrediction.Unavailable("Maia returned an invalid payload."))
                             return@post
                         }
@@ -215,7 +215,7 @@ class NeuralMaia(private val context: Context) {
                                 val rawMoves = parsed.optJSONArray("moves")
                                 val topMoves = buildList {
                                     if (rawMoves != null) {
-                                        for (i in 0 until minOf(rawMoves.length(), 8)) {
+                                        for (i in 0 until minOf(rawMoves.length(), 256)) {
                                             val item = rawMoves.optJSONObject(i) ?: continue
                                             val uci = item.optString("move", "").trim()
                                             val prob = item.optDouble("confidence", Double.NaN)
@@ -320,10 +320,10 @@ class NeuralMaia(private val context: Context) {
      * each caller (Board, Live) cancels its own previous job, so a new position never
      * waits behind an old one — and the two screens cannot starve each other.
      */
-    suspend fun predict(fen: String, history: List<String>): MaiaPrediction {
+    suspend fun predict(fen: String, history: List<String>, selfElo: Int? = null, enemyElo: Int? = null): MaiaPrediction {
         val model = selectedModel() ?: return MaiaPrediction.Unavailable("No neural Maia model is selected.")
-        val elo = prefs.getInt("elo", 1500)
-        val opponentElo = prefs.getInt("opponent_elo", elo)
+        val elo = selfElo?.coerceIn(600, 3200) ?: prefs.getInt("elo", 1500)
+        val opponentElo = enemyElo?.coerceIn(600, 3200) ?: prefs.getInt("opponent_elo", elo)
         val id = next.incrementAndGet()
         val result = CompletableDeferred<MaiaPrediction>()
         pending[id] = result
