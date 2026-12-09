@@ -148,9 +148,26 @@ class ChessSoundEngine(private val context: Context? = null) {
         val key = event to pack
         if (soundIdMap.containsKey(key)) return
 
+        // Shipped Chess.com-style WAV (scripts/generate_move_sounds.py) wins over the
+        // on-device physical-model synthesis; the synthesized file below stays as the
+        // fallback for packs/events without a pre-rendered resource.
+        val resourceName = "${pack.id}_${event.name.lowercase()}"
+        val resId = ctx.resources.getIdentifier(resourceName, "raw", ctx.packageName)
+        if (resId != 0) {
+            runCatching {
+                ctx.resources.openRawResourceFd(resId)?.use { afd ->
+                    val sid = pool.load(afd, 1)
+                    if (sid > 0) {
+                        soundIdMap[key] = sid
+                    }
+                }
+            }
+        }
+        if (soundIdMap.containsKey(key)) return
+
         runCatching {
             val dir = File(ctx.cacheDir, AUDIO_CACHE_DIR).apply { mkdirs() }
-            val wavFile = File(dir, "${pack.id}_${event.name.lowercase()}.wav")
+            val wavFile = File(dir, "$resourceName.wav")
             if (!wavFile.exists() || wavFile.length() < 128L) {
                 val wavBytes = buildWavBytes(event, pack)
                 wavFile.writeBytes(wavBytes)

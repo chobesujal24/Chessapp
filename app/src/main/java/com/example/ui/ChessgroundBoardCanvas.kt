@@ -344,6 +344,8 @@ fun ChessgroundBoardCanvas(
 ) {
     val appTheme = LocalAcasTheme.current
     val theme = remember(boardThemeId) { AcasBoardThemes.firstOrNull { it.id == boardThemeId } ?: AcasBoardThemes.first() }
+    // Photographic material tile for this finish; null falls back to the procedural painter.
+    val boardTextureBrush = rememberBoardTextureBrush(theme.surfaceStyle)
     val arrowPalette = remember(arrowPaletteId) { AcasArrowPalettes.firstOrNull { it.id == arrowPaletteId } ?: AcasArrowPalettes.first() }
     val arrowStyle = remember(arrowStyleId, renderMoveAsSquare) {
         if (renderMoveAsSquare) ArrowShapeStyle.COLORED_SQUARES else ArrowShapeStyle.fromId(arrowStyleId)
@@ -723,6 +725,12 @@ fun ChessgroundBoardCanvas(
                     }
             } else emptyList()
 
+            // Photographic material runs continuously across the whole board; the per-square
+            // theme tints below repaint the checkerboard on top of the grain.
+            if (boardTextureBrush != null) {
+                drawRect(brush = boardTextureBrush, topLeft = Offset.Zero, size = size)
+            }
+
             // 1. Static Board Squares, Surface Finishes, Heatmaps, Last Move, Check Halo, Coordinates
             for (row in 0 until 8) {
                 for (col in 0 until 8) {
@@ -733,23 +741,38 @@ fun ChessgroundBoardCanvas(
                     val topLeft = Offset(col * sqSize, row * sqSize)
                     val center = Offset(topLeft.x + sqSize / 2f, topLeft.y + sqSize / 2f)
 
+                    val flatColor = if (isLight) theme.lightSquare else theme.darkSquare
                     drawRect(
-                        color = if (isLight) theme.lightSquare else theme.darkSquare,
+                        color = if (boardTextureBrush != null) {
+                            flatColor.copy(
+                                alpha = if (isLight) {
+                                    BoardTextureAtlas.TEXTURE_LIGHT_TINT_ALPHA
+                                } else {
+                                    BoardTextureAtlas.TEXTURE_DARK_TINT_ALPHA
+                                }
+                            )
+                        } else {
+                            flatColor
+                        },
                         topLeft = topLeft,
                         size = Size(sqSize, sqSize)
                     )
 
-                    drawBoardSquareSurface(
-                        style = theme.surfaceStyle,
-                        topLeft = topLeft,
-                        squareSize = sqSize,
-                        isLight = isLight,
-                        finish = theme.finish,
-                        bevelStroke = glassBevelStroke,
-                        // Row-major seed so the grain/vein/speckle jitter follows board squares, not
-                        // the on-screen position — flipping the board must not reshuffle textures.
-                        seed = rank * 8 + file
-                    )
+                    // The procedural finish only runs when no photographic tile is available
+                    // (decode failure / unmapped style) so the two never double up.
+                    if (boardTextureBrush == null) {
+                        drawBoardSquareSurface(
+                            style = theme.surfaceStyle,
+                            topLeft = topLeft,
+                            squareSize = sqSize,
+                            isLight = isLight,
+                            finish = theme.finish,
+                            bevelStroke = glassBevelStroke,
+                            // Row-major seed so the grain/vein/speckle jitter follows board squares, not
+                            // the on-screen position — flipping the board must not reshuffle textures.
+                            seed = rank * 8 + file
+                        )
+                    }
 
                     if (!ghostMode && showHeatmap && isEvalFresh && evaluation != null) {
                         val heat = when (evaluation.squareControl[sq.index]) {
