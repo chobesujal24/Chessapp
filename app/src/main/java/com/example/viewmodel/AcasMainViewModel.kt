@@ -15,6 +15,7 @@ import com.example.chess.BookMoveEntry
 import com.example.chess.ConcealTrigger
 import com.example.chess.FusionBlender
 import com.example.chess.FusionAlphaOptions
+import com.example.chess.FusionMoveFeatures
 import com.example.chess.FusionMoveFeaturesCalc
 import com.example.chess.HangingPieceMarker
 import com.example.chess.HintFilters
@@ -862,7 +863,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 enemyElo = if (fusionMode) fusionOptions.enemyElo else null)) {
                 is MaiaPrediction.Ready -> {
                     val legalByUci = targetLegal.associateBy { it.uci }
-                    val resolvedMoves = buildList {
+                    val resolvedMoves = withContext(Dispatchers.Default) { buildList {
                         val seen = HashSet<String>()
                         for (candidate in prediction.topMoves) {
                             val move = legalByUci[candidate.uci] ?: continue
@@ -888,9 +889,13 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                                 )
                             )
                         }
-                    }
+                    } }
+                    val fusionFeatures = if (fusionMode) withContext(Dispatchers.Default) {
+                        FusionMoveFeaturesCalc.moveFeatures(targetFen, resolvedMoves.map { it.move })
+                    } else emptyMap()
                     val result = ResolvedNeuralPrediction(
                         topMoves = resolvedMoves,
+                        fusionFeatures = fusionFeatures,
                         winProbWhite = prediction.winProbWhite?.coerceIn(0f, 1f),
                         predictsCurrent = isTargetCurrentBoard,
                         identitySeed = identitySeed
@@ -990,7 +995,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 val position = ChessBoardEngine.fromFen(fen)
                 val legal = ChessBoardEngine.generateLegalMoves(position)
                 val policy = predicted.topMoves.associate { it.move.uci.lowercase() to it.confidence }
-                val features = FusionMoveFeaturesCalc.moveFeatures(fen, legal.filter { it.uci.lowercase() in policy })
+                val features = predicted.fusionFeatures
                 val opts = settings.value.fusionAlpha.clamped()
                 val result = FusionBlender.blendAlpha(
                     options = opts,
@@ -1137,6 +1142,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         val topMoves: List<ResolvedMaiaMove>,
         val winProbWhite: Float?,
         val predictsCurrent: Boolean,
+        val fusionFeatures: Map<String, FusionMoveFeatures> = emptyMap(),
         val identitySeed: Int = 0
     ) {
         val primary: ResolvedMaiaMove get() = topMoves.first()
