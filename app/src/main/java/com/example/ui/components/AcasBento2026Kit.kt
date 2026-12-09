@@ -473,6 +473,12 @@ data class FloatingSvgDockItem(
 )
 
 /**
+ * Height the floating dock occupies above the navigation bar (60 dp pill + 2 x 10 dp vertical
+ * padding). Screens that stack content above the dock reserve at least this much.
+ */
+val FloatingDockReservedHeight: Dp = 80.dp
+
+/**
  * Compact 4-Tab Soft Glassmorphism Floating Dock.
  * Centered translucent frosted-glass capsule with luminous top specular highlight,
  * soft frosted active pill well, and crisp custom rounded SVGs (Board • Live • AI Lab • Tools).

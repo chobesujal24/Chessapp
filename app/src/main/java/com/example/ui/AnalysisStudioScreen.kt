@@ -2001,6 +2001,8 @@ private fun FullscreenStudioBoard(
     assistanceConcealed: Boolean
 ) {
     val cs = MaterialTheme.colorScheme
+    // Streaming snapshots recompose this board often; build the FEN once per position.
+    val fsCurrentFen = remember(studio.position) { studio.position.toFen() }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -2048,7 +2050,7 @@ private fun FullscreenStudioBoard(
                         val isFsMaiaPrimary = freshEval?.isMaiaPrimary == true
                         val fsWinText = freshEval?.maiaWinProbWhite?.let { formatMaiaWinProb(it) }
                         val fsBarScore = studio.barEvaluation
-                            ?.takeIf { it.fen == studio.position.toFen() && it.variant == studio.position.variant }
+                            ?.takeIf { it.fen == fsCurrentFen && it.variant == studio.position.variant }
                             ?.pvLines?.firstOrNull()?.formattedScore
                         val fsTitleScore = when {
                             settings.evalBarSource == EvalBarSource.MAIA_WIN_PROB && fsWinText != null -> fsWinText
@@ -2126,7 +2128,7 @@ private fun FullscreenStudioBoard(
                     studio.position.variant == ChessVariant.STANDARD &&
                     settings.evalBarSource == EvalBarSource.MAIA_WIN_PROB
                 val fsMaiaWin = if (fsUseMaiaBar && isEvalFresh) studio.evaluation?.maiaWinProbWhite else null
-                val fsStockfishFresh = studio.barEvaluation?.let { it.fen == studio.position.toFen() && it.variant == studio.position.variant } == true
+                val fsStockfishFresh = studio.barEvaluation?.let { it.fen == fsCurrentFen && it.variant == studio.position.variant } == true
                 MaterialEvalBar(
                     scoreCpWhite = studio.barEvaluation?.scoreCpWhite ?: 0,
                     mateIn = studio.barEvaluation?.mateIn,

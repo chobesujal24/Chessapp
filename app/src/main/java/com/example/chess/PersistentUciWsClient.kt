@@ -5,6 +5,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.ProducerScope
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.channels.trySendBlocking
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.flowOn
@@ -299,6 +300,7 @@ class PersistentUciWsClient(
     )
 
     private val sessionMutex = Mutex()
+    private val connectBackoff = UciWsConnectBackoff()
     private val stateLock = Any()
     private val searchGen = AtomicLong(0L)
 
@@ -508,7 +510,8 @@ class PersistentUciWsClient(
             legalMoves = legalMoves,
             sourceEngine = "${profile.name} (WS)",
             multiPvTarget = minOf(profile.multiPv.coerceIn(1, 5), legalMoves.size),
-            onSnapshot = { snap -> trySend(snap) }
+            // Streaming frames may be dropped under back-pressure; the single final frame must not be.
+            onSnapshot = { snap -> if (snap.isFinal) runCatching { trySendBlocking(snap) } else trySend(snap) }
         )
 
         val ready = sessionMutex.withLock {
@@ -516,7 +519,17 @@ class PersistentUciWsClient(
             // of allowing a late bestmove from the old search to finish the new search.
             if (synchronized(stateLock) { currentSearch != null }) resetSessionInternal()
 
-            val ws = ensureReadySession(profile, pos.variant, contemptCp)
+            // After a failed connect, skip the WS for a growing interval so an unreachable server
+            // does not add a multi-second handshake stall to every position before local fallback.
+            val backoffKey = profile.wsUrl.trim()
+            val ws = if (connectBackoff.isBlocked(backoffKey, System.currentTimeMillis())) {
+                null
+            } else {
+                ensureReadySession(profile, pos.variant, contemptCp).also { session ->
+                    if (session == null) connectBackoff.recordFailure(backoffKey, System.currentTimeMillis())
+                    else connectBackoff.recordSuccess(backoffKey)
+                }
+            }
             if (ws == null) {
                 false
             } else {
@@ -657,8 +670,10 @@ class PersistentUciWsClient(
                         val (callback, finalSnap, doneSignal) = synchronized(stateLock) {
                             if (webSocket !== activeSocket) return@synchronized Triple(null, null, null)
                             val search = currentSearch ?: return@synchronized Triple(null, null, null)
-                            val bestMove = line.split(WS_REGEX).getOrNull(1)
-                            val snap = bestMove?.let(search.tracker::snapshot)
+                            val bestMove = line.split(WS_REGEX).getOrNull(1)?.takeIf { it.isNotBlank() && it != "(none)" }
+                            // Same rule as native Stockfish: fall back to the deepest completed line when
+                            // a movetime cutoff lands right after a fail-high on a new best move.
+                            val snap = bestMove?.let(search.tracker::finalSnapshot)
                             currentSearch = null
                             connectionState = UciWsConnectionState.READY
                             Triple(search.onSnapshot, snap, search.completed)
@@ -684,6 +699,52 @@ class PersistentUciWsClient(
                     resetSessionInternal()
                 }
             }
+        }
+    }
+}
+
+/**
+ * Exponential connect backoff for one WebSocket URL (1 s, 2 s, 4 s ... capped at [maxMs]).
+ * Changing the URL resets it, so fixing a typo in settings takes effect immediately.
+ */
+internal class UciWsConnectBackoff(
+    private val baseMs: Long = 1_000L,
+    private val maxMs: Long = 30_000L
+) {
+    private var key = ""
+    private var failures = 0
+    private var blockedUntilMs = 0L
+
+    @Synchronized
+    fun isBlocked(key: String, nowMs: Long): Boolean {
+        resetIfNewKey(key)
+        return nowMs < blockedUntilMs
+    }
+
+    @Synchronized
+    fun recordFailure(key: String, nowMs: Long): Long {
+        resetIfNewKey(key)
+        failures++
+        val delay = delayFor(failures)
+        blockedUntilMs = nowMs + delay
+        return delay
+    }
+
+    @Synchronized
+    fun recordSuccess(key: String) {
+        resetIfNewKey(key)
+        failures = 0
+        blockedUntilMs = 0L
+    }
+
+    fun delayFor(failures: Int): Long =
+        if (failures <= 0) 0L else (baseMs shl (failures - 1).coerceAtMost(16)).coerceAtMost(maxMs)
+
+    private fun resetIfNewKey(next: String) {
+        if (next != key) {
+            key = next
+            failures = 0
+            blockedUntilMs = 0L
         }
     }
 }

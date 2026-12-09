@@ -2,6 +2,7 @@ package com.example.chess
 
 import androidx.compose.runtime.Immutable
 import kotlin.math.abs
+import kotlin.random.Random
 
 @Immutable
 data class ChessPosition(
@@ -98,11 +99,18 @@ object ChessBoardEngine {
     const val HORDE_START_FEN = "rnbqkbnr/pppppppp/8/1PP2PP1/PPPPPPPP/PPPPPPPP/PPPPPPPP/PPPPPPPP w kq - 0 1"
     const val RACING_KINGS_START_FEN = "8/8/8/8/8/8/krbnNBRK/qrbnNBRQ w - - 0 1"
 
-    fun initialPosition(variant: ChessVariant = ChessVariant.STANDARD): ChessPosition {
+    /** Scharnagl index of the standard back rank (RNBQKBNR) among the 960 start positions. */
+    const val CHESS960_STANDARD_INDEX = 518
+
+    /**
+     * Start position for [variant]. Chess960 uses [chess960Index] (0..959, Scharnagl numbering)
+     * when given, so the same index always rebuilds the same position; otherwise a random index.
+     */
+    fun initialPosition(variant: ChessVariant = ChessVariant.STANDARD, chess960Index: Int? = null): ChessPosition {
         val fen = when (variant) {
             ChessVariant.HORDE -> HORDE_START_FEN
             ChessVariant.RACING_KINGS -> RACING_KINGS_START_FEN
-            ChessVariant.CHESS960 -> generateChess960Fen()
+            ChessVariant.CHESS960 -> chess960StartFen(chess960Index ?: Random.nextInt(960))
             ChessVariant.CRAZYHOUSE -> STANDARD_START_FEN.replace(" w ", "[] w ")
             ChessVariant.THREE_CHECK -> STANDARD_START_FEN.replace(" - 0 1", " - 3+3 0 1")
             else -> STANDARD_START_FEN
@@ -110,20 +118,33 @@ object ChessBoardEngine {
         return fromFen(fen, variant)
     }
 
-    private fun generateChess960Fen(): String {
+    /** Knight placements over the 5 squares left after bishops and queen (Scharnagl table). */
+    private val CHESS960_KNIGHT_TABLE = arrayOf(
+        intArrayOf(0, 1), intArrayOf(0, 2), intArrayOf(0, 3), intArrayOf(0, 4), intArrayOf(1, 2),
+        intArrayOf(1, 3), intArrayOf(1, 4), intArrayOf(2, 3), intArrayOf(2, 4), intArrayOf(3, 4)
+    )
+
+    /** Deterministic Chess960 start FEN for Scharnagl index [index] in 0..959. */
+    fun chess960StartFen(index: Int): String {
+        require(index in 0..959) { "Chess960 index must be in 0..959, was $index" }
         val backRank = CharArray(8) { ' ' }
-        val evenFiles = listOf(0, 2, 4, 6)
-        val oddFiles = listOf(1, 3, 5, 7)
-        backRank[evenFiles.random()] = 'b'
-        backRank[oddFiles.random()] = 'b'
-        val empty1 = (0..7).filter { backRank[it] == ' ' }.toMutableList()
-        val qIdx = empty1.random(); backRank[qIdx] = 'q'; empty1.remove(qIdx)
-        val n1 = empty1.random(); backRank[n1] = 'n'; empty1.remove(n1)
-        val n2 = empty1.random(); backRank[n2] = 'n'; empty1.remove(n2)
-        empty1.sort()
-        backRank[empty1[0]] = 'r'
-        backRank[empty1[1]] = 'k'
-        backRank[empty1[2]] = 'r'
+        var n = index
+        backRank[2 * (n % 4) + 1] = 'b'
+        n /= 4
+        backRank[2 * (n % 4)] = 'b'
+        n /= 4
+        val queenSlot = n % 6
+        n /= 6
+        val afterBishops = (0..7).filter { backRank[it] == ' ' }
+        backRank[afterBishops[queenSlot]] = 'q'
+        val afterQueen = (0..7).filter { backRank[it] == ' ' }
+        val knights = CHESS960_KNIGHT_TABLE[n]
+        backRank[afterQueen[knights[0]]] = 'n'
+        backRank[afterQueen[knights[1]]] = 'n'
+        val remaining = (0..7).filter { backRank[it] == ' ' }
+        backRank[remaining[0]] = 'r'
+        backRank[remaining[1]] = 'k'
+        backRank[remaining[2]] = 'r'
         val black = String(backRank)
         val white = black.uppercase()
         return "$black/pppppppp/8/8/8/8/PPPPPPPP/$white w KQkq - 0 1"

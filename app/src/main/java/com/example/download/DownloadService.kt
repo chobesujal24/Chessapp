@@ -30,6 +30,7 @@ class DownloadService : Service() {
     private val running = mutableMapOf<String, Job>()
     private lateinit var runtime: DownloadRuntime
     private var sequence = 100
+    private var lastStartId = 0
 
     override fun onCreate() {
         super.onCreate()
@@ -48,23 +49,29 @@ class DownloadService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Stop only with the newest start id: a startForegroundService() that is still queued
+        // must reach startForeground() instead of being torn down by an older job finishing.
+        lastStartId = startId
         if (intent?.action == CANCEL_ALL) {
             cancelTransfers()
             return START_NOT_STICKY
         }
-        val initial = notification("Starting download…", null, true)
-        if (Build.VERSION.SDK_INT >= 29) startForeground(FOREGROUND_ID, initial, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        else startForeground(FOREGROUND_ID, initial)
+        try {
+            val initial = notification("Starting download…", null, true)
+            if (Build.VERSION.SDK_INT >= 29) startForeground(FOREGROUND_ID, initial, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            else startForeground(FOREGROUND_ID, initial)
+        } catch (e: RuntimeException) {
+            // Android 12+ can refuse promotion (background start, or the Android 15 dataSync
+            // time limit). Stop before the start-foreground deadline instead of crashing.
+            postResult("Android did not allow the download to start in the background. Open the app and retry.")
+            stopIfIdle()
+            return START_NOT_STICKY
+        }
         val action = intent?.action
         val id = intent?.getStringExtra("id").orEmpty()
-        val key = when (action) {
-            MODEL -> "model:$id"
-            CUSTOM -> "custom"
-            APK, OTA -> "update"
-            else -> ""
-        }
+        val key = downloadJobKey(action, id)
         if (key.isEmpty() || running.containsKey(key)) {
-            if (running.isEmpty()) stopSelf()
+            stopIfIdle()
             return START_NOT_STICKY
         }
         val completed = AtomicBoolean(false)
@@ -87,7 +94,7 @@ class DownloadService : Service() {
         }
         if (job == null) {
             if (action == CUSTOM) runtime.models.customDownloadState.value?.errorMessage?.let { postResult(it) }
-            if (running.isEmpty()) stopSelf()
+            stopIfIdle()
             return START_NOT_STICKY
         }
         running[key] = job
@@ -108,7 +115,7 @@ class DownloadService : Service() {
             }
             running.remove(key)
             postResult(message)
-            if (running.isEmpty()) stopSelf() else updateProgress()
+            if (running.isEmpty()) stopSelf(lastStartId) else updateProgress()
         }
         updateProgress()
         return START_NOT_STICKY
@@ -122,7 +129,11 @@ class DownloadService : Service() {
                 key == "update" -> runtime.updates.cancelDownload()
             }
         }
-        if (running.isEmpty()) stopSelf()
+        stopIfIdle()
+    }
+
+    private fun stopIfIdle() {
+        if (running.isEmpty()) stopSelf(lastStartId)
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
@@ -196,4 +207,12 @@ class DownloadService : Service() {
             }
         }
     }
+}
+
+/** Deduplication key for a start request; empty when the request is not a runnable download. */
+internal fun downloadJobKey(action: String?, id: String): String = when (action) {
+    DownloadService.MODEL -> if (id.isBlank()) "" else "model:$id"
+    DownloadService.CUSTOM -> "custom"
+    DownloadService.APK, DownloadService.OTA -> "update"
+    else -> ""
 }

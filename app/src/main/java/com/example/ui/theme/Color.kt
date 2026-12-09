@@ -116,7 +116,9 @@ data class AcasAppThemePalette(
     val dockSurface: Color = if (isDark) Color(0xF5151C29) else Color(0xFAFFFFFF),
     val dockIconInactive: Color = if (isDark) Color(0xFF94A3B8) else Color(0xFF475569),
     val tickActiveWarm: Color = if (isDark) Color(0xFFD6A98F) else Color(0xFFB3704B),
-    val tickInactive: Color = if (isDark) Color(0x30FFFFFF) else Color(0xD9FFFFFF)
+    val tickInactive: Color = if (isDark) Color(0x30FFFFFF) else Color(0xD9FFFFFF),
+    /** Hairline border for unselected cards and chips: the palette outline on dark, a faint slate on light. */
+    val cardHairline: Color = if (isDark) outlineSubtle else Color(0x140F172A)
 )
 
 val AcasAppThemes = listOf(

@@ -99,6 +99,7 @@ import com.example.chess.PieceType
 import com.example.chess.SoundPackPreset
 import com.example.coach.CoachDetailLevel
 import com.example.ui.ChessPieceRenderer.drawChessComPiece
+import com.example.ui.components.FloatingDockReservedHeight
 import com.example.ui.components.GlassCard
 import com.example.ui.components.GlassTextField
 import com.example.ui.components.NeumorphicButton
@@ -1225,7 +1226,7 @@ private fun DoppelMaiaTab(viewModel: AcasMainViewModel, modifier: Modifier = Mod
                 Spacer(Modifier.height(112.dp).navigationBarsPadding())
             }
         } else {
-            MaiaTrainerPane(viewModel, Modifier.weight(1f).padding(bottom = 72.dp).navigationBarsPadding())
+            MaiaTrainerPane(viewModel, Modifier.weight(1f).padding(bottom = FloatingDockReservedHeight + 8.dp).navigationBarsPadding())
         }
     }
 }
