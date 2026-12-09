@@ -42,16 +42,76 @@ jobs:
           if (( result != 0 )); then
             echo "::error::Gradle process exited with status $result"
             # Surface compiler and Gradle errors as annotations as well as in the log.
-            python3 - <<'PYCODE'
-          import os
-          from pathlib import Path
-          lines = Path(os.environ['RUNNER_TEMP'], 'android-build.log').read_text(errors='replace').splitlines()
-          filtered = [line for line in lines if not line.startswith('w: ')]
-          output = "\n".join(filtered[-35:])[-7000:]
-          print('::error::' + output.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A'))
-          PYCODE
+            python3 -c 'import sys;from pathlib import Path;lines=[l for l in Path(sys.argv[1]).read_text(errors="replace").splitlines() if not l.startswith("w: ")];out="\n".join(lines[-35:])[-7000:];print("::error::"+out.replace("%","%25").replace("\r","%0D").replace("\n","%0A"))' "$RUNNER_TEMP/android-build.log"
           fi
           exit "$result"
+      - name: Assert Room migration tests ran
+        shell: bash
+        run: |
+          set -euo pipefail
+          report="app/build/test-results/testDebugUnitTest/TEST-com.example.data.AcasDatabaseMigrationTest.xml"
+          if [[ ! -f "$report" ]]; then
+            echo "::error::AcasDatabaseMigrationTest did not run; the MIGRATION_1_2 regression suite is missing."
+            exit 1
+          fi
+          total="$(grep -c '<testcase' "$report" || true)"
+          problematic="$(grep -cE '<(failure|error|skipped)' "$report" || true)"
+          echo "AcasDatabaseMigrationTest: ${total} tests executed, ${problematic} failed/errored/skipped"
+          grep -o 'testcase name="[^"]*"' "$report" || true
+          if [[ "$total" -lt 4 || "$problematic" -ne 0 ]]; then
+            echo "::error::Room migration tests did not all execute cleanly (${total} run, ${problematic} failed/errored/skipped)."
+            exit 1
+          fi
+      - name: Assert Stockfish safety tests ran
+        shell: bash
+        run: |
+          set -euo pipefail
+          report="app/build/test-results/testDebugUnitTest/TEST-com.example.chess.NativeStockfishSafetyTest.xml"
+          if [[ ! -f "$report" ]]; then
+            echo "::error::NativeStockfishSafetyTest did not run; search-handoff and eval-bar guards are missing."
+            exit 1
+          fi
+          total="$(grep -c '<testcase' "$report" || true)"
+          problematic="$(grep -cE '<(failure|error|skipped)' "$report" || true)"
+          echo "NativeStockfishSafetyTest: ${total} tests executed, ${problematic} failed/errored/skipped"
+          for name in \
+            searchTimeoutTracksMovetimeAndKeepsDepthOnlyHeadroom \
+            cancellationSwitchesPollToShortDrainDeadline \
+            drainingStaleLinesPreservesEngineExitMarker \
+            searchStateRejectsStaleAndCancelledLines \
+            shutdownJoinSharesOneDeadline \
+            barSearchIsSharedOnlyWhenMainSearchIsFullStrengthStockfishFull \
+            onlyScoredFullSnapshotsMirrorIntoBar; do
+            if ! grep -qF "name=\"$name\"" "$report"; then
+              echo "::error::Missing NativeStockfishSafetyTest.$name"
+              exit 1
+            fi
+          done
+          if [[ "$problematic" -ne 0 ]]; then
+            echo "::error::NativeStockfishSafetyTest reported failed/errored/skipped cases."
+            exit 1
+          fi
+      - name: Verify exported Room schemas match KSP output
+        shell: bash
+        run: |
+          set -euo pipefail
+          tracked="$(git ls-files -- app/schemas)"
+          if [[ -z "$tracked" ]]; then
+            echo "::notice::No Room schemas committed yet; upload step carries the KSP export."
+            exit 0
+          fi
+          if ! git diff --quiet -- app/schemas; then
+            echo "::error::Committed Room schemas differ from KSP output. Commit the regenerated app/schemas."
+            git diff -- app/schemas | head -c 7000
+            exit 1
+          fi
+      - name: Upload exported Room schemas
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: room-schemas
+          path: app/schemas
+          if-no-files-found: warn
       - name: Native Stockfish 19 Full and Lite UCI smoke tests
         run: tests/stockfish_native_smoke.sh app/build/generated/stockfish-assets/stockfish/nn-1a298aa575a0.nnue
       - name: Maia data and adapter tests

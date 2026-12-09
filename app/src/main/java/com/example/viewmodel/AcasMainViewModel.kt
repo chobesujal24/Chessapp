@@ -415,6 +415,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     private var liveBarJob: Job? = null
     private var studioBarTarget: Pair<String, ChessVariant>? = null
     private var liveBarTarget: String? = null
+    private var studioBarSharedToken: Any? = null
     private var studioEvalJob: Job? = null
     private var studioThreatJob: Job? = null
     private var studioBotJob: Job? = null
@@ -1215,6 +1216,34 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    /**
+     * The main Studio search already runs Stockfish 19 Full at full strength, so it doubles as
+     * the eval bar instead of a second search contending for the single native session.
+     * The returned token marks the bar as pending until the shared search's final snapshot.
+     */
+    private fun shareStudioBarWithMainSearch(pos: ChessPosition): Any {
+        val target = pos.toFen() to pos.variant
+        studioBarJob?.cancel()
+        studioBarJob = null
+        studioBarTarget = target
+        _studioState.update { current ->
+            val bar = current.barEvaluation
+            if (bar != null && (bar.fen != target.first || bar.variant != target.second)) current.copy(barEvaluation = null) else current
+        }
+        return Any().also { studioBarSharedToken = it }
+    }
+
+    /** Live counterpart of [shareStudioBarWithMainSearch]. */
+    private fun shareLiveBarWithMainSearch(fen: String) {
+        liveBarJob?.cancel()
+        liveBarJob = null
+        liveBarTarget = fen
+        _liveState.update { current ->
+            val bar = current.barEvaluation
+            if (bar != null && bar.fen != fen) current.copy(barEvaluation = null) else current
+        }
+    }
+
     private fun activeMaiaConfig(): MaiaPersonalityConfig {
         val active = doppelMaiaProfiles.value.firstOrNull { it.isActive }
         return active?.toMaiaConfig() ?: MaiaPersonalityConfig()
@@ -1487,7 +1516,10 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
 
             val useMaiaPrimary = isMaiaPrimaryFor(ChessVariant.STANDARD, s)
             val useMaiaBar = usesMaiaEvalBarFor(ChessVariant.STANDARD, s)
-            evaluateLiveBar(pos, historySnapshot)
+            val liveBarSharesMain = NativeStockfishClient.mainSearchProvidesFullBar(
+                s.engineProfiles, ChessVariant.STANDARD, useMaiaPrimary, useMaiaBar, isMaiaFusionFor(ChessVariant.STANDARD, s)
+            ) && !(s.onlyCalculateOwnTurn && pos.sideToMove != perspective && !s.showPremoveArrow)
+            if (liveBarSharesMain) shareLiveBarWithMainSearch(fen) else evaluateLiveBar(pos, historySnapshot)
 
             if (useMaiaPrimary) {
                 // Primary engine role: Maia draws ranked solid arrows (#1–#3) directly
@@ -1625,13 +1657,24 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 }
                 _liveState.update {
                     if (it.detectedFen != fen) it
-                    else it.copy(evaluation = eval.withCachedNeuralArrow(pos, perspective), isEvaluating = !update.isFinal)
+                    else it.copy(
+                        evaluation = eval.withCachedNeuralArrow(pos, perspective),
+                        isEvaluating = !update.isFinal,
+                        barEvaluation = if (liveBarSharesMain && NativeStockfishClient.isFullBarSnapshot(eval)) eval else it.barEvaluation
+                    )
                 }
                 if (update.isFinal) {
                     finalEval = eval
                 }
             }
 
+            if (liveBarSharesMain && finalEval?.let { NativeStockfishClient.isFullBarSnapshot(it) } != true &&
+                _liveState.value.detectedFen == fen
+            ) {
+                // The shared search ended without a Stockfish 19 Full result: settle the bar independently.
+                liveBarTarget = null
+                evaluateLiveBar(pos, historySnapshot)
+            }
             val eval = finalEval ?: return@launch
             if (_liveState.value.detectedFen != fen) return@launch
             // Compute instant Live Move Feedback badge (A.C.A.S. v2.6)
@@ -2377,7 +2420,9 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         if (!settleStudioClock()) return
         val st = _studioState.value
         val prevPos = st.position
-        val prevEval = st.barEvaluation?.takeIf { studioBarJob?.isActive != true && it.fen == prevPos.toFen() && it.variant == prevPos.variant }
+        val prevEval = st.barEvaluation?.takeIf {
+            studioBarJob?.isActive != true && studioBarSharedToken == null && it.fen == prevPos.toFen() && it.variant == prevPos.variant
+        }
         val mover = prevPos.sideToMove
         val san = ChessBoardEngine.moveToSan(prevPos, move)
         val isCapture = prevPos.pieceAt(move.to) != null || move.isEnPassant
@@ -2664,7 +2709,16 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             val perspective = if (s.reverseSideMode) basePerspective.opposite() else basePerspective
             val useMaiaPrimary = isMaiaPrimaryFor(pos.variant, s)
             val useMaiaBar = usesMaiaEvalBarFor(pos.variant, s)
-            evaluateStudioBar(pos, stSnapshot.positionHistory)
+            val studioBarToken = if (NativeStockfishClient.mainSearchProvidesFullBar(
+                    s.engineProfiles, pos.variant, useMaiaPrimary, useMaiaBar, isMaiaFusionFor(pos.variant, s)
+                )
+            ) {
+                shareStudioBarWithMainSearch(pos)
+            } else {
+                studioBarSharedToken = null
+                evaluateStudioBar(pos, stSnapshot.positionHistory)
+                null
+            }
 
             if (useMaiaPrimary) {
                 // Primary engine role: Maia draws ranked solid arrows (#1–#3) with move
@@ -2875,16 +2929,36 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                         attachStudioNeuralPrediction(targetFen, anchor, predicted)
                     }
                 }
+                val mirrorBar = studioBarToken != null && studioBarSharedToken === studioBarToken &&
+                    NativeStockfishClient.isFullBarSnapshot(update.evaluation)
                 if (!update.isFinal) {
                     _studioState.update { current ->
                         if (current.position.toFen() != targetFen) current
-                        else current.copy(evaluation = update.evaluation.withCachedNeuralArrow(pos, perspective))
+                        else current.copy(
+                            evaluation = update.evaluation.withCachedNeuralArrow(pos, perspective),
+                            barEvaluation = if (mirrorBar && current.position.variant == pos.variant) update.evaluation else current.barEvaluation
+                        )
                     }
                 } else {
                     finalEval = update.evaluation
+                    if (mirrorBar) {
+                        _studioState.update { current ->
+                            if (current.position.toFen() != targetFen || current.position.variant != pos.variant) current
+                            else current.copy(barEvaluation = update.evaluation)
+                        }
+                        studioBarSharedToken = null
+                    }
                 }
             }
 
+            if (studioBarToken != null && studioBarSharedToken === studioBarToken) {
+                // The shared search ended without a Stockfish 19 Full result: settle the bar independently.
+                studioBarSharedToken = null
+                if (_studioState.value.position.toFen() == targetFen) {
+                    studioBarTarget = null
+                    evaluateStudioBar(pos, stSnapshot.positionHistory)
+                }
+            }
             val eval = finalEval ?: return@launch
             // Guard against stale async result overwriting a newer position
             if (_studioState.value.position.toFen() != targetFen) return@launch

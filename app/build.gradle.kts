@@ -12,8 +12,12 @@ import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.InputDirectory
 import org.gradle.api.tasks.OutputFile
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
 import org.gradle.api.tasks.TaskAction
+import org.gradle.process.CommandLineArgumentProvider
 
 plugins {
   alias(libs.plugins.android.application)
@@ -118,6 +122,20 @@ secrets {
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
 
+// Exports Room's schema JSONs to app/schemas so MIGRATION_1_2 is validated in unit tests.
+// Wired as a tracked task input so the schemas regenerate whenever the entities change.
+class RoomSchemaArgProvider(
+  @get:InputDirectory
+  @get:PathSensitive(PathSensitivity.RELATIVE)
+  val schemaDir: File
+) : CommandLineArgumentProvider {
+  override fun asArguments(): Iterable<String> = listOf("room.schemaLocation=${schemaDir.path}")
+}
+
+ksp {
+  arg(RoomSchemaArgProvider(File(projectDir, "schemas")))
+}
+
 // A typed task keeps the action independent of the build script, so it can be
 // serialized by Gradle's configuration cache. The URL and digest are inputs:
 // changing either invalidates the task's up-to-date state.
@@ -163,6 +181,48 @@ abstract class PrepareSherpaRuntime : DefaultTask() {
     return md.digest().joinToString("") { "%02x".format(it) }
   }
 }
+
+// Generates the development-only debug key on a fresh clone. An existing key is
+// never overwritten, so installed debug APKs stay upgradable and CI's ephemeral
+// key is preserved.
+abstract class EnsureDebugKeystore : DefaultTask() {
+  @get:OutputFile
+  abstract val keystoreFile: RegularFileProperty
+
+  @TaskAction
+  fun ensure() {
+    val out = keystoreFile.get().asFile
+    if (out.isFile && out.length() > 0L) return
+    val javaBin = File(System.getProperty("java.home"), "bin")
+    val keytool = File(javaBin, "keytool").takeIf { it.isFile } ?: File(javaBin, "keytool.exe")
+    check(keytool.isFile) { "keytool not found in ${javaBin}" }
+    out.parentFile.mkdirs()
+    val part = File(out.parentFile, out.name + ".part")
+    try {
+      part.delete()
+      val process = ProcessBuilder(
+        keytool.absolutePath, "-genkeypair", "-noprompt",
+        "-keystore", part.absolutePath,
+        "-storepass", "android", "-keypass", "android",
+        "-alias", "androiddebugkey",
+        "-dname", "CN=Android Debug,O=Android,C=US",
+        "-keyalg", "RSA", "-keysize", "2048", "-validity", "10000",
+      ).redirectErrorStream(true).start()
+      val output = process.inputStream.bufferedReader().use { it.readText() }
+      val exitCode = process.waitFor()
+      check(exitCode == 0 && part.length() > 0L) { "keytool failed (exit ${exitCode}): ${output}" }
+      Files.move(part.toPath(), out.toPath(), StandardCopyOption.REPLACE_EXISTING)
+    } finally {
+      part.delete()
+    }
+  }
+}
+
+val ensureDebugKeystore = tasks.register<EnsureDebugKeystore>("ensureDebugKeystore") {
+  keystoreFile.set(rootProject.layout.projectDirectory.file("debug.keystore"))
+}
+tasks.matching { it.name == "validateSigningDebug" || it.name == "validateSigningDebugAndroidTest" }
+  .configureEach { dependsOn(ensureDebugKeystore) }
 
 // Official Sherpa-ONNX Android runtime. Download at build time, never commit the
 // large prebuilt; verify the release asset before Gradle packages it.

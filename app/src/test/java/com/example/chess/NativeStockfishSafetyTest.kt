@@ -6,6 +6,8 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 
 class NativeStockfishSafetyTest {
 
@@ -159,5 +161,154 @@ class NativeStockfishSafetyTest {
         assertTrue(NativeStockfishClient.prefersLiteOnly(listOf(full, lite)))
         assertFalse(NativeStockfishClient.prefersLiteOnly(listOf(full.copy(enabled = true), lite)))
         assertFalse(NativeStockfishClient.prefersLiteOnly(listOf(full, lite.copy(enabled = false))))
+    }
+
+    @Test
+    fun searchTimeoutTracksMovetimeAndKeepsDepthOnlyHeadroom() {
+        // Short live movetime no longer waits behind a fixed 40 s floor.
+        assertEquals(10_000L, NativeStockfishClient.computeSearchTimeoutMs(moveTimeMs = 2_000, depth = 0, searchNodes = 0L))
+        assertEquals(8_450L, NativeStockfishClient.computeSearchTimeoutMs(moveTimeMs = 450, depth = 4, searchNodes = 0L))
+        // Game Review Deep preset (15 s) and anything above goCommand's 15 s clamp.
+        assertEquals(23_000L, NativeStockfishClient.computeSearchTimeoutMs(moveTimeMs = 15_000, depth = 0, searchNodes = 0L))
+        assertEquals(23_000L, NativeStockfishClient.computeSearchTimeoutMs(moveTimeMs = 60_000, depth = 24, searchNodes = 0L))
+        // Depth- or node-only presets (Game Review Depth 12-24) keep generous, scaled headroom.
+        assertEquals(90_000L, NativeStockfishClient.computeSearchTimeoutMs(moveTimeMs = 0, depth = 12, searchNodes = 0L))
+        assertEquals(180_000L, NativeStockfishClient.computeSearchTimeoutMs(moveTimeMs = 0, depth = 24, searchNodes = 0L))
+        assertEquals(
+            NativeStockfishClient.MIN_UNTIMED_SEARCH_TIMEOUT_MS,
+            NativeStockfishClient.computeSearchTimeoutMs(moveTimeMs = 0, depth = 4, searchNodes = 0L)
+        )
+        // Node-capped searches.
+        assertEquals(
+            NativeStockfishClient.MIN_UNTIMED_SEARCH_TIMEOUT_MS,
+            NativeStockfishClient.computeSearchTimeoutMs(moveTimeMs = 0, depth = 0, searchNodes = 2_000_000L)
+        )
+        assertEquals(
+            NativeStockfishClient.MAX_UNTIMED_SEARCH_TIMEOUT_MS,
+            NativeStockfishClient.computeSearchTimeoutMs(moveTimeMs = 0, depth = 0, searchNodes = 50_000_000L)
+        )
+        // A movetime still bounds a node-capped search.
+        assertEquals(10_000L, NativeStockfishClient.computeSearchTimeoutMs(moveTimeMs = 2_000, depth = 0, searchNodes = 50_000_000L))
+        assertTrue(NativeStockfishClient.computeSearchTimeoutMs(0, 0, 0L) >= NativeStockfishClient.SEARCH_TIMEOUT_MARGIN_MS)
+    }
+
+    @Test
+    fun cancellationSwitchesPollToShortDrainDeadline() {
+        val start = 1_000_000_000L
+        val searchDeadline = start + TimeUnit.MILLISECONDS.toNanos(180_000)
+        assertEquals(searchDeadline, NativeStockfishClient.pollDeadlineNanos(searchDeadline, cancelledAtNanos = null))
+        val cancelledAt = start + TimeUnit.MILLISECONDS.toNanos(300)
+        val drain = NativeStockfishClient.pollDeadlineNanos(searchDeadline, cancelledAt)
+        assertEquals(cancelledAt + TimeUnit.MILLISECONDS.toNanos(NativeStockfishClient.CANCEL_DRAIN_MS), drain)
+        // Never extends past the original search deadline.
+        val late = searchDeadline - TimeUnit.MILLISECONDS.toNanos(100)
+        assertEquals(searchDeadline, NativeStockfishClient.pollDeadlineNanos(searchDeadline, late))
+        assertEquals(0L, NativeStockfishClient.remainingMillis(drain, drain + 1))
+        assertEquals(2_500L, NativeStockfishClient.remainingMillis(drain, cancelledAt))
+    }
+
+    @Test
+    fun drainingStaleLinesPreservesEngineExitMarker() {
+        val queue = LinkedBlockingQueue(listOf("info depth 12 score cp 30 pv e2e4", "bestmove e2e4"))
+        assertFalse(NativeStockfishClient.drainStaleLines(queue))
+        assertTrue(queue.isEmpty())
+
+        queue.addAll(listOf("info depth 3 pv d2d4", NativeStockfishClient.ENGINE_EOF, "bestmove d2d4"))
+        assertTrue(NativeStockfishClient.drainStaleLines(queue))
+        assertEquals(listOf(NativeStockfishClient.ENGINE_EOF), queue.toList())
+    }
+
+    @Test
+    fun searchStateRejectsStaleAndCancelledLines() {
+        val state = UciSearchState()
+        assertFalse(state.awaitingBestMove)
+        state.begin(1L)
+        assertTrue(state.awaitingBestMove)
+        assertTrue(state.accepts(1L, cancelled = false))
+        assertFalse(state.accepts(1L, cancelled = true))
+        assertFalse(state.accepts(2L, cancelled = false))
+
+        // A cancelled search whose bestmove never arrived must be resynchronized first.
+        state.resynced()
+        assertFalse(state.awaitingBestMove)
+        state.begin(2L)
+        assertFalse("stale search must not confirm the newer one", state.confirmBestMove(1L))
+        assertTrue(state.awaitingBestMove)
+        assertTrue(state.confirmBestMove(2L))
+        assertFalse(state.awaitingBestMove)
+        assertFalse(state.accepts(2L, cancelled = false))
+    }
+
+    @Test
+    fun shutdownJoinSharesOneDeadline() {
+        val blockers = List(2) {
+            Thread { runCatching { Thread.sleep(10_000) } }.apply { isDaemon = true; start() }
+        }
+        try {
+            val started = System.nanoTime()
+            assertFalse(NativeStockfishClient.joinAllWithin(blockers, 1_000L))
+            val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+            // Two sequential joins would take ~2 s; one shared deadline stays near 1 s.
+            assertTrue("joins must not add up (took ${elapsedMs} ms)", elapsedMs < 1_800L)
+        } finally {
+            blockers.forEach { it.interrupt() }
+        }
+        val finished = Thread {}.apply { start(); join() }
+        assertTrue(NativeStockfishClient.joinAllWithin(listOf(finished, null), 300L))
+    }
+
+    @Test
+    fun barSearchIsSharedOnlyWhenMainSearchIsFullStrengthStockfishFull() {
+        val full = EngineProfile(
+            StockfishProfiles.FULL_ID, StockfishProfiles.FULL_NAME, EngineKind.NATIVE_STOCKFISH_UCI,
+            depth = 0, moveTimeMs = 2_000
+        )
+        val lite = EngineProfile(StockfishProfiles.LITE_ID, StockfishProfiles.LITE_NAME, EngineKind.NATIVE_STOCKFISH_UCI)
+        val ws = EngineProfile("ws", "WS", EngineKind.EXTERNAL_WS, wsUrl = "ws://localhost:8080")
+        val cloud = EngineProfile("cloud", "Cloud", EngineKind.LICHESS_CLOUD)
+        val maia = EngineProfile("maia", "Maia", EngineKind.MAIA_HUMAN)
+        fun shares(
+            profiles: List<EngineProfile>,
+            variant: ChessVariant = ChessVariant.STANDARD,
+            maiaPrimary: Boolean = false,
+            maiaEvalBar: Boolean = false,
+            maiaFusion: Boolean = false
+        ) = NativeStockfishClient.mainSearchProvidesFullBar(profiles, variant, maiaPrimary, maiaEvalBar, maiaFusion)
+
+        assertTrue(shares(listOf(full, lite)))
+        assertTrue(shares(listOf(maia, full)))
+        assertTrue(shares(listOf(lite.copy(enabled = false), full), ChessVariant.CHESS960))
+
+        assertFalse("Lite-only keeps the independent Full bar", shares(listOf(lite, full.copy(enabled = false))))
+        assertFalse("Lite first resolves to Lite", shares(listOf(lite, full)))
+        assertFalse(shares(listOf(ws, full)))
+        assertFalse("Lichess cloud first", shares(listOf(cloud, full)))
+        assertFalse(shares(listOf(full, cloud)))
+        assertFalse(shares(listOf(full), maiaPrimary = true))
+        assertFalse(shares(listOf(full), maiaEvalBar = true))
+        assertFalse(shares(listOf(full), maiaFusion = true))
+        assertFalse(shares(listOf(full.copy(limitStrength = true))))
+        assertFalse(shares(listOf(full.copy(skillLevel = 10))))
+        assertFalse(shares(listOf(full), ChessVariant.CRAZYHOUSE))
+        // Sharing must not weaken the bar below the independent 2 s / uncapped profile.
+        assertFalse("default depth-12 Full keeps the deeper bar", shares(listOf(full.copy(depth = 12))))
+        assertFalse(shares(listOf(full.copy(moveTimeMs = 1_500))))
+        assertFalse(shares(listOf(full.copy(searchNodes = 1_000_000L))))
+        assertTrue(shares(listOf(full.copy(depth = 20, moveTimeMs = 2_500))))
+        assertTrue("strong analysis preset", shares(listOf(full.copy(depth = 30, multiPv = 1, moveTimeMs = 15_000))))
+        assertFalse(shares(emptyList()))
+    }
+
+    @Test
+    fun onlyScoredFullSnapshotsMirrorIntoBar() {
+        val fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+        fun eval(depth: Int, names: List<String>) = EngineEvaluation(
+            fen = fen, variant = ChessVariant.STANDARD, depth = depth, nodesEvaluated = 1L,
+            scoreCpWhite = 20, activeEngineNames = names
+        )
+        assertTrue(NativeStockfishClient.isFullBarSnapshot(eval(12, listOf(StockfishProfiles.FULL_NAME))))
+        assertFalse(NativeStockfishClient.isFullBarSnapshot(eval(0, listOf(StockfishProfiles.FULL_NAME))))
+        assertFalse(NativeStockfishClient.isFullBarSnapshot(eval(12, listOf(StockfishProfiles.LITE_NAME))))
+        assertFalse(NativeStockfishClient.isFullBarSnapshot(eval(12, listOf("Local Kotlin search"))))
     }
 }
