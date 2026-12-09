@@ -120,6 +120,7 @@ internal class FusionStockfishClient(private val context: Context?) {
                     runCatching { stale?.removeJavascriptInterface("FusionStockfishAndroid") }
                     runCatching { stale?.destroy() }
                 }
+                Unit
             }
             throw e
         } finally {
@@ -127,6 +128,7 @@ internal class FusionStockfishClient(private val context: Context?) {
             lines.close()
             withContext(NonCancellable + Dispatchers.Main.immediate) {
                 if (web === requestWeb) runCatching { web?.evaluateJavascript("window.fusionCancel($id)", null) }
+                Unit
             }
         }
     }.flowOn(Dispatchers.Default)
