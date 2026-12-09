@@ -45,8 +45,16 @@ sealed interface MaiaPrediction {
         val uci: String,
         val confidence: Float,
         val topMoves: List<MaiaPolicyMove> = listOf(MaiaPolicyMove(uci, confidence)),
-        val winProbWhite: Float? = null
-    ) : MaiaPrediction
+        val winProbWhite: Float? = null,
+        /** True only when the detailed inference response contained real policy entries. */
+        val hasPolicy: Boolean = false
+    ) : MaiaPrediction {
+        /** Fusion cannot use the legacy single-move display fallback as policy. */
+        fun fusionPolicy(legalMoves: Set<String>): List<MaiaPolicyMove> =
+            if (!hasPolicy) emptyList() else topMoves.filter {
+                it.uci in legalMoves && it.confidence.isFinite() && it.confidence > 0f
+            }.distinctBy { it.uci }
+    }
     data class Unavailable(val reason: String) : MaiaPrediction
     data object Cancelled : MaiaPrediction
 }
@@ -224,15 +232,16 @@ class NeuralMaia(private val context: Context) {
                                             }
                                         }
                                     }
-                                    if (isEmpty()) add(MaiaPolicyMove(move, topConf))
                                 }
+                                val hasPolicy = topMoves.isNotEmpty()
+                                val displayMoves = topMoves.ifEmpty { listOf(MaiaPolicyMove(move, topConf)) }
                                 val winProb = if (parsed.has("value") && !parsed.isNull("value")) {
                                     parsed.optDouble("value", Double.NaN)
                                         .takeIf { it.isFinite() }
                                         ?.toFloat()
                                         ?.coerceIn(0f, 1f)
                                 } else null
-                                waiter.complete(MaiaPrediction.Ready(move, topConf, topMoves, winProb))
+                                waiter.complete(MaiaPrediction.Ready(move, topConf, displayMoves, winProb, hasPolicy))
                             }
                         }
                     }
@@ -317,8 +326,8 @@ class NeuralMaia(private val context: Context) {
 
     /**
      * Sends one prediction. The page serializes inference and drops stale requests, and
-     * each caller (Board, Live) cancels its own previous job, so a new position never
-     * waits behind an old one — and the two screens cannot starve each other.
+     * each caller (Board, Live) cancels its own previous job. Explicitly cancelling
+     * an inference restarts its worker so subsequent positions are not stuck behind it.
      */
     suspend fun predict(fen: String, history: List<String>, selfElo: Int? = null, enemyElo: Int? = null): MaiaPrediction {
         val model = selectedModel() ?: return MaiaPrediction.Unavailable("No neural Maia model is selected.")

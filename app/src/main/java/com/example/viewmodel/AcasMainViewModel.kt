@@ -652,7 +652,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         variant == ChessVariant.STANDARD && neuralMaia.selected() && s.neuralMaiaRole == NeuralMaiaRole.PRIMARY
 
     private fun isMaiaFusionFor(variant: ChessVariant, s: AcasSettings = settings.value): Boolean =
-        variant == ChessVariant.STANDARD && neuralMaia.selected() && s.neuralMaiaRole == NeuralMaiaRole.FUSION
+        variant == ChessVariant.STANDARD && s.neuralMaiaRole == NeuralMaiaRole.FUSION
 
     private fun usesMaiaEvalBarFor(variant: ChessVariant, s: AcasSettings = settings.value): Boolean =
         variant == ChessVariant.STANDARD && neuralMaia.selected() && s.evalBarSource == EvalBarSource.MAIA_WIN_PROB
@@ -863,9 +863,14 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 enemyElo = if (fusionMode) fusionOptions.enemyElo else null)) {
                 is MaiaPrediction.Ready -> {
                     val legalByUci = targetLegal.associateBy { it.uci }
+                    val policyMoves = if (fusionMode) prediction.fusionPolicy(legalByUci.keys) else prediction.topMoves
+                    if (fusionMode && policyMoves.isEmpty()) {
+                        onNeuralMaiaUnavailable("Fusion α requires a legal Maia policy; none was returned.")
+                        return null
+                    }
                     val resolvedMoves = withContext(Dispatchers.Default) { buildList {
                         val seen = HashSet<String>()
-                        for (candidate in prediction.topMoves) {
+                        for (candidate in policyMoves) {
                             val move = legalByUci[candidate.uci] ?: continue
                             if (seen.add(move.uci)) {
                                 add(
@@ -878,7 +883,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                             }
                             if (!fusionMode && size >= 5) break
                         }
-                        if (isEmpty()) {
+                        if (isEmpty() && !fusionMode) {
                             val fallback = legalByUci[prediction.uci]
                                 ?: error("Maia returned an illegal move.")
                             add(
@@ -890,6 +895,10 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                             )
                         }
                     } }
+                    if (resolvedMoves.isEmpty()) {
+                        onNeuralMaiaUnavailable("Fusion α received no legal Maia policy moves.")
+                        return null
+                    }
                     val fusionFeatures = if (fusionMode) withContext(Dispatchers.Default) {
                         FusionMoveFeaturesCalc.moveFeatures(targetFen, resolvedMoves.map { it.move })
                     } else emptyMap()

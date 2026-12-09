@@ -346,3 +346,29 @@ test('LegacyMaia forwards ranked top moves and White win probability', async () 
     legacy.dispose();
 });
 
+
+
+test('cancelling in-flight inference restarts the worker for the next position', async () => {
+    window.unloadModel();
+    resetLogs();
+    const warm = window.warmUp('base');
+    const first = workers.at(-1);
+    first.emit({ type: 'status', status: 'ready', tokenChannels: 12 });
+    await warm;
+    window.predict(501, 'base', 1500, 1500, START_FEN, [START_FEN]);
+    await tick();
+    assert.ok(first.messages.some(m => m.type === 'inference'));
+    window.cancelPrediction(501);
+    window.predict(502, 'base', 1500, 1500, START_FEN, [START_FEN]);
+    await tick();
+    const next = workers.at(-1);
+    assert.equal(first.terminated, true);
+    assert.notEqual(first, next);
+    assert.ok(!statuses.some(([phase]) => phase === 'failed'));
+    next.emit({ type: 'status', status: 'ready', tokenChannels: 12 });
+    await tick();
+    assert.equal(answerInference(next), 1);
+    await tick();
+    assert.ok(results.some(([id, , , error]) => id === 502 && !error));
+    assert.ok(!results.some(([id]) => id === 501));
+});
