@@ -93,6 +93,8 @@ class FusionAlphaBlendTest {
         assertTrue(switched.pvLines.isEmpty())
         assertTrue(switched.fusionObjectiveLines.isEmpty())
         assertNull(switched.maiaPredictionUci)
+        val oldArrowOnly = objective.copy(pvLines = emptyList())
+        assertNull(FusionBlender.suppressForeignFusionLines(oldArrowOnly, true).maiaPredictionUci)
         assertEquals(objective, FusionBlender.suppressForeignFusionLines(objective, fusionEnabled = false))
         val wasm = objective.copy(activeEngineNames = listOf(FusionStockfishClient.ENGINE_NAME))
         assertEquals(wasm, FusionBlender.suppressForeignFusionLines(wasm, fusionEnabled = true))

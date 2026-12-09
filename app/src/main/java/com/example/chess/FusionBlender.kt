@@ -331,7 +331,10 @@ object FusionBlender {
     /** Hide an old engine's suggestions when a role switch races an in-flight search. */
     fun suppressForeignFusionLines(evaluation: EngineEvaluation, fusionEnabled: Boolean): EngineEvaluation {
         if (!fusionEnabled || evaluation.activeEngineNames.any { it == FusionStockfishClient.ENGINE_NAME } ||
-            evaluation.pvLines.none { !it.isFusionLine }) return evaluation
+            evaluation.pvLines.any { it.isFusionLine }) return evaluation
+        val hasGuidance = evaluation.pvLines.isNotEmpty() || evaluation.maiaPredictionUci != null ||
+            evaluation.opponentReplyUci != null || evaluation.premoveUci != null
+        if (!hasGuidance) return evaluation
         return holdFusionObjective(evaluation).copy(fusionObjectiveLines = emptyList())
     }
 
