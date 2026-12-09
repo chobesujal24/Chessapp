@@ -43,6 +43,7 @@ jobs:
             echo "::error::Gradle process exited with status $result"
             # Surface compiler and Gradle errors as annotations as well as in the log.
             python3 -c 'import sys;from pathlib import Path;lines=[l for l in Path(sys.argv[1]).read_text(errors="replace").splitlines() if not l.startswith("w: ")];out="\n".join(lines[-35:])[-7000:];print("::error::"+out.replace("%","%25").replace("\r","%0D").replace("\n","%0A"))' "$RUNNER_TEMP/android-build.log"
+            python3 -c 'import glob,xml.etree.ElementTree as E; files=glob.glob("app/build/test-results/testDebugUnitTest/TEST-*.xml"); failures=[(t.get("classname"),t.get("name"), (t.find("failure").text or "")[:1200]) for f in files for t in E.parse(f).iter("testcase") if t.find("failure") is not None]; text="\n".join(str(x) for x in failures[:12]); print("::error::Unit test details: "+text.replace("%","%25").replace("\r","%0D").replace("\n","%0A")) if failures else None'
           fi
           exit "$result"
       - name: Assert Room migration tests ran
