@@ -1644,6 +1644,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             // In companion overlay or Fusion mode, when predicting the current side to move,
             // launch Maia immediately in parallel instead of waiting for Stockfish's first PV line.
             val useLiveFusion = isMaiaFusionFor(ChessVariant.STANDARD, s)
+            val fusionLiveStartedNanos = System.nanoTime()
             if (neuralMaia.selected() && (useLiveFusion || neuralMaia.predictsCurrentPosition() || pos.sideToMove != perspective)) {
                 neuralLivePredictionFen = fen
                 neuralLiveRequestedAnchor = null
@@ -1717,11 +1718,20 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                     finalEval = eval
                     if (useLiveFusion) {
                         val pending = neuralLiveJob
-                        if (pending?.isActive == true) viewModelScope.launch {
-                            delay(s.fusionAlpha.maiaWaitMs.toLong())
-                            if (neuralLiveJob === pending && pending.isActive && _liveState.value.detectedFen == fen) {
+                        val native = liveProfiles.firstOrNull { it.enabled && it.kind == EngineKind.NATIVE_STOCKFISH_UCI }
+                        val moveTime = native?.let { if (it.searchNodes > 0 && it.moveTimeMs <= 0) null else it.moveTimeMs.coerceIn(150, 15000) }
+                        val wait = FusionBlender.maiaWaitAfterSearch(s.fusionAlpha.maiaWaitMs, moveTime,
+                            (System.nanoTime() - fusionLiveStartedNanos) / 1_000_000)
+                        if (pending?.isActive == true) {
+                            if (wait == 0L) {
                                 pending.cancel()
                                 onNeuralMaiaUnavailable("Fusion α: Maia did not respond within the wait limit.")
+                            } else viewModelScope.launch {
+                                delay(wait)
+                                if (neuralLiveJob === pending && pending.isActive && _liveState.value.detectedFen == fen) {
+                                    pending.cancel()
+                                    onNeuralMaiaUnavailable("Fusion α: Maia did not respond within the wait limit.")
+                                }
                             }
                         }
                     }
@@ -2951,6 +2961,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 )
             } else null
 
+            val fusionStudioStartedNanos = System.nanoTime()
             // In companion overlay or Fusion mode, launch Maia immediately alongside Stockfish when
             // predicting the current board (Fusion, explicit current mode, or opponent's turn).
             if (pos.variant == ChessVariant.STANDARD && neuralMaia.selected() &&
@@ -3005,11 +3016,20 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                     finalEval = update.evaluation
                     if (useStudioFusion) {
                         val pending = neuralStudioJob
-                        if (pending?.isActive == true) viewModelScope.launch {
-                            delay(s.fusionAlpha.maiaWaitMs.toLong())
-                            if (neuralStudioJob === pending && pending.isActive && _studioState.value.position.toFen() == targetFen) {
+                        val native = profiles.firstOrNull { it.enabled && it.kind == EngineKind.NATIVE_STOCKFISH_UCI }
+                        val moveTime = native?.let { if (it.searchNodes > 0 && it.moveTimeMs <= 0) null else it.moveTimeMs.coerceIn(150, 15000) }
+                        val wait = FusionBlender.maiaWaitAfterSearch(s.fusionAlpha.maiaWaitMs, moveTime,
+                            (System.nanoTime() - fusionStudioStartedNanos) / 1_000_000)
+                        if (pending?.isActive == true) {
+                            if (wait == 0L) {
                                 pending.cancel()
                                 onNeuralMaiaUnavailable("Fusion α: Maia did not respond within the wait limit.")
+                            } else viewModelScope.launch {
+                                delay(wait)
+                                if (neuralStudioJob === pending && pending.isActive && _studioState.value.position.toFen() == targetFen) {
+                                    pending.cancel()
+                                    onNeuralMaiaUnavailable("Fusion α: Maia did not respond within the wait limit.")
+                                }
                             }
                         }
                     }

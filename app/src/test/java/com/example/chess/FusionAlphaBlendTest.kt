@@ -21,6 +21,13 @@ class FusionAlphaBlendTest {
         assertEquals(11, FUSION_PERSONALITIES.size)
     }
 
+    @Test fun maiaWaitHonorsRemainingMovetimeAndClockSearches() {
+        assertEquals(10000L, FusionBlender.maiaWaitAfterSearch(10000, null, 500))
+        assertEquals(150L, FusionBlender.maiaWaitAfterSearch(10000, 500, 350))
+        assertEquals(0L, FusionBlender.maiaWaitAfterSearch(10000, 500, 600))
+        assertEquals(0L, FusionBlender.maiaWaitAfterSearch(10000, null, 1, clockLimited = true))
+    }
+
     @Test fun fusionSearchUsesFullStrengthAndOnlyChangesEnabledNativeProfiles() {
         val native = EngineProfile(id = "native", name = "native", kind = EngineKind.NATIVE_STOCKFISH_UCI,
             multiPv = 3, skillLevel = 5, limitStrength = true)
@@ -115,6 +122,40 @@ class FusionAlphaBlendTest {
         val start = ChessBoardEngine.initialPosition()
         val development = FusionMoveFeaturesCalc.moveFeatures(start.toFen(), ChessBoardEngine.generateLegalMoves(start))
         assertEquals(1.0, development.getValue("g1f3")["development"], 0.0)
+    }
+
+    @Test fun invalidPolicyValuesAreNeverEligible() {
+        val invalid = blend(mapOf("e2e3" to Float.NaN, "e2e4" to 0f),
+            listOf(FusionCandidate("e2e3", cp = 100)))
+        assertTrue(invalid.isEmpty)
+        assertNotNull(invalid.unavailableReason)
+    }
+
+    @Test fun rootMateVetoFallsBackWhenNoPlausibleExactMateExists() {
+        val result = blend(mapOf("e2e3" to 0.9f), listOf(
+            FusionCandidate("e2e4", mate = 2), FusionCandidate("e2e3", mate = 3)))
+        assertTrue(result.usedMaiaFallback)
+        assertFalse(result.ranked.single().safe)
+        assertEquals(3, result.ranked.single().mate!!)
+    }
+
+    @Test fun captureQueenTradeAndCheckFeaturesMatchPosition() {
+        val positionFen = "4k3/8/8/4q3/3Q4/8/8/4K3 w - - 0 4"
+        val position = ChessBoardEngine.fromFen(positionFen)
+        val features = FusionMoveFeaturesCalc.moveFeatures(positionFen, ChessBoardEngine.generateLegalMoves(position))
+        val trade = features.getValue("d4e5")
+        assertEquals(1.0, trade["capture"], 0.0)
+        assertEquals(1.0, trade["queenTrade"], 0.0)
+        assertEquals(1.0, trade["earlyQueen"], 0.0)
+        assertEquals(1.0, trade["check"], 0.0)
+        assertEquals(1.0, trade["exchange"], 0.0)
+    }
+
+    @Test fun sampledOutputIsDeterministicForSeedAndFirstFourFenFields() {
+        val options = FusionAlphaOptions(stockfishWeight = 0, personalVariation = 0, randomness = 100, topP = 100)
+        fun sample(position: String) = FusionBlender.blendAlpha(options, legal,
+            mapOf("e2e3" to 0.55f, "e2e4" to 0.45f), emptyList(), emptyMap(), 42, position, sample = true)
+        assertEquals(sample(fen).ranked.map { it.move }, sample("4k3/8/8/8/8/8/4P3/4K3 w - - 17 9").ranked.map { it.move })
     }
 
     @Test fun moveFeaturesRecognizePawnAdvance() {

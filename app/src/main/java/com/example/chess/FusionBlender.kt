@@ -303,6 +303,13 @@ object FusionBlender {
         )
     }
 
+    /** Upstream caps extra Maia wait by the remaining movetime; clock searches add none. */
+    fun maiaWaitAfterSearch(maiaWaitMs: Int, moveTimeMs: Int?, elapsedMs: Long, clockLimited: Boolean = false): Long {
+        if (clockLimited) return 0
+        val wait = maiaWaitMs.coerceIn(1000, 30000).toLong()
+        return if (moveTimeMs == null) wait else minOf(wait, (moveTimeMs.toLong() - elapsedMs.coerceAtLeast(0)).coerceAtLeast(0))
+    }
+
     /** Fusion's objective search must not inherit a deliberately weakened bot profile. */
     fun fusionSearchProfile(profile: EngineProfile, options: FusionAlphaOptions, legalMoveCount: Int): EngineProfile {
         if (!profile.enabled || profile.kind != EngineKind.NATIVE_STOCKFISH_UCI) return profile
