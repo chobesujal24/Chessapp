@@ -15,6 +15,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import com.example.net.SharedHttpClients
 import okhttp3.OkHttpClient
@@ -22,6 +23,7 @@ import okhttp3.Request
 import java.io.File
 import java.util.Collections
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Two-tier (in-memory LruCache + app cacheDir disk) Chess.com HD piece sprite fetcher.
@@ -48,6 +50,10 @@ class ChessComPieceSpriteCache(context: Context) {
 
     private val _cacheRevision = MutableStateFlow(0)
     val cacheRevision: StateFlow<Int> = _cacheRevision.asStateFlow()
+
+    // Bumped by clearDiskCache; loads issued under an older epoch must not republish into the
+    // just-cleared memory/disk caches (otherwise a clear loses the race with an in-flight fetch).
+    private val clearEpoch = AtomicInteger(0)
 
     companion object {
         private const val RETRY_BACKOFF_MS = 120_000L
@@ -97,14 +103,17 @@ class ChessComPieceSpriteCache(context: Context) {
         }
 
         if (inFlightKeys.add(key)) {
+            val epoch = clearEpoch.get()
             scope.launch {
                 try {
-                    val bmp = loadOrDownload(slug, code)
+                    val bmp = loadOrDownload(slug, code, epoch)
                     if (bmp != null) {
-                        memoryCache.put(key, bmp)
-                        failedUntilMs.remove(key)
-                        _cacheRevision.value = _cacheRevision.value + 1
-                    } else {
+                        if (clearEpoch.get() == epoch) {
+                            memoryCache.put(key, bmp)
+                            failedUntilMs.remove(key)
+                            _cacheRevision.update { it + 1 }
+                        }
+                    } else if (clearEpoch.get() == epoch) {
                         failedUntilMs[key] = System.currentTimeMillis() + RETRY_BACKOFF_MS
                     }
                 } finally {
@@ -122,19 +131,26 @@ class ChessComPieceSpriteCache(context: Context) {
         if (!onlineSpritesEnabled) return
         val slug = style.chessComSlug
         scope.launch {
+            val epoch = clearEpoch.get()
             var loadedAny = false
             for (piece in ALL_PIECES) {
                 val code = pieceCode(piece)
                 val key = "$slug/$code"
                 if (memoryCache.get(key) != null) continue
+                // Honour the failure backoff like getSprite does: a prefetch burst must not
+                // hammer a CDN that is already failing.
+                val retryAt = failedUntilMs[key]
+                if (retryAt != null && System.currentTimeMillis() < retryAt) continue
                 if (!inFlightKeys.add(key)) continue
                 try {
-                    val bmp = loadOrDownload(slug, code)
+                    val bmp = loadOrDownload(slug, code, epoch)
                     if (bmp != null) {
-                        memoryCache.put(key, bmp)
-                        failedUntilMs.remove(key)
-                        loadedAny = true
-                    } else {
+                        if (clearEpoch.get() == epoch) {
+                            memoryCache.put(key, bmp)
+                            failedUntilMs.remove(key)
+                            loadedAny = true
+                        }
+                    } else if (clearEpoch.get() == epoch) {
                         failedUntilMs[key] = System.currentTimeMillis() + RETRY_BACKOFF_MS
                     }
                 } finally {
@@ -142,21 +158,23 @@ class ChessComPieceSpriteCache(context: Context) {
                 }
             }
             if (loadedAny) {
-                _cacheRevision.value = _cacheRevision.value + 1
+                _cacheRevision.update { it + 1 }
             }
         }
     }
 
     fun clearDiskCache() {
         scope.launch {
+            // Loads issued before this point must not republish into the just-cleared caches.
+            clearEpoch.incrementAndGet()
             memoryCache.evictAll()
             failedUntilMs.clear()
             runCatching { cacheRoot.deleteRecursively() }
-            _cacheRevision.value = _cacheRevision.value + 1
+            _cacheRevision.update { it + 1 }
         }
     }
 
-    private fun loadOrDownload(slug: String, code: String): ImageBitmap? {
+    private fun loadOrDownload(slug: String, code: String, expectedEpoch: Int): ImageBitmap? {
         val dir = File(cacheRoot, slug)
         val file = File(dir, "$code.png")
 
@@ -176,12 +194,15 @@ class ChessComPieceSpriteCache(context: Context) {
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
             }.getOrNull()
             if (decoded != null) {
-                runCatching {
-                    dir.mkdirs()
-                    val tmp = File(dir, "$code.png.tmp")
-                    tmp.writeBytes(bytes)
-                    if (file.exists()) file.delete()
-                    tmp.renameTo(file)
+                // A clear issued while this download was in flight must not resurrect the file.
+                if (clearEpoch.get() == expectedEpoch) {
+                    runCatching {
+                        dir.mkdirs()
+                        val tmp = File(dir, "$code.png.tmp")
+                        tmp.writeBytes(bytes)
+                        if (file.exists()) file.delete()
+                        tmp.renameTo(file)
+                    }
                 }
                 return decoded
             }
