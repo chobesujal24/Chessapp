@@ -303,6 +303,15 @@ object FusionBlender {
         )
     }
 
+    /** Fusion's objective search must not inherit a deliberately weakened bot profile. */
+    fun fusionSearchProfile(profile: EngineProfile, options: FusionAlphaOptions, legalMoveCount: Int): EngineProfile {
+        if (!profile.enabled || profile.kind != EngineKind.NATIVE_STOCKFISH_UCI) return profile
+        val opts = options.clamped()
+        val legal = legalMoveCount.coerceIn(1, 256)
+        val requested = maxOf(opts.multiPv, if (opts.stockfishWeight == 0) legal else opts.candidateMoves)
+        return profile.copy(multiPv = minOf(legal, requested), skillLevel = 20, limitStrength = false)
+    }
+
     /** Converts engine PV lines into side-to-move-perspective Fusion candidates. */
     fun fusionCandidates(
         engineLines: List<PvLine>,

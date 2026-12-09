@@ -1654,8 +1654,9 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             // do not free & reallocate ThreadPool/SharedHistories/TT mid-game.
             // In Fusion mode request the configured number of candidate PV lines.
             val (liveThreadCap, liveHashCap) = interactiveBudget(conserveMemory = true)
-            val liveProfiles = (if (neuralMaia.selected()) s.engineProfiles.filterNot { it.kind == EngineKind.MAIA_HUMAN } else s.engineProfiles)
-                .map { profile ->
+            val liveProfiles = (if (neuralMaia.selected()) s.engineProfiles.filterNot {
+                it.kind == EngineKind.MAIA_HUMAN || (useLiveFusion && it.kind in setOf(EngineKind.EXTERNAL_WS, EngineKind.LICHESS_CLOUD))
+            } else s.engineProfiles).map { profile ->
                     var adjusted = if (profile.kind == EngineKind.NATIVE_STOCKFISH_UCI &&
                         (profile.threads > liveThreadCap || profile.hashMb > liveHashCap)
                     ) {
@@ -1665,8 +1666,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                         )
                     } else profile
                     if (useLiveFusion && adjusted.enabled && adjusted.kind == EngineKind.NATIVE_STOCKFISH_UCI) {
-                        val count = if (s.fusionAlpha.stockfishWeight == 0) ChessBoardEngine.generateLegalMoves(pos).size else s.fusionAlpha.candidateMoves
-                        adjusted = adjusted.copy(multiPv = maxOf(adjusted.multiPv, s.fusionAlpha.multiPv, count))
+                        adjusted = FusionBlender.fusionSearchProfile(adjusted, s.fusionAlpha, ChessBoardEngine.generateLegalMoves(pos).size)
                     }
                     adjusted
                 }
@@ -2917,7 +2917,9 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             // pool & TT reallocations (especially during bot play and while WebViews run).
             // In Fusion mode request the configured number of candidate PV lines.
             val profiles = (if (pos.variant == ChessVariant.STANDARD && neuralMaia.selected()) {
-                s.engineProfiles.filterNot { it.kind == EngineKind.MAIA_HUMAN }
+                s.engineProfiles.filterNot {
+                    it.kind == EngineKind.MAIA_HUMAN || (useStudioFusion && it.kind in setOf(EngineKind.EXTERNAL_WS, EngineKind.LICHESS_CLOUD))
+                }
             } else s.engineProfiles).map { p ->
                 var adjusted = if (p.kind == EngineKind.NATIVE_STOCKFISH_UCI &&
                     (p.threads > studioThreadCap || p.hashMb > studioHashCap)
@@ -2928,8 +2930,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                     )
                 } else p
                 if (useStudioFusion && adjusted.enabled && adjusted.kind == EngineKind.NATIVE_STOCKFISH_UCI) {
-                    val count = if (s.fusionAlpha.stockfishWeight == 0) ChessBoardEngine.generateLegalMoves(pos).size else s.fusionAlpha.candidateMoves
-                    adjusted = adjusted.copy(multiPv = maxOf(adjusted.multiPv, s.fusionAlpha.multiPv, count))
+                    adjusted = FusionBlender.fusionSearchProfile(adjusted, s.fusionAlpha, ChessBoardEngine.generateLegalMoves(pos).size)
                 }
                 adjusted
             }

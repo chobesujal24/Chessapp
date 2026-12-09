@@ -21,6 +21,21 @@ class FusionAlphaBlendTest {
         assertEquals(11, FUSION_PERSONALITIES.size)
     }
 
+    @Test fun fusionSearchUsesFullStrengthAndOnlyChangesEnabledNativeProfiles() {
+        val native = EngineProfile(id = "native", name = "native", kind = EngineKind.NATIVE_STOCKFISH_UCI,
+            multiPv = 3, skillLevel = 5, limitStrength = true)
+        val fusion = FusionBlender.fusionSearchProfile(native, FusionAlphaOptions(), 20)
+        assertEquals(16, fusion.multiPv)
+        assertEquals(20, fusion.skillLevel)
+        assertFalse(fusion.limitStrength)
+        assertEquals(20, FusionBlender.fusionSearchProfile(native, FusionAlphaOptions(stockfishWeight = 0), 20).multiPv)
+        assertEquals(7, FusionBlender.fusionSearchProfile(native, FusionAlphaOptions(), 7).multiPv)
+        val disabled = native.copy(enabled = false)
+        assertEquals(disabled, FusionBlender.fusionSearchProfile(disabled, FusionAlphaOptions(), 20))
+        val external = native.copy(kind = EngineKind.EXTERNAL_WS)
+        assertEquals(external, FusionBlender.fusionSearchProfile(external, FusionAlphaOptions(), 20))
+    }
+
     @Test fun identityMatchesUpstreamJavascriptVectors() {
         assertEquals(0.3950773417018354, FusionIdentity.seededValue(1, "style:defense"), 0.0)
         assertEquals(0.07953424123115838, FusionIdentity.seededValue(Int.MAX_VALUE, "sample:gate:abc"), 0.0)
