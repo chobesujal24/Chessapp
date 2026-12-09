@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.util.Log
 import androidx.core.content.FileProvider
 import com.example.BuildConfig
 import com.example.chess.OpeningExplorer
@@ -593,7 +594,13 @@ class AppUpdateManager(
                 }
             }
         }
-        val apk = selectApkVariant(obj, Build.SUPPORTED_ABIS) ?: obj
+        val variantApk = selectApkVariant(obj, Build.SUPPORTED_ABIS)
+        if (variantApk == null && obj.optJSONObject("apkVariants") != null) {
+            // A variant manifest existed but none matched this device — record that it was
+            // ignored so fallback-to-universal is diagnosable from logcat.
+            Log.d("AppUpdateManager", "No apkVariants entry for ${Build.SUPPORTED_ABIS.joinToString()} — using universal apkUrl")
+        }
+        val apk = variantApk ?: obj
         return RemoteUpdateManifest(
             appVersionCode = obj.optInt("appVersionCode", BuildConfig.VERSION_CODE),
             appVersionName = obj.optString("appVersionName", BuildConfig.VERSION_NAME),

@@ -60,6 +60,8 @@ class ChessComPubApiClient(
     private val httpClient: OkHttpClient = SharedHttpClients.base.newBuilder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(12, TimeUnit.SECONDS)
+        // Bounds the whole call: readTimeout alone resets on every trickled byte.
+        .callTimeout(60, TimeUnit.SECONDS)
         .build()
 ) {
     companion object {

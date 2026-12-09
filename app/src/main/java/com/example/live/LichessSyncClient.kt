@@ -29,6 +29,8 @@ class LichessSyncClient(
     private val httpClient: OkHttpClient = SharedHttpClients.base.newBuilder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)
+        // Bounds the whole NDJSON stream: readTimeout alone resets on every trickled chunk.
+        .callTimeout(60, TimeUnit.SECONDS)
         .build()
 ) {
     companion object {

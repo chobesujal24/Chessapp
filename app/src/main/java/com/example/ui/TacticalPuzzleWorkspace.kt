@@ -67,6 +67,7 @@ import com.example.chess.PuzzleSource
 import com.example.chess.Square
 import com.example.chess.TacticalPuzzleUiState
 import com.example.data.AcasSettings
+import com.example.ui.components.FloatingDockReservedHeight
 import com.example.ui.components.PastelBentoCard
 import com.example.ui.components.PastelCardTone
 import com.example.ui.components.SegmentedTickProgressBar
@@ -787,7 +788,7 @@ fun TacticalPuzzleWorkspace(
             )
         }
 
-        Spacer(modifier = Modifier.height(112.dp).navigationBarsPadding())
+        Spacer(modifier = Modifier.height(FloatingDockReservedHeight + 32.dp).navigationBarsPadding())
     }
 }
 
