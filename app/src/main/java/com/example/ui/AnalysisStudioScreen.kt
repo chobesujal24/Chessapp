@@ -126,6 +126,7 @@ import com.example.chess.formatMaiaBadge
 import com.example.chess.formatMaiaWinProb
 import com.example.coach.CoachToolAction
 import com.example.ui.ChessPieceRenderer.drawChessComPiece
+import com.example.ui.components.FloatingDockReservedHeight
 import com.example.ui.components.PastelBentoCard
 import com.example.ui.components.PastelCardTone
 import com.example.ui.components.StatusDotPill
@@ -1394,7 +1395,7 @@ fun AnalysisStudioScreen(
                             }
                         }
 
-                        Spacer(Modifier.height(108.dp).navigationBarsPadding())
+                        Spacer(Modifier.height(FloatingDockReservedHeight + 28.dp).navigationBarsPadding())
                             }
                         }
                     }

@@ -67,7 +67,9 @@ object PgnParser {
         }
 
         val startFen = headers["FEN"]?.takeIf { it.isNotBlank() }
-        if (strict && variant == ChessVariant.CHESS960 && startFen == null) return null
+        // A Chess960 back rank cannot be recovered from the moves alone; replaying on a random
+        // start silently corrupts the game. Require the PGN's FEN/SetUp tag in every mode.
+        if (variant == ChessVariant.CHESS960 && startFen == null) return null
         val startPos = if (startFen != null) {
             if (strict) FenValidation.parsePlayable(startFen, variant) ?: return null
             else ChessBoardEngine.fromFen(startFen, variant)
@@ -154,10 +156,16 @@ object PgnParser {
         blackName: String = "Black",
         result: String = "*",
         site: String = "Live Arena",
-        variant: ChessVariant = ChessVariant.STANDARD
+        variant: ChessVariant = ChessVariant.STANDARD,
+        startFen: String? = null
     ): ParsedPgnGame? {
         if (movesSan.isEmpty()) return null
-        val startPos = ChessBoardEngine.initialPosition(variant)
+        val startPos = when {
+            startFen != null -> ChessBoardEngine.fromFen(startFen, variant)
+            // Chess960 has no canonical start; never replay its moves on a random back rank.
+            variant == ChessVariant.CHESS960 -> return null
+            else -> ChessBoardEngine.initialPosition(variant)
+        }
         val plies = mutableListOf<ParsedPly>()
         val positions = mutableListOf(startPos)
         var currentPos = startPos
@@ -211,7 +219,10 @@ object PgnParser {
         blackName: String = "Black"
     ): ParsedPgnGame? {
         if (moveHistory.isEmpty()) return null
-        val startPos = positionHistory.firstOrNull() ?: ChessBoardEngine.initialPosition(variant)
+        val firstPosition = positionHistory.firstOrNull()
+        // Without the stored start a Chess960 game would be rebuilt on a random back rank.
+        if (firstPosition == null && variant == ChessVariant.CHESS960) return null
+        val startPos = firstPosition ?: ChessBoardEngine.initialPosition(variant)
         val plies = mutableListOf<ParsedPly>()
         val positions = mutableListOf(startPos)
         var pos = startPos

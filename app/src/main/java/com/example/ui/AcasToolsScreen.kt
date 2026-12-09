@@ -273,7 +273,7 @@ fun AcasToolsScreen(
                         AcasToolTab.BOOK_SMITH -> BookSmithModule(viewModel)
                         AcasToolTab.ARCHIVE -> MatchArchiveModule(viewModel, onOpenLoadedPositionInStudio)
                     }
-                    Spacer(Modifier.height(112.dp).navigationBarsPadding())
+                    Spacer(Modifier.height(FloatingDockReservedHeight + 32.dp).navigationBarsPadding())
                 }
             }
         }
@@ -1223,7 +1223,7 @@ private fun DoppelMaiaTab(viewModel: AcasMainViewModel, modifier: Modifier = Mod
             Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 DoppelMaiaHeuristicModule(viewModel)
-                Spacer(Modifier.height(112.dp).navigationBarsPadding())
+                Spacer(Modifier.height(FloatingDockReservedHeight + 32.dp).navigationBarsPadding())
             }
         } else {
             MaiaTrainerPane(viewModel, Modifier.weight(1f).padding(bottom = FloatingDockReservedHeight + 8.dp).navigationBarsPadding())

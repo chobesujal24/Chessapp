@@ -105,7 +105,7 @@ fun OnboardingScreen(
                         color = androidx.compose.ui.graphics.Color.White,
                         border = androidx.compose.foundation.BorderStroke(
                             1.dp,
-                            if (palette.isDark) palette.outlineSubtle else androidx.compose.ui.graphics.Color(0x180F172A)
+                            palette.cardHairline
                         ),
                         shadowElevation = if (palette.isDark) 0.dp else 3.dp,
                         modifier = Modifier.size(48.dp)

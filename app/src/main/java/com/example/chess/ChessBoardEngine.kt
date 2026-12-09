@@ -610,11 +610,18 @@ object ChessBoardEngine {
         return countAttackers(pos, target, byColor) > 0
     }
 
+    // Hoisted: countAttackers runs up to 128x per position inside findHangingPieces, so the
+    // delta tables must not be re-allocated on every call.
+    private val PAWN_ATTACK_DF = intArrayOf(-1, 1)
+    private val KNIGHT_ATTACK_DELTAS = arrayOf(-2 to -1, -2 to 1, -1 to -2, -1 to 2, 1 to -2, 1 to 2, 2 to -1, 2 to 1)
+    private val DIAGONAL_ATTACK_DELTAS = arrayOf(-1 to -1, -1 to 1, 1 to -1, 1 to 1)
+    private val ORTHOGONAL_ATTACK_DELTAS = arrayOf(-1 to 0, 1 to 0, 0 to -1, 0 to 1)
+
     fun countAttackers(pos: ChessPosition, target: Square, byColor: PieceColor): Int {
         var count = 0
         val pawnRank = if (byColor == PieceColor.WHITE) target.rank - 1 else target.rank + 1
         if (pawnRank in 0..7) {
-            for (df in listOf(-1, 1)) {
+            for (df in PAWN_ATTACK_DF) {
                 val pf = target.file + df
                 if (pf in 0..7) {
                     val p = pos.pieceAt(pf, pawnRank)
@@ -622,8 +629,7 @@ object ChessBoardEngine {
                 }
             }
         }
-        val knightDeltas = arrayOf(-2 to -1, -2 to 1, -1 to -2, -1 to 2, 1 to -2, 1 to 2, 2 to -1, 2 to 1)
-        for ((df, dr) in knightDeltas) {
+        for ((df, dr) in KNIGHT_ATTACK_DELTAS) {
             val p = pos.pieceAt(target.file + df, target.rank + dr)
             if (p != null && p.color == byColor && p.type == PieceType.KNIGHT) count++
         }
@@ -634,7 +640,7 @@ object ChessBoardEngine {
                 if (p != null && p.color == byColor && p.type == PieceType.KING) count++
             }
         }
-        for ((df, dr) in arrayOf(-1 to -1, -1 to 1, 1 to -1, 1 to 1)) {
+        for ((df, dr) in DIAGONAL_ATTACK_DELTAS) {
             var nf = target.file + df
             var nr = target.rank + dr
             while (nf in 0..7 && nr in 0..7) {
@@ -646,7 +652,7 @@ object ChessBoardEngine {
                 nf += df; nr += dr
             }
         }
-        for ((df, dr) in arrayOf(-1 to 0, 1 to 0, 0 to -1, 0 to 1)) {
+        for ((df, dr) in ORTHOGONAL_ATTACK_DELTAS) {
             var nf = target.file + df
             var nr = target.rank + dr
             while (nf in 0..7 && nr in 0..7) {

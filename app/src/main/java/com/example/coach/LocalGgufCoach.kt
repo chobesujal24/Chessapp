@@ -76,12 +76,14 @@ class LocalGgufCoach {
                         check(answer.isNotEmpty()) { "The local model returned an empty answer" }
                         continuation.resume(answer)
                     }
-                } catch (e: Exception) {
+                } catch (t: Throwable) {
                     synchronized(lock) { ownedHandle = 0L }
-                    if (continuation.isActive) continuation.resumeWithException(e)
-                } catch (e: LinkageError) {
-                    synchronized(lock) { ownedHandle = 0L }
-                    if (continuation.isActive) continuation.resumeWithException(IllegalStateException("Local GGUF runtime is unavailable on this device", e))
+                    // Resume first so the caller never hangs, even for Errors that escaped the
+                    // old Exception/LinkageError catches (e.g. OutOfMemoryError while decoding
+                    // a large answer) and would otherwise kill the executor thread silently.
+                    if (continuation.isActive) continuation.resumeWithException(localGgufFailure(t))
+                    // Fatal VM errors must still surface after the coroutine has been resumed.
+                    if (isFatalVmError(t)) throw t
                 }
             }
         }
@@ -96,6 +98,16 @@ class LocalGgufCoach {
         }
     }
 }
+
+/** Maps a failure from the native GGUF runtime to the exception surfaced to the caller. */
+internal fun localGgufFailure(t: Throwable): Throwable = when (t) {
+    is LinkageError -> IllegalStateException("Local GGUF runtime is unavailable on this device", t)
+    is Exception -> t
+    else -> IllegalStateException("Local GGUF generation failed", t)
+}
+
+/** Only fatal VM errors (OOM, stack overflow, internal errors) are rethrown after resuming. */
+internal fun isFatalVmError(t: Throwable): Boolean = t is VirtualMachineError
 
 internal fun localCoachContext(payload: CoachPayload?): String = if (payload == null) "" else
     "Side to move: ${payload.sideToMove}. Best move: ${payload.bestMoveSan}. Evaluation: ${payload.evalAfterCp} centipawns. " +

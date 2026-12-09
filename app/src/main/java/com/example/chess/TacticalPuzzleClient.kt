@@ -23,6 +23,8 @@ class TacticalPuzzleClient(
     private val httpClient: OkHttpClient = SharedHttpClients.base.newBuilder()
         .connectTimeout(7, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
+        // Small bounded payloads; a trickling server must not keep the call alive forever.
+        .callTimeout(30, TimeUnit.SECONDS)
         .build()
 ) {
     companion object {
