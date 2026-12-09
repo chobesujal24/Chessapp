@@ -1,7 +1,7 @@
 package com.example.ui
 
 
-import android.text.paint.TextPaint
+import android.text.TextPaint
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -741,7 +741,6 @@ private fun AppThemeSwatchCard(
     }
 }
 
-@Composable
 /** Exact five-column gallery of textured board swatches (target layout). */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable

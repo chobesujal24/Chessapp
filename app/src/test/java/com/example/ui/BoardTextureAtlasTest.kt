@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.graphics.Shader
+import androidx.compose.ui.geometry.Size
 import com.example.ui.theme.AcasBoardThemes
 import com.example.ui.theme.BoardSurfaceStyle
 import org.junit.Assert.assertNotNull
@@ -57,8 +58,9 @@ class BoardTextureAtlasTest {
         val second = BoardTextureAtlas.brushFor(context, style)
         assertNotNull(first)
         assertTrue("brush must be a cached ShaderBrush", first === second)
-        // A ShaderBrush must expose a real tiled shader, not a plain color.
-        val shader = (first as androidx.compose.ui.graphics.ShaderBrush).shader
+        // A ShaderBrush must produce a real tiled shader, not a plain color.
+        val shader = (first as androidx.compose.ui.graphics.ShaderBrush)
+            .createShader(Size(64f, 64f))
         assertTrue("expected tiled shader for $style", shader is Shader)
     }
 }
