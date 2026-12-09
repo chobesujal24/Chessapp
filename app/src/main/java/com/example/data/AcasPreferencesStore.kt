@@ -1063,6 +1063,9 @@ internal fun fusionAlphaJson(options: FusionAlphaOptions): JSONObject = JSONObje
     put("randomSeed", options.randomSeed)
     put("personalVariation", options.personalVariation)
     put("maiaWaitMs", options.maiaWaitMs)
+    put("hashMb", options.hashMb)
+    put("moveOverheadMs", options.moveOverheadMs)
+    put("showWdl", options.showWdl)
 }
 
 internal fun parseFusionAlpha(raw: String?, legacyCpLoss: Int?): FusionAlphaOptions {
@@ -1087,7 +1090,10 @@ internal fun parseFusionAlpha(raw: String?, legacyCpLoss: Int?): FusionAlphaOpti
             topP = json.optInt("topP", defaults.topP),
             randomSeed = json.optInt("randomSeed", defaults.randomSeed),
             personalVariation = json.optInt("personalVariation", defaults.personalVariation),
-            maiaWaitMs = json.optInt("maiaWaitMs", defaults.maiaWaitMs)
+            maiaWaitMs = json.optInt("maiaWaitMs", defaults.maiaWaitMs),
+            hashMb = json.optInt("hashMb", defaults.hashMb),
+            moveOverheadMs = json.optInt("moveOverheadMs", defaults.moveOverheadMs),
+            showWdl = json.optBoolean("showWdl", defaults.showWdl)
         ).clamped()
     } catch (_: Exception) { defaults.clamped() }
 }

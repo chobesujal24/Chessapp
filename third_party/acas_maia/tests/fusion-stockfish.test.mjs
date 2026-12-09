@@ -26,7 +26,7 @@ test('initializes a full-strength single-thread engine and waits for configurati
     ready(worker);
     assert.deepEqual(worker.messages.slice(1), [
         'setoption name Threads value 1', 'setoption name Hash value 32',
-        'setoption name UCI_ShowWDL value true', 'setoption name Skill Level value 20',
+        'setoption name Move Overhead value 10', 'setoption name UCI_ShowWDL value true', 'setoption name Skill Level value 20',
         'setoption name UCI_LimitStrength value false', 'isready',
         'setoption name MultiPV value 16', 'isready'
     ]);
@@ -78,4 +78,17 @@ test('rejects injected UCI and reports worker errors', () => {
     assert.deepEqual(failures, ['crashed']);
     assert.ok(worker.terminated);
     assert.throws(() => host.search(request(2)));
+});
+
+
+test('applies upstream hash, move overhead and WDL options per search', () => {
+    const { host, worker } = setup();
+    ready(worker);
+    host.search({ ...request(1), hashMb: 64, moveOverheadMs: 5000, showWdl: false });
+    assert.deepEqual(worker.messages.slice(-5), ['setoption name Hash value 64',
+        'setoption name Move Overhead value 5000', 'setoption name UCI_ShowWDL value false',
+        'setoption name MultiPV value 16', 'isready']);
+    assert.throws(() => host.search({ ...request(2), hashMb: 513 }));
+    assert.throws(() => host.search({ ...request(2), moveOverheadMs: -1 }));
+    host.close();
 });

@@ -446,7 +446,10 @@ data class FusionAlphaOptions(
     /** 0–100. Default 35 — seeded individual style, independent of Personality Strength. */
     val personalVariation: Int = 35,
     /** 1000–30000 ms. Default 10000 — maximum extra wait for the mandatory Maia policy. */
-    val maiaWaitMs: Int = 10000
+    val maiaWaitMs: Int = 10000,
+    val hashMb: Int = 32,
+    val moveOverheadMs: Int = 10,
+    val showWdl: Boolean = true
 ) {
     /** Applies the upstream `setOption` spin clamps (round + coerce + combo resolve). */
     fun clamped(): FusionAlphaOptions = copy(
@@ -465,7 +468,9 @@ data class FusionAlphaOptions(
         topP = topP.coerceIn(1, 100),
         randomSeed = randomSeed.coerceIn(0, 2147483647),
         personalVariation = personalVariation.coerceIn(0, 100),
-        maiaWaitMs = maiaWaitMs.coerceIn(1000, 30000)
+        maiaWaitMs = maiaWaitMs.coerceIn(1000, 30000),
+        hashMb = hashMb.coerceIn(1, 512),
+        moveOverheadMs = moveOverheadMs.coerceIn(0, 5000)
     )
 
     companion object {

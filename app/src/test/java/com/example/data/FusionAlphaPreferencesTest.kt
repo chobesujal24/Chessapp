@@ -17,7 +17,7 @@ class FusionAlphaPreferencesTest {
     @Test fun optionsRoundTripWithoutLosingPersonalization() {
         val options = FusionAlphaOptions(personality = "Tactical", stockfishWeight = 45,
             randomSeed = 2147483647, candidateMoves = 21, tacticalSafety = false,
-            maiaWaitMs = 15000, personalVariation = 73)
+            maiaWaitMs = 15000, personalVariation = 73, hashMb = 128, moveOverheadMs = 100, showWdl = false)
         assertEquals(options, parseFusionAlpha(fusionAlphaJson(options).toString(), 20))
     }
 

@@ -62,7 +62,7 @@ internal class FusionStockfishClient(private val context: Context?) {
         view.loadUrl(MaiaWebView.FUSION_STOCKFISH)
     }
 
-    fun searchStream(pos: ChessPosition, profile: EngineProfile): Flow<UciStreamSnapshot> = flow {
+    fun searchStream(pos: ChessPosition, profile: EngineProfile, options: FusionAlphaOptions = FusionAlphaOptions()): Flow<UciStreamSnapshot> = flow {
         require(pos.variant == ChessVariant.STANDARD) { "Fusion supports standard chess only." }
         val legal = ChessBoardEngine.generateLegalMoves(pos)
         if (legal.isEmpty()) return@flow
@@ -74,6 +74,9 @@ internal class FusionStockfishClient(private val context: Context?) {
             put("id", id)
             put("fen", pos.toFen())
             put("multiPv", count)
+            put("hashMb", options.clamped().hashMb)
+            put("moveOverheadMs", options.clamped().moveOverheadMs)
+            put("showWdl", options.showWdl)
             put("go", UciSearchSettings.goCommand(profile.depth, profile.moveTimeMs, profile.searchNodes))
         }
         try {

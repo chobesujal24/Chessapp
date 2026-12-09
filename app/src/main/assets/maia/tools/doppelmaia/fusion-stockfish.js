@@ -17,6 +17,7 @@ export class FusionStockfish {
         this.state = 'uci';
         this.current = null;
         this.queued = null;
+        this.options = { hashMb: 32, moveOverheadMs: 10, showWdl: true };
         this.worker = createWorker();
         this.worker.onmessage = event => this.receive(event.data);
         this.worker.onerror = event => this.fail(event.message || 'Stockfish 18 worker failed.');
@@ -25,11 +26,15 @@ export class FusionStockfish {
     }
 
     search(request) {
+        request = { hashMb: 32, moveOverheadMs: 10, showWdl: true, ...request };
         if (this.state === 'closed') throw new Error('Stockfish 18 worker is closed.');
         if (!request || !Number.isSafeInteger(request.id) || request.id < 1 ||
             typeof request.fen !== 'string' || /[\r\n]/.test(request.fen) ||
             !/^go (?:[a-z0-9 ]+)$/.test(request.go) ||
-            !Number.isInteger(request.multiPv) || request.multiPv < 1 || request.multiPv > 256) {
+            !Number.isInteger(request.multiPv) || request.multiPv < 1 || request.multiPv > 256 ||
+            !Number.isInteger(request.hashMb) || request.hashMb < 1 || request.hashMb > 512 ||
+            !Number.isInteger(request.moveOverheadMs) || request.moveOverheadMs < 0 || request.moveOverheadMs > 5000 ||
+            typeof request.showWdl !== 'boolean') {
             throw new Error('Invalid Stockfish search request.');
         }
         if (this.queued) this.onLine(this.queued.id, 'cancelled');
@@ -55,6 +60,12 @@ export class FusionStockfish {
         this.current = this.queued;
         this.queued = null;
         this.state = 'configuring';
+        for (const [key, name] of [['hashMb', 'Hash'], ['moveOverheadMs', 'Move Overhead'], ['showWdl', 'UCI_ShowWDL']]) {
+            if (this.options[key] !== this.current[key]) {
+                this.worker.postMessage(`setoption name ${name} value ${this.current[key]}`);
+                this.options[key] = this.current[key];
+            }
+        }
         this.worker.postMessage(`setoption name MultiPV value ${this.current.multiPv}`);
         this.worker.postMessage('isready');
     }
@@ -66,6 +77,7 @@ export class FusionStockfish {
             if (this.state === 'uci' && line === 'uciok') {
                 this.worker.postMessage('setoption name Threads value 1');
                 this.worker.postMessage('setoption name Hash value 32');
+                this.worker.postMessage('setoption name Move Overhead value 10');
                 this.worker.postMessage('setoption name UCI_ShowWDL value true');
                 this.worker.postMessage('setoption name Skill Level value 20');
                 this.worker.postMessage('setoption name UCI_LimitStrength value false');

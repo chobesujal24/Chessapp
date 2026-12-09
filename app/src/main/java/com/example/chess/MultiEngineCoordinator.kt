@@ -422,7 +422,7 @@ class MultiEngineCoordinator(
                     stockfishProfile ?: EngineProfile(id = "fusion_wasm", name = "Fusion α", kind = EngineKind.NATIVE_STOCKFISH_UCI, depth = 12),
                     fusionStockfish, legal.size
                 )
-                fusionStockfishClient.searchStream(pos, searchProfile).collect { snap ->
+                fusionStockfishClient.searchStream(pos, searchProfile, fusionStockfish).collect { snap ->
                         val evaluation = buildEvaluationSnapshot(
                             ctx = SearchContext(contemptCp = clampedContempt), pos = pos, legal = legal,
                             pvLines = snap.pvLines, depth = snap.depth, nodes = snap.nodes,

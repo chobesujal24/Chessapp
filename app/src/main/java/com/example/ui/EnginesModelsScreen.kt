@@ -1181,6 +1181,18 @@ private fun FusionAlphaSettings(options: FusionAlphaOptions, onUpdate: (FusionAl
         NeumorphicSliderRow(label = "Maia wait (ms)", valueText = options.maiaWaitMs.toString(),
             value = options.maiaWaitMs.toFloat(), range = 1000f..30000f,
             onValueChange = { onUpdate(options.copy(maiaWaitMs = it.roundToInt())) })
+        NeumorphicSliderRow(label = "Hash (MB)", valueText = options.hashMb.toString(),
+            value = options.hashMb.toFloat(), range = 1f..512f,
+            onValueChange = { onUpdate(options.copy(hashMb = it.roundToInt())) })
+        NeumorphicSliderRow(label = "Move overhead (ms)", valueText = options.moveOverheadMs.toString(),
+            value = options.moveOverheadMs.toFloat(), range = 0f..5000f,
+            onValueChange = { onUpdate(options.copy(moveOverheadMs = it.roundToInt())) })
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("Show WDL", style = MaterialTheme.typography.labelMedium, color = theme.textPrimary)
+            NeumorphicToggle(checked = options.showWdl,
+                onCheckedChange = { onUpdate(options.copy(showWdl = it)) })
+        }
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween) {
             Text("Tactical safety", style = MaterialTheme.typography.labelMedium, color = theme.textPrimary)
