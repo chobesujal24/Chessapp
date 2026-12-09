@@ -632,6 +632,7 @@ internal fun FusionAlphaEngineCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun NeuralMaiaEngineCard(
     selection: NeuralMaiaSelection,
