@@ -720,7 +720,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         val clamped = cpLoss.coerceIn(0, 1000)
         viewModelScope.launch {
             prefsStore.setFusionMaxCpLoss(clamped)
-            if (isMaiaFusionFor(_studioState.value.position.variant)) {
+            if (isMaiaFusionFor(_studioState.value.position.variant) && isPlayersTurnInStudio(_studioState.value)) {
                 evaluateStudioPosition(speakAlert = false)
             }
             val live = _liveState.value
@@ -750,7 +750,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         fusionSettingsJob = viewModelScope.launch {
             delay(400)
             neuralMaiaPredictionCache = null
-            if (isMaiaFusionFor(_studioState.value.position.variant)) evaluateStudioPosition(speakAlert = false)
+            if (isMaiaFusionFor(_studioState.value.position.variant) && isPlayersTurnInStudio(_studioState.value))
+                evaluateStudioPosition(speakAlert = false)
             val live = _liveState.value
             if (live.boardDetected && isMaiaFusionFor(ChessVariant.STANDARD)) {
                 evaluateLiveFen(live.detectedFen, live.orientationWhite, live.detectedHost, speakAlert = false)
