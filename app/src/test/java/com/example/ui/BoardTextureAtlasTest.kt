@@ -58,7 +58,7 @@ class BoardTextureAtlasTest {
         assertNotNull(first)
         assertTrue("brush must be a cached ShaderBrush", first === second)
         // A ShaderBrush must expose a real tiled shader, not a plain color.
-        val shader = (first as androidx.compose.ui.graphics.ShaderBrush).shader
+        val shader = (first as androidx.compose.foundation.brush.ShaderBrush).shader
         assertTrue("expected tiled shader for $style", shader is Shader)
     }
 }

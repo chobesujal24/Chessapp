@@ -1,7 +1,7 @@
 package com.example.ui
 
 
-import android.text.paint.TextPaint
+import android.text.TextPaint
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
