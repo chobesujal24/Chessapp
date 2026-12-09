@@ -329,7 +329,7 @@ class NeuralMaia(private val context: Context) {
      * each caller (Board, Live) cancels its own previous job. Explicitly cancelling
      * an inference restarts its worker so subsequent positions are not stuck behind it.
      */
-    suspend fun predict(fen: String, history: List<String>, selfElo: Int? = null, enemyElo: Int? = null): MaiaPrediction {
+    suspend fun predict(fen: String, history: List<String>, selfElo: Int? = null, enemyElo: Int? = null, fusion: Boolean = false): MaiaPrediction {
         val model = selectedModel() ?: return MaiaPrediction.Unavailable("No neural Maia model is selected.")
         val elo = selfElo?.coerceIn(600, 3200) ?: prefs.getInt("elo", 1500)
         val opponentElo = enemyElo?.coerceIn(600, 3200) ?: prefs.getInt("opponent_elo", elo)
@@ -345,7 +345,7 @@ class NeuralMaia(private val context: Context) {
                         error("Maia page did not start.")
                     }
                 val frames = JSONArray(history).toString()
-                val args = "$id,${JSONObject.quote(model)},$elo,$opponentElo,${JSONObject.quote(fen)},$frames"
+                val args = "$id,${JSONObject.quote(model)},$elo,$opponentElo,${JSONObject.quote(fen)},$frames,$fusion"
                 val view = web
                 if (view == null) {
                     result.complete(MaiaPrediction.Unavailable("Maia WebView is not available."))

@@ -860,7 +860,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         return try {
             when (val prediction = neuralMaia.predict(targetFen, frames,
                 selfElo = if (fusionMode) fusionOptions.uciElo else null,
-                enemyElo = if (fusionMode) fusionOptions.enemyElo else null)) {
+                enemyElo = if (fusionMode) fusionOptions.enemyElo else null, fusion = fusionMode)) {
                 is MaiaPrediction.Ready -> {
                     val legalByUci = targetLegal.associateBy { it.uci }
                     val policyMoves = if (fusionMode) prediction.fusionPolicy(legalByUci.keys) else prediction.topMoves
