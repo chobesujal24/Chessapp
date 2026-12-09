@@ -42,12 +42,13 @@ class MultiEngineCoordinator(
     private val uciWsClient = PersistentUciWsClient(okHttpClient)
     private val lichessCloudClient = LichessCloudEvalClient()
     private val nativeStockfishClient = NativeStockfishClient(context)
-    private val fusionStockfishClient = FusionStockfishClient(context)
+    // JVM rules/search callers have no Android context or Looper.
+    private val fusionStockfishClient = context?.let { FusionStockfishClient(it) }
 
     fun close() {
         uciWsClient.close()
         nativeStockfishClient.close()
-        fusionStockfishClient.close()
+        fusionStockfishClient?.close()
     }
 
     /** Releases the in-process native Stockfish session under system memory pressure; lazily restarts on next search. */
@@ -422,7 +423,8 @@ class MultiEngineCoordinator(
                     stockfishProfile ?: EngineProfile(id = "fusion_wasm", name = "Fusion α", kind = EngineKind.NATIVE_STOCKFISH_UCI, depth = 12),
                     fusionStockfish, legal.size
                 )
-                fusionStockfishClient.searchStream(pos, searchProfile, fusionStockfish).collect { snap ->
+                val client = fusionStockfishClient ?: error("Fusion Stockfish requires an Android context.")
+                client.searchStream(pos, searchProfile, fusionStockfish).collect { snap ->
                         val evaluation = buildEvaluationSnapshot(
                             ctx = SearchContext(contemptCp = clampedContempt), pos = pos, legal = legal,
                             pvLines = snap.pvLines, depth = snap.depth, nodes = snap.nodes,
