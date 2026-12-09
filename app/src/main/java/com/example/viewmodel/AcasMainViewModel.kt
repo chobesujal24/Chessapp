@@ -702,6 +702,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     fun retryNeuralMaia() = refreshNeuralMaiaSelection(forceReload = true)
 
     fun setNeuralMaiaRole(role: NeuralMaiaRole) {
+        if (settings.value.neuralMaiaRole == role) return
         if (role == NeuralMaiaRole.FUSION) {
             // Do not leave the previous engine's arrows visible during the
             // preference collector's debounce when switching into Fusion.
