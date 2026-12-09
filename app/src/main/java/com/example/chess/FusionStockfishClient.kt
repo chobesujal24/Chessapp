@@ -8,6 +8,7 @@ import android.webkit.WebView
 import com.example.maia.MaiaWebView
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -16,7 +17,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
@@ -44,17 +44,20 @@ internal class FusionStockfishClient(private val context: Context?) {
         if (web != null) return
         val app = context?.applicationContext ?: error("Fusion Stockfish requires an Android context.")
         ready = CompletableDeferred()
+        val thisReady = ready
         val view = MaiaWebView.create(app, onRendererGone = {
-            web = null
-            fail("Fusion Stockfish WebView stopped; it will restart on the next search.")
+            if (ready === thisReady) {
+                web = null
+                fail("Fusion Stockfish WebView stopped; it will restart on the next search.")
+            }
         })
         web = view
         view.addJavascriptInterface(object {
-            @JavascriptInterface fun ready() { handler.post { ready.complete(Unit) } }
+            @JavascriptInterface fun ready() { handler.post { thisReady.complete(Unit) } }
             @JavascriptInterface fun line(id: Int, line: String) {
                 if (line.length <= 8192) requests[id]?.trySend(line)
             }
-            @JavascriptInterface fun failure(message: String) { handler.post { fail(message) } }
+            @JavascriptInterface fun failure(message: String) { handler.post { if (ready === thisReady) fail(message) } }
         }, "FusionStockfishAndroid")
         view.loadUrl(MaiaWebView.FUSION_STOCKFISH)
     }
@@ -66,6 +69,7 @@ internal class FusionStockfishClient(private val context: Context?) {
         val id = nextId.incrementAndGet()
         val lines = Channel<String>(Channel.UNLIMITED)
         val count = minOf(profile.multiPv.coerceIn(1, 256), legal.size)
+        var requestWeb: WebView? = null
         val request = JSONObject().apply {
             put("id", id)
             put("fen", pos.toFen())
@@ -75,7 +79,9 @@ internal class FusionStockfishClient(private val context: Context?) {
         try {
             withContext(Dispatchers.Main.immediate) {
                 start()
-                withTimeout(30_000L) { ready.await() }
+                requestWeb = web
+                withTimeoutOrNull(30_000L) { ready.await(); true }
+                    ?: error("Fusion Stockfish page did not start.")
                 requests[id] = lines
                 val view = web ?: error("Fusion Stockfish WebView is unavailable.")
                 view.evaluateJavascript("window.fusionSearch($request)", null)
@@ -100,11 +106,27 @@ internal class FusionStockfishClient(private val context: Context?) {
                     if (tracker.accept(line, parsed)) tracker.snapshot()?.takeIf { it.pvLines.size >= count }?.let { emit(it) }
                 }
             }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // A worker that no longer answers stop/ready cannot safely be reused:
+            // UCI has no request IDs, so drain failures must restart the entire host.
+            withContext(NonCancellable + Dispatchers.Main.immediate) {
+                if (requestWeb != null && web === requestWeb) {
+                    fail(e.message ?: "Fusion Stockfish failed.")
+                    val stale = web
+                    web = null
+                    runCatching { stale?.evaluateJavascript("window.fusionClose()", null) }
+                    runCatching { stale?.removeJavascriptInterface("FusionStockfishAndroid") }
+                    runCatching { stale?.destroy() }
+                }
+            }
+            throw e
         } finally {
             requests.remove(id)
             lines.close()
             withContext(NonCancellable + Dispatchers.Main.immediate) {
-                runCatching { web?.evaluateJavascript("window.fusionCancel($id)", null) }
+                if (web === requestWeb) runCatching { web?.evaluateJavascript("window.fusionCancel($id)", null) }
             }
         }
     }.flowOn(Dispatchers.Default)
