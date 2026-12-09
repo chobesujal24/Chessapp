@@ -429,7 +429,9 @@ class MultiEngineCoordinator(
                             bookMove = bookMove, maiaProfile = null, maiaConfig = maiaConfig,
                             perspective = perspective, clampedPremoveThreshold = clampedPremoveThreshold,
                             heatmap = heatmap, activeNames = listOf(FusionStockfishClient.ENGINE_NAME),
-                            includeFullIntelligence = snap.isFinal
+                            // Raw-objective premoves/motifs are not Fusion suggestions and
+                            // would waste a synchronous heuristic search before being hidden.
+                            includeFullIntelligence = false
                         )
                         emit(StreamingEvalUpdate(FusionBlender.holdFusionObjective(evaluation), snap.isFinal))
                         if (snap.isFinal) completed = true
