@@ -279,7 +279,7 @@ test('maiaWorker latches tokenChannels only after session.run() succeeds', async
     assert.ok(latchIdx > runIdx, 'tokenChannels must not be latched before session.run() succeeds');
 });
 
-test('inference.js sends top-K moves and White win probability via resultDetail when available', async () => {
+test('inference.js sends the full legal Maia 3 policy and White win probability via resultDetail', async () => {
     window.unloadModel();
     resetLogs();
     const detailed = [];
@@ -307,7 +307,8 @@ test('inference.js sends top-K moves and White win probability via resultDetail 
         assert.equal(detailed[0].id, 30);
         const { payload } = detailed[0];
         assert.equal(payload.error, '');
-        assert.equal(payload.moves.length, 8);
+        assert.equal(payload.moves.length, 20);
+        assert.equal(new Set(payload.moves.map(item => item.move)).size, 20);
         assert.equal(payload.move, payload.moves[0].move);
         assert.ok(payload.value > 0.8 && payload.value <= 1.0, `expected high White winProb, got ${payload.value}`);
     } finally {

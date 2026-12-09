@@ -44,6 +44,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -62,6 +63,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.chess.FusionAlphaOptions
 import com.example.chess.EngineKind
 import com.example.chess.EngineProfile
 import com.example.chess.EvalBarSource
@@ -190,12 +192,12 @@ fun EnginesModelsScreen(
                 availability = maiaAvailability,
                 statusLine = maiaStatusLine,
                 role = settings.neuralMaiaRole,
-                fusionMaxCpLoss = settings.fusionMaxCpLoss,
+                fusionAlpha = settings.fusionAlpha,
                 evalBarSource = settings.evalBarSource,
                 expanded = expandedProfileId == "neural_maia",
                 onToggleExpand = { expandedProfileId = if (expandedProfileId == "neural_maia") null else "neural_maia" },
                 onSelectRole = { viewModel.setNeuralMaiaRole(it) },
-                onSelectFusionMaxCpLoss = { viewModel.setFusionMaxCpLoss(it) },
+                onSelectFusionAlpha = { viewModel.setFusionAlpha(it) },
                 onSelectEvalBarSource = { viewModel.setEvalBarSource(it) },
                 onSelectTarget = { viewModel.setNeuralMaiaPredictionTarget(it) },
                 onSelectBundledLegacy = { viewModel.selectBundledLegacyMaia(it) },
@@ -595,12 +597,12 @@ private fun NeuralMaiaEngineCard(
     availability: MaiaAvailability,
     statusLine: String?,
     role: NeuralMaiaRole,
-    fusionMaxCpLoss: Int,
+    fusionAlpha: FusionAlphaOptions,
     evalBarSource: EvalBarSource,
     expanded: Boolean,
     onToggleExpand: () -> Unit,
     onSelectRole: (NeuralMaiaRole) -> Unit,
-    onSelectFusionMaxCpLoss: (Int) -> Unit,
+    onSelectFusionAlpha: (FusionAlphaOptions) -> Unit,
     onSelectEvalBarSource: (EvalBarSource) -> Unit,
     onSelectTarget: (Boolean) -> Unit,
     onSelectBundledLegacy: (Int) -> Unit,
@@ -721,36 +723,7 @@ private fun NeuralMaiaEngineCard(
                     }
 
                     if (role == NeuralMaiaRole.FUSION) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                "Fusion max eval loss vs Stockfish #1",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = theme.textPrimary
-                            )
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                listOf(
-                                    25 to "Strict (±0.25)",
-                                    50 to "Balanced (±0.50)",
-                                    100 to "Human (±1.00)",
-                                    150 to "Loose (±1.50)"
-                                ).forEach { (cp, label) ->
-                                    FilterChip(
-                                        selected = fusionMaxCpLoss == cp,
-                                        onClick = { onSelectFusionMaxCpLoss(cp) },
-                                        label = { Text(label) },
-                                        modifier = Modifier.testTag("fusion_cp_$cp")
-                                    )
-                                }
-                            }
-                            Text(
-                                "Drops any move losing more than ±${String.format(java.util.Locale.US, "%.2f", fusionMaxCpLoss / 100.0)} pawns, then ranks remaining safe moves by Maia likelihood.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = theme.textSecondary
-                            )
-                        }
+                        FusionAlphaSettings(fusionAlpha, onSelectFusionAlpha)
                     }
 
                     if (role == NeuralMaiaRole.OVERLAY) {
@@ -1147,5 +1120,82 @@ private fun EngineProfileCard(
                 }
             }
         }
+    }
+}
+
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FusionAlphaSettings(options: FusionAlphaOptions, onUpdate: (FusionAlphaOptions) -> Unit) {
+    val theme = LocalAcasTheme.current
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Fusion α settings", style = MaterialTheme.typography.titleSmall, color = theme.textPrimary)
+        Text("Requires Maia 3 and local Stockfish. If no evaluated move passes the quality gate, Fusion ranks the plausible Maia policy with personality; no policy means no Fusion suggestion. Elo above 2600 is uncalibrated.",
+            style = MaterialTheme.typography.bodySmall, color = theme.textSecondary)
+        Text("Personality", style = MaterialTheme.typography.labelMedium, color = theme.textPrimary)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            FusionAlphaOptions.PERSONALITY_NAMES.forEach { name ->
+                FilterChip(selected = options.personality == name,
+                    onClick = { onUpdate(options.copy(personality = name)) }, label = { Text(name) })
+            }
+        }
+        NeumorphicSliderRow(label = "Stockfish weight", valueText = options.stockfishWeight.toString(),
+            value = options.stockfishWeight.toFloat(), range = 0f..95f,
+            onValueChange = { onUpdate(options.copy(stockfishWeight = it.roundToInt())) })
+        NeumorphicSliderRow(label = "Self Elo", valueText = options.uciElo.toString(),
+            value = options.uciElo.toFloat(), range = 600f..3200f,
+            onValueChange = { onUpdate(options.copy(uciElo = it.roundToInt())) })
+        NeumorphicSliderRow(label = "Opponent Elo", valueText = options.enemyElo.toString(),
+            value = options.enemyElo.toFloat(), range = 600f..3200f,
+            onValueChange = { onUpdate(options.copy(enemyElo = it.roundToInt())) })
+        NeumorphicSliderRow(label = "Output lines", valueText = options.multiPv.toString(),
+            value = options.multiPv.toFloat(), range = 1f..256f,
+            onValueChange = { onUpdate(options.copy(multiPv = it.roundToInt())) })
+        NeumorphicSliderRow(label = "Candidate moves", valueText = options.candidateMoves.toString(),
+            value = options.candidateMoves.toFloat(), range = 1f..256f,
+            onValueChange = { onUpdate(options.copy(candidateMoves = it.roundToInt())) })
+        NeumorphicSliderRow(label = "Maia temperature %", valueText = options.maiaTemperature.toString(),
+            value = options.maiaTemperature.toFloat(), range = 25f..300f,
+            onValueChange = { onUpdate(options.copy(maiaTemperature = it.roundToInt())) })
+        NeumorphicSliderRow(label = "Personality strength %", valueText = options.personalityStrength.toString(),
+            value = options.personalityStrength.toFloat(), range = 0f..200f,
+            onValueChange = { onUpdate(options.copy(personalityStrength = it.roundToInt())) })
+        NeumorphicSliderRow(label = "Human plausibility %", valueText = options.humanPlausibility.toString(),
+            value = options.humanPlausibility.toFloat(), range = 1f..100f,
+            onValueChange = { onUpdate(options.copy(humanPlausibility = it.roundToInt())) })
+        NeumorphicSliderRow(label = "Score window (cp)", valueText = options.scoreWindow.toString(),
+            value = options.scoreWindow.toFloat(), range = 10f..1000f,
+            onValueChange = { onUpdate(options.copy(scoreWindow = it.roundToInt())) })
+        NeumorphicSliderRow(label = "Maximum centipawn loss", valueText = options.maxCentipawnLoss.toString(),
+            value = options.maxCentipawnLoss.toFloat(), range = 0f..1000f,
+            onValueChange = { onUpdate(options.copy(maxCentipawnLoss = it.roundToInt())) })
+        NeumorphicSliderRow(label = "Randomness %", valueText = options.randomness.toString(),
+            value = options.randomness.toFloat(), range = 0f..100f,
+            onValueChange = { onUpdate(options.copy(randomness = it.roundToInt())) })
+        NeumorphicSliderRow(label = "Top P %", valueText = options.topP.toString(),
+            value = options.topP.toFloat(), range = 1f..100f,
+            onValueChange = { onUpdate(options.copy(topP = it.roundToInt())) })
+        NeumorphicSliderRow(label = "Personal variation %", valueText = options.personalVariation.toString(),
+            value = options.personalVariation.toFloat(), range = 0f..100f,
+            onValueChange = { onUpdate(options.copy(personalVariation = it.roundToInt())) })
+        NeumorphicSliderRow(label = "Maia wait (ms)", valueText = options.maiaWaitMs.toString(),
+            value = options.maiaWaitMs.toFloat(), range = 1000f..30000f,
+            onValueChange = { onUpdate(options.copy(maiaWaitMs = it.roundToInt())) })
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween) {
+            Text("Tactical safety", style = MaterialTheme.typography.labelMedium, color = theme.textPrimary)
+            NeumorphicToggle(checked = options.tacticalSafety,
+                onCheckedChange = { onUpdate(options.copy(tacticalSafety = it)) })
+        }
+        var seedText by remember(options.randomSeed) { mutableStateOf(options.randomSeed.toString()) }
+        OutlinedTextField(value = seedText, onValueChange = { value ->
+            if (value.length <= 10 && value.all { it.isDigit() }) {
+                seedText = value
+                value.toLongOrNull()?.takeIf { it <= Int.MAX_VALUE }?.let {
+                    onUpdate(options.copy(randomSeed = it.toInt()))
+                }
+            }
+        }, label = { Text("Random seed (0 = device identity)") }, singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag("fusion_random_seed"))
     }
 }

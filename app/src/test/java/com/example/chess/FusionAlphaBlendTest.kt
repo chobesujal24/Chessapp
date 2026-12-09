@@ -58,6 +58,50 @@ class FusionAlphaBlendTest {
         assertFalse(result.usedMaiaFallback)
     }
 
+    @Test fun mixedRankingAppliesPenaltyAndCanDisableSafety() {
+        val result = blend(mapOf("e2e3" to 0.8f, "e2e4" to 0.7f), listOf(
+            FusionCandidate("e2e4", cp = 100), FusionCandidate("e2e3", cp = 0)
+        ), FusionAlphaOptions(tacticalSafety = false, personalVariation = 0))
+        val e3 = result.ranked.first { it.move == "e2e3" }
+        assertEquals(kotlin.math.ln(0.8f.toDouble()) - 1.5, e3.blendScore, 1e-9)
+        assertFalse(result.usedMaiaFallback)
+        assertEquals("e2e4", result.ranked.first().move)
+    }
+
+    @Test fun mateRootOnlyAllowsExactlyMatchingMateWithSafetyEnabled() {
+        val result = blend(mapOf("e2e3" to 0.8f, "e2e4" to 0.7f), listOf(
+            FusionCandidate("e2e4", mate = 2), FusionCandidate("e2e3", mate = 3)
+        ))
+        assertEquals(listOf("e2e4"), result.ranked.map { it.move })
+        assertFalse(result.usedMaiaFallback)
+    }
+
+    @Test fun individualStyleAndPersonalityBonusesAreBounded() {
+        val features = FusionMoveFeatures(mapOf("check" to 1.0))
+        val strong = FusionPersonality("test", 1.0, 1.0, mapOf("check" to 10.0))
+        assertEquals(2.0, FusionMoveFeaturesCalc.personalityAdjustment(features, strong, 200, mapOf("check" to 10.0)), 0.0)
+        val neutral = fusionPersonality("Balanced")
+        assertEquals(-0.5, FusionMoveFeaturesCalc.personalityAdjustment(features, neutral, 100, mapOf("check" to -10.0)), 0.0)
+    }
+
+    @Test fun unsearchedPolicyFallbackDoesNotDisplayInventedZeroScore() {
+        val result = blend(mapOf("e2e3" to 0.9f), listOf(FusionCandidate("e2e4", cp = 100)))
+        val lines = FusionBlender.fusionPvLines(result, emptyList(), fen)
+        assertEquals(1, lines.size)
+        assertFalse(lines.single().scoreAvailable)
+        assertEquals("90%", lines.single().formattedScore)
+    }
+
+    @Test fun legalCastlingAndDevelopmentFeaturesAreRecognized() {
+        val castleFen = "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1"
+        val castleMoves = ChessBoardEngine.generateLegalMoves(ChessBoardEngine.fromFen(castleFen))
+        val features = FusionMoveFeaturesCalc.moveFeatures(castleFen, castleMoves)
+        assertEquals(1.0, features.getValue("e1g1")["castle"], 0.0)
+        val start = ChessBoardEngine.initialPosition()
+        val development = FusionMoveFeaturesCalc.moveFeatures(start.toFen(), ChessBoardEngine.generateLegalMoves(start))
+        assertEquals(1.0, development.getValue("g1f3")["development"], 0.0)
+    }
+
     @Test fun moveFeaturesRecognizePawnAdvance() {
         val position = ChessBoardEngine.fromFen(fen)
         val moves = ChessBoardEngine.generateLegalMoves(position)

@@ -198,8 +198,8 @@ enum class NeuralMaiaRole(val label: String, val summary: String) {
         summary = "Maia draws solid ranked arrows (#1–#3) with move probability badges immediately, without running Stockfish for arrows."
     ),
     FUSION(
-        label = "Fusion (Maia + SF)",
-        summary = "Ranks local Stockfish candidates within your tolerance by Maia probability. Other engine sources do not blend; safety depends on completed search."
+        label = "Fusion α",
+        summary = "Maia 3 policy blended with local Stockfish, personality and seeded variation. Without Maia policy no Fusion suggestion is produced. Standard chess only."
     ),
     OVERLAY(
         label = "Companion overlay",

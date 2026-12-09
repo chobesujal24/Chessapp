@@ -721,9 +721,9 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     private var fusionSettingsJob: Job? = null
 
     fun setFusionAlpha(options: FusionAlphaOptions) {
+        viewModelScope.launch { prefsStore.setFusionAlpha(options) }
         fusionSettingsJob?.cancel()
         fusionSettingsJob = viewModelScope.launch {
-            prefsStore.setFusionAlpha(options)
             delay(400)
             neuralMaiaPredictionCache = null
             if (isMaiaFusionFor(_studioState.value.position.variant)) evaluateStudioPosition(speakAlert = false)
@@ -999,7 +999,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                     candidates = FusionBlender.fusionCandidates(pvLines, sideToMove, depth),
                     features = features,
                     identitySeed = if (opts.randomSeed > 0) opts.randomSeed else predicted.identitySeed,
-                    fen = fen
+                    fen = fen,
+                    sample = true
                 )
                 FusionBlender.fusionPvLines(result.copy(ranked = result.ranked.take(opts.multiPv)), pvLines, fen)
             }.getOrElse { pvLines }
