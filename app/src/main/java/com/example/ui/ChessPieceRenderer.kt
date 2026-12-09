@@ -17,8 +17,11 @@ import com.example.chess.PieceType
 import com.example.ui.theme.PieceVisualStyle
 
 /**
- * High-resolution procedural vector chess piece renderer modeled after Chess.com's iconic piece sets:
- * Neo, Classic, Wood, Glass, Alpha, Metal, Gothic, and Icy Sea.
+ * High-resolution procedural vector chess piece renderer modeled after Chess.com's iconic piece sets.
+ * The eight original finishes (Neo, Classic, Wood, Glass, Alpha, Metal, Gothic, Icy Sea) plus the
+ * material catalogue (marble, chrome, gold leaf, carved ivory, frost, neon, carbon, porcelain and the
+ * coloured resin/stone/glass sets) all share one set of sculpted silhouettes; [drawMaterialAccents]
+ * layers the surface character that makes each material read distinctly.
  * Drawn purely with vector Canvas Paths + directional shading gradients + crisp outlines + specular rims
  * so pieces stay razor-sharp at any DPI, zoom level, or full-screen size with zero bitmap blur or font glitches.
  */
@@ -219,6 +222,383 @@ object ChessPieceRenderer {
                     glossy = true
                 )
             }
+
+            PieceVisualStyle.MARBLE -> if (isWhite) {
+                PieceMaterial(
+                    fillTop = Color(0xFFFFFFFF),
+                    fillMid = Color(0xFFEDEDEA),
+                    fillBottom = Color(0xFFC9CCD2),
+                    stroke = Color(0xFF3A4048),
+                    detailLine = Color(0xFF555C66),
+                    highlight = Color(0xA8FFFFFF),
+                    strokeWidthFactor = 0.040f
+                )
+            } else {
+                PieceMaterial(
+                    fillTop = Color(0xFF6E7479),
+                    fillMid = Color(0xFF43484D),
+                    fillBottom = Color(0xFF212528),
+                    stroke = Color(0xFF0E1113),
+                    detailLine = Color(0xFFDDE2E8),
+                    highlight = Color(0x4DFFFFFF),
+                    strokeWidthFactor = 0.040f
+                )
+            }
+
+            PieceVisualStyle.CHROME -> if (isWhite) {
+                PieceMaterial(
+                    fillTop = Color(0xFFFFFFFF),
+                    fillMid = Color(0xFFE3E9EF),
+                    fillBottom = Color(0xFF9AA6B4),
+                    stroke = Color(0xFF2A3138),
+                    detailLine = Color(0xFF3C454F),
+                    highlight = Color(0xE6FFFFFF),
+                    strokeWidthFactor = 0.038f,
+                    glossy = true
+                )
+            } else {
+                PieceMaterial(
+                    fillTop = Color(0xFF8E99A6),
+                    fillMid = Color(0xFF4A535E),
+                    fillBottom = Color(0xFF1B2026),
+                    stroke = Color(0xFF080A0D),
+                    detailLine = Color(0xFFEAF2FA),
+                    highlight = Color(0x80FFFFFF),
+                    strokeWidthFactor = 0.038f,
+                    glossy = true
+                )
+            }
+
+            PieceVisualStyle.GOLD_LEAF -> if (isWhite) {
+                PieceMaterial(
+                    fillTop = Color(0xFFFFF6D2),
+                    fillMid = Color(0xFFF2D07A),
+                    fillBottom = Color(0xFFC49A38),
+                    stroke = Color(0xFF4A3310),
+                    detailLine = Color(0xFF6B4A15),
+                    highlight = Color(0xD9FFF8DE),
+                    strokeWidthFactor = 0.044f,
+                    glossy = true
+                )
+            } else {
+                PieceMaterial(
+                    fillTop = Color(0xFF8A6A2A),
+                    fillMid = Color(0xFF5A4114),
+                    fillBottom = Color(0xFF2E210A),
+                    stroke = Color(0xFF140D03),
+                    detailLine = Color(0xFFFFE8A8),
+                    highlight = Color(0x66FFD97A),
+                    strokeWidthFactor = 0.044f,
+                    glossy = true
+                )
+            }
+
+            PieceVisualStyle.CARVED_IVORY -> if (isWhite) {
+                PieceMaterial(
+                    fillTop = Color(0xFFFFFBF0),
+                    fillMid = Color(0xFFF0E6CE),
+                    fillBottom = Color(0xFFD3C3A2),
+                    stroke = Color(0xFF3E3423),
+                    detailLine = Color(0xFF554732),
+                    highlight = Color(0x99FFFFFF),
+                    strokeWidthFactor = 0.046f
+                )
+            } else {
+                PieceMaterial(
+                    fillTop = Color(0xFF5A4C36),
+                    fillMid = Color(0xFF372C1E),
+                    fillBottom = Color(0xFF1C150D),
+                    stroke = Color(0xFF080603),
+                    detailLine = Color(0xFFE8DAC0),
+                    highlight = Color(0x45FFFFFF),
+                    strokeWidthFactor = 0.046f
+                )
+            }
+
+            PieceVisualStyle.FROST_ICE -> if (isWhite) {
+                PieceMaterial(
+                    fillTop = Color(0xFFF7FDFF),
+                    fillMid = Color(0xFFDCF0FA),
+                    fillBottom = Color(0xFFA6CFE4),
+                    stroke = Color(0xFF2C4A5E),
+                    detailLine = Color(0xFF3E6478),
+                    highlight = Color(0xD9FFFFFF),
+                    strokeWidthFactor = 0.038f,
+                    glossy = true
+                )
+            } else {
+                PieceMaterial(
+                    fillTop = Color(0xFF5D88A2),
+                    fillMid = Color(0xFF2B4A5E),
+                    fillBottom = Color(0xFF132530),
+                    stroke = Color(0xFF060F14),
+                    detailLine = Color(0xFFCDEAF7),
+                    highlight = Color(0x70E6FAFF),
+                    strokeWidthFactor = 0.038f,
+                    glossy = true
+                )
+            }
+
+            PieceVisualStyle.NEON_GLOW -> if (isWhite) {
+                PieceMaterial(
+                    fillTop = Color(0xFFFFFFFF),
+                    fillMid = Color(0xFF9FF6FF),
+                    fillBottom = Color(0xFF4FB6E8),
+                    stroke = Color(0xFF0B2A3A),
+                    detailLine = Color(0xFF2AE4FF),
+                    highlight = Color(0xF2FFFFFF),
+                    strokeWidthFactor = 0.036f,
+                    glossy = true
+                )
+            } else {
+                PieceMaterial(
+                    fillTop = Color(0xFF2B1E52),
+                    fillMid = Color(0xFF1A1030),
+                    fillBottom = Color(0xFF0A0618),
+                    stroke = Color(0xFFD946EF),
+                    detailLine = Color(0xFF64F9FF),
+                    highlight = Color(0x99D946EF),
+                    strokeWidthFactor = 0.036f,
+                    glossy = true
+                )
+            }
+
+            PieceVisualStyle.CARBON_FIBER -> if (isWhite) {
+                PieceMaterial(
+                    fillTop = Color(0xFF3B3F44),
+                    fillMid = Color(0xFF23262A),
+                    fillBottom = Color(0xFF111315),
+                    stroke = Color(0xFF070809),
+                    detailLine = Color(0xFFD6DBE1),
+                    highlight = Color(0x59FFFFFF),
+                    strokeWidthFactor = 0.040f,
+                    glossy = true
+                )
+            } else {
+                PieceMaterial(
+                    fillTop = Color(0xFF191B1E),
+                    fillMid = Color(0xFF0E1012),
+                    fillBottom = Color(0xFF050607),
+                    stroke = Color(0xFF000000),
+                    detailLine = Color(0xFF8FE9FF),
+                    highlight = Color(0x40FFFFFF),
+                    strokeWidthFactor = 0.040f,
+                    glossy = true
+                )
+            }
+
+            PieceVisualStyle.PORCELAIN -> if (isWhite) {
+                PieceMaterial(
+                    fillTop = Color(0xFFFFFFFF),
+                    fillMid = Color(0xFFF3F6FB),
+                    fillBottom = Color(0xFFD6DEE9),
+                    stroke = Color(0xFF1E3A66),
+                    detailLine = Color(0xFF2C5188),
+                    highlight = Color(0x8CFFFFFF),
+                    strokeWidthFactor = 0.042f,
+                    glossy = true
+                )
+            } else {
+                PieceMaterial(
+                    fillTop = Color(0xFF2B4A7C),
+                    fillMid = Color(0xFF183059),
+                    fillBottom = Color(0xFF0B1830),
+                    stroke = Color(0xFF050C18),
+                    detailLine = Color(0xFFFFFFFF),
+                    highlight = Color(0x66B8D6FF),
+                    strokeWidthFactor = 0.042f,
+                    glossy = true
+                )
+            }
+
+            PieceVisualStyle.RUBY_RESIN -> if (isWhite) {
+                PieceMaterial(
+                    fillTop = Color(0xFFFFE3EC),
+                    fillMid = Color(0xFFF2A0BC),
+                    fillBottom = Color(0xFFC25A85),
+                    stroke = Color(0xFF4A1024),
+                    detailLine = Color(0xFF701A38),
+                    highlight = Color(0xAAFFFFFF),
+                    strokeWidthFactor = 0.042f,
+                    glossy = true
+                )
+            } else {
+                PieceMaterial(
+                    fillTop = Color(0xFF8E1A3C),
+                    fillMid = Color(0xFF5C0F27),
+                    fillBottom = Color(0xFF2E0513),
+                    stroke = Color(0xFF12000A),
+                    detailLine = Color(0xFFFFB6CE),
+                    highlight = Color(0x59FF6E9E),
+                    strokeWidthFactor = 0.042f,
+                    glossy = true
+                )
+            }
+
+            PieceVisualStyle.EMERALD_RESIN -> if (isWhite) {
+                PieceMaterial(
+                    fillTop = Color(0xFFE3FFEC),
+                    fillMid = Color(0xFF8FE8AE),
+                    fillBottom = Color(0xFF3F9E68),
+                    stroke = Color(0xFF0E3A22),
+                    detailLine = Color(0xFF175434),
+                    highlight = Color(0xA6FFFFFF),
+                    strokeWidthFactor = 0.042f,
+                    glossy = true
+                )
+            } else {
+                PieceMaterial(
+                    fillTop = Color(0xFF10703C),
+                    fillMid = Color(0xFF084A26),
+                    fillBottom = Color(0xFF032513),
+                    stroke = Color(0xFF001208),
+                    detailLine = Color(0xFF9FFFBE),
+                    highlight = Color(0x59A7FFC4),
+                    strokeWidthFactor = 0.042f,
+                    glossy = true
+                )
+            }
+
+            PieceVisualStyle.LAPIS_GLASS -> if (isWhite) {
+                PieceMaterial(
+                    fillTop = Color(0xFFE6F2FF),
+                    fillMid = Color(0xFFA8CBFF),
+                    fillBottom = Color(0xFF5A8FDB),
+                    stroke = Color(0xFF16305E),
+                    detailLine = Color(0xFF254A85),
+                    highlight = Color(0xBFFFFFFF),
+                    strokeWidthFactor = 0.040f,
+                    glossy = true
+                )
+            } else {
+                PieceMaterial(
+                    fillTop = Color(0xFF17397A),
+                    fillMid = Color(0xFF0C2350),
+                    fillBottom = Color(0xFF051026),
+                    stroke = Color(0xFF02060F),
+                    detailLine = Color(0xFFB9D6FF),
+                    highlight = Color(0x66A6C9FF),
+                    strokeWidthFactor = 0.040f,
+                    glossy = true
+                )
+            }
+
+            PieceVisualStyle.ROSE_GOLD -> if (isWhite) {
+                PieceMaterial(
+                    fillTop = Color(0xFFFFF6F4),
+                    fillMid = Color(0xFFFBE2DE),
+                    fillBottom = Color(0xFFE3B2AC),
+                    stroke = Color(0xFF4C2A28),
+                    detailLine = Color(0xFF6B3C38),
+                    highlight = Color(0x8CFFFFFF),
+                    strokeWidthFactor = 0.042f,
+                    glossy = true
+                )
+            } else {
+                PieceMaterial(
+                    fillTop = Color(0xFF6B3A38),
+                    fillMid = Color(0xFF42221F),
+                    fillBottom = Color(0xFF20100F),
+                    stroke = Color(0xFF0A0505),
+                    detailLine = Color(0xFFFFDAD4),
+                    highlight = Color(0x59FFE8E2),
+                    strokeWidthFactor = 0.042f,
+                    glossy = true
+                )
+            }
+
+            PieceVisualStyle.SANDSTONE_STONE -> if (isWhite) {
+                PieceMaterial(
+                    fillTop = Color(0xFFEEDCC0),
+                    fillMid = Color(0xFFCDB08A),
+                    fillBottom = Color(0xFF9E8161),
+                    stroke = Color(0xFF3A2C1E),
+                    detailLine = Color(0xFF5A452F),
+                    highlight = Color(0x78FFF6E2),
+                    strokeWidthFactor = 0.046f
+                )
+            } else {
+                PieceMaterial(
+                    fillTop = Color(0xFF4E3C2A),
+                    fillMid = Color(0xFF33261A),
+                    fillBottom = Color(0xFF19120C),
+                    stroke = Color(0xFF080503),
+                    detailLine = Color(0xFFE6D3B8),
+                    highlight = Color(0x40FFFFFF),
+                    strokeWidthFactor = 0.046f
+                )
+            }
+
+            PieceVisualStyle.SLATE_STONE -> if (isWhite) {
+                PieceMaterial(
+                    fillTop = Color(0xFFC8D0D8),
+                    fillMid = Color(0xFF9AA6B2),
+                    fillBottom = Color(0xFF6E7A86),
+                    stroke = Color(0xFF232A31),
+                    detailLine = Color(0xFF3A444D),
+                    highlight = Color(0x8CFFFFFF),
+                    strokeWidthFactor = 0.044f
+                )
+            } else {
+                PieceMaterial(
+                    fillTop = Color(0xFF3E464E),
+                    fillMid = Color(0xFF272D33),
+                    fillBottom = Color(0xFF14171B),
+                    stroke = Color(0xFF050708),
+                    detailLine = Color(0xFFC6D1DB),
+                    highlight = Color(0x4DFFFFFF),
+                    strokeWidthFactor = 0.044f
+                )
+            }
+
+            PieceVisualStyle.BRONZE_ANTIQUE -> if (isWhite) {
+                PieceMaterial(
+                    fillTop = Color(0xFFF3D9A6),
+                    fillMid = Color(0xFFC99B54),
+                    fillBottom = Color(0xFF8E6425),
+                    stroke = Color(0xFF33240F),
+                    detailLine = Color(0xFF4A3414),
+                    highlight = Color(0xC8FFF0CC),
+                    strokeWidthFactor = 0.042f,
+                    glossy = true
+                )
+            } else {
+                PieceMaterial(
+                    fillTop = Color(0xFF6A4A22),
+                    fillMid = Color(0xFF452D12),
+                    fillBottom = Color(0xFF241705),
+                    stroke = Color(0xFF0D0802),
+                    detailLine = Color(0xFFE2C48C),
+                    highlight = Color(0x59FFD79A),
+                    strokeWidthFactor = 0.042f,
+                    glossy = true
+                )
+            }
+
+            PieceVisualStyle.ONYX_GLOSS -> if (isWhite) {
+                PieceMaterial(
+                    fillTop = Color(0xFF4A4E57),
+                    fillMid = Color(0xFF2A2D34),
+                    fillBottom = Color(0xFF14161A),
+                    stroke = Color(0xFF050607),
+                    detailLine = Color(0xFFDDE3EA),
+                    highlight = Color(0x8CFFFFFF),
+                    strokeWidthFactor = 0.038f,
+                    glossy = true
+                )
+            } else {
+                PieceMaterial(
+                    fillTop = Color(0xFF15171B),
+                    fillMid = Color(0xFF0A0B0E),
+                    fillBottom = Color(0xFF020203),
+                    stroke = Color(0xFF000000),
+                    detailLine = Color(0xFFE6EDF5),
+                    highlight = Color(0x66FFFFFF),
+                    strokeWidthFactor = 0.038f,
+                    glossy = true
+                )
+            }
+
         }
     }
 
@@ -262,13 +642,86 @@ object ChessPieceRenderer {
         }) {
             val s = unit
             when (piece.type) {
-                PieceType.PAWN -> drawPawn(s, fillBrush, mat, outlineStroke, detailStroke)
-                PieceType.ROOK -> drawRook(s, fillBrush, mat, outlineStroke, detailStroke)
-                PieceType.KNIGHT -> drawKnight(s, fillBrush, mat, outlineStroke, detailStroke)
-                PieceType.BISHOP -> drawBishop(s, fillBrush, mat, outlineStroke, detailStroke)
-                PieceType.QUEEN -> drawQueen(s, fillBrush, mat, outlineStroke, detailStroke)
-                PieceType.KING -> drawKing(s, fillBrush, mat, outlineStroke, detailStroke)
+                PieceType.PAWN -> drawPawn(s, fillBrush, mat, outlineStroke, detailStroke, style)
+                PieceType.ROOK -> drawRook(s, fillBrush, mat, outlineStroke, detailStroke, style)
+                PieceType.KNIGHT -> drawKnight(s, fillBrush, mat, outlineStroke, detailStroke, style)
+                PieceType.BISHOP -> drawBishop(s, fillBrush, mat, outlineStroke, detailStroke, style)
+                PieceType.QUEEN -> drawQueen(s, fillBrush, mat, outlineStroke, detailStroke, style)
+                PieceType.KING -> drawKing(s, fillBrush, mat, outlineStroke, detailStroke, style)
             }
+        }
+    }
+
+    /**
+     * Extra per-material detail that the shared silhouettes would otherwise miss: stone veining,
+     * carbon weave, machined sheen and the neon rim light. Drawn on top of a finished silhouette so
+     * all ten-plus material sets keep one razor-sharp body with a distinct surface character.
+     */
+    private fun DrawScope.drawMaterialAccents(
+        s: Float,
+        mat: PieceMaterial,
+        style: PieceVisualStyle,
+        alphaScale: Float = 1f
+    ) {
+        when (style) {
+            PieceVisualStyle.MARBLE, PieceVisualStyle.SANDSTONE_STONE, PieceVisualStyle.SLATE_STONE -> {
+                val vein = mat.stroke.copy(alpha = mat.stroke.alpha * 0.34f * alphaScale)
+                drawLine(vein, Offset(s * 0.30f, s * 0.46f), Offset(s * 0.52f, s * 0.60f), s * 0.014f, StrokeCap.Round)
+                drawLine(vein, Offset(s * 0.52f, s * 0.60f), Offset(s * 0.70f, s * 0.55f), s * 0.010f, StrokeCap.Round)
+                drawLine(vein, Offset(s * 0.36f, s * 0.78f), Offset(s * 0.62f, s * 0.86f), s * 0.008f, StrokeCap.Round)
+            }
+            PieceVisualStyle.CARBON_FIBER -> {
+                val weave = mat.highlight.copy(alpha = mat.highlight.alpha * 0.42f * alphaScale)
+                var d = s * 0.22f
+                while (d < s * 0.90f) {
+                    drawLine(weave, Offset(d, s * 0.90f), Offset(d + s * 0.16f, s * 0.74f), s * 0.006f)
+                    d += s * 0.13f
+                }
+            }
+            PieceVisualStyle.CHROME, PieceVisualStyle.GOLD_LEAF, PieceVisualStyle.BRONZE_ANTIQUE,
+            PieceVisualStyle.ONYX_GLOSS, PieceVisualStyle.PORCELAIN -> {
+                // Long machined specular streak down the left flank.
+                drawLine(
+                    mat.highlight.copy(alpha = mat.highlight.alpha * 0.75f * alphaScale),
+                    Offset(s * 0.31f, s * 0.40f),
+                    Offset(s * 0.27f, s * 0.74f),
+                    s * 0.026f,
+                    StrokeCap.Round
+                )
+            }
+            PieceVisualStyle.NEON_GLOW -> {
+                drawCircle(
+                    color = mat.detailLine.copy(alpha = 0.30f * alphaScale),
+                    radius = s * 0.10f,
+                    center = Offset(s * 0.50f, s * 0.30f)
+                )
+                drawCircle(
+                    color = mat.highlight.copy(alpha = mat.highlight.alpha * 0.9f * alphaScale),
+                    radius = s * 0.032f,
+                    center = Offset(s * 0.47f, s * 0.26f)
+                )
+            }
+            PieceVisualStyle.FROST_ICE, PieceVisualStyle.LAPIS_GLASS, PieceVisualStyle.ROSE_GOLD,
+            PieceVisualStyle.RUBY_RESIN, PieceVisualStyle.EMERALD_RESIN -> {
+                // Translucent edge glow along the base.
+                drawLine(
+                    mat.detailLine.copy(alpha = 0.36f * alphaScale),
+                    Offset(s * 0.26f, s * 0.88f),
+                    Offset(s * 0.74f, s * 0.88f),
+                    s * 0.018f,
+                    StrokeCap.Round
+                )
+            }
+            PieceVisualStyle.CARVED_IVORY -> {
+                drawLine(
+                    mat.stroke.copy(alpha = 0.22f * alphaScale),
+                    Offset(s * 0.38f, s * 0.52f),
+                    Offset(s * 0.62f, s * 0.48f),
+                    s * 0.008f,
+                    StrokeCap.Round
+                )
+            }
+            else -> Unit
         }
     }
 
@@ -277,7 +730,8 @@ object ChessPieceRenderer {
         fill: Brush,
         mat: PieceMaterial,
         outline: Stroke,
-        detail: Stroke
+        detail: Stroke,
+        style: PieceVisualStyle
     ) {
         val body = Path().apply {
             // Smooth Chess.com Neo/Staunton Pawn silhouette
@@ -307,6 +761,7 @@ object ChessPieceRenderer {
         drawLine(mat.detailLine, Offset(s * 0.31f, s * 0.81f), Offset(s * 0.69f, s * 0.81f), detail.width, StrokeCap.Round)
         // Specular highlight dot on pawn head
         drawCircle(mat.highlight, radius = headR * 0.32f, center = Offset(s * 0.45f, s * 0.23f))
+        drawMaterialAccents(s, mat, style, alphaScale = 0.9f)
     }
 
     private fun DrawScope.drawRook(
@@ -314,7 +769,8 @@ object ChessPieceRenderer {
         fill: Brush,
         mat: PieceMaterial,
         outline: Stroke,
-        detail: Stroke
+        detail: Stroke,
+        style: PieceVisualStyle
     ) {
         val path = Path().apply {
             moveTo(s * 0.21f, s * 0.89f)
@@ -350,6 +806,7 @@ object ChessPieceRenderer {
         if (mat.glossy) {
             drawLine(mat.highlight, Offset(s * 0.38f, s * 0.44f), Offset(s * 0.36f, s * 0.68f), detail.width * 1.4f, StrokeCap.Round)
         }
+        drawMaterialAccents(s, mat, style, alphaScale = 0.9f)
     }
 
     private fun DrawScope.drawKnight(
@@ -357,7 +814,8 @@ object ChessPieceRenderer {
         fill: Brush,
         mat: PieceMaterial,
         outline: Stroke,
-        detail: Stroke
+        detail: Stroke,
+        style: PieceVisualStyle
     ) {
         val horse = Path().apply {
             // Base
@@ -393,6 +851,7 @@ object ChessPieceRenderer {
         drawPath(mane, color = mat.detailLine, style = detail)
         drawLine(mat.detailLine, Offset(s * 0.24f, s * 0.81f), Offset(s * 0.76f, s * 0.81f), detail.width, StrokeCap.Round)
         drawCircle(mat.highlight, radius = s * 0.035f, center = Offset(s * 0.46f, s * 0.27f))
+        drawMaterialAccents(s, mat, style, alphaScale = 1f)
     }
 
     private fun DrawScope.drawBishop(
@@ -400,7 +859,8 @@ object ChessPieceRenderer {
         fill: Brush,
         mat: PieceMaterial,
         outline: Stroke,
-        detail: Stroke
+        detail: Stroke,
+        style: PieceVisualStyle
     ) {
         val body = Path().apply {
             moveTo(s * 0.20f, s * 0.89f)
@@ -426,6 +886,7 @@ object ChessPieceRenderer {
         drawLine(mat.detailLine, Offset(s * 0.43f, s * 0.495f), Offset(s * 0.57f, s * 0.495f), detail.width, StrokeCap.Round)
         drawLine(mat.detailLine, Offset(s * 0.37f, s * 0.69f), Offset(s * 0.63f, s * 0.69f), detail.width, StrokeCap.Round)
         drawLine(mat.detailLine, Offset(s * 0.25f, s * 0.81f), Offset(s * 0.75f, s * 0.81f), detail.width, StrokeCap.Round)
+        drawMaterialAccents(s, mat, style, alphaScale = 0.9f)
     }
 
     private fun DrawScope.drawQueen(
@@ -433,7 +894,8 @@ object ChessPieceRenderer {
         fill: Brush,
         mat: PieceMaterial,
         outline: Stroke,
-        detail: Stroke
+        detail: Stroke,
+        style: PieceVisualStyle
     ) {
         val crown = Path().apply {
             moveTo(s * 0.22f, s * 0.88f)
@@ -470,6 +932,7 @@ object ChessPieceRenderer {
         // Curved crown waist bands
         drawLine(mat.detailLine, Offset(s * 0.26f, s * 0.72f), Offset(s * 0.74f, s * 0.72f), detail.width, StrokeCap.Round)
         drawLine(mat.detailLine, Offset(s * 0.24f, s * 0.80f), Offset(s * 0.76f, s * 0.80f), detail.width, StrokeCap.Round)
+        drawMaterialAccents(s, mat, style, alphaScale = 0.9f)
     }
 
     private fun DrawScope.drawKing(
@@ -477,7 +940,8 @@ object ChessPieceRenderer {
         fill: Brush,
         mat: PieceMaterial,
         outline: Stroke,
-        detail: Stroke
+        detail: Stroke,
+        style: PieceVisualStyle
     ) {
         // Royal Cross atop King
         val crossW = s * 0.06f
@@ -519,5 +983,6 @@ object ChessPieceRenderer {
         // Specular highlights on crown lobes
         drawCircle(mat.highlight, radius = s * 0.04f, center = Offset(s * 0.31f, s * 0.44f))
         drawCircle(mat.highlight, radius = s * 0.032f, center = Offset(s * 0.68f, s * 0.44f))
+        drawMaterialAccents(s, mat, style, alphaScale = 0.9f)
     }
 }

@@ -637,8 +637,24 @@ fun appThemeById(id: String): AcasAppThemePalette =
 
 // =========================================================================
 // Board Surface Themes (Modern Slate, Ice, Walnut, Indigo & Studio Finishes — No Green Default)
+//
+// Every board is a *material*, not a flat 2-colour checker: `surfaceStyle` selects the procedural
+// texture painter used by ChessgroundBoardCanvas (marble veining, wood grain, bevelled glass,
+// brushed metal, cork speckle, woven linen, diagonal stripes, denim twill, woven basket, or tinted
+// miniboard patterns). Textures are drawn with vector primitives only — no bitmaps, no per-frame
+// allocations — so the 64-square paint loop stays cheap.
 // =========================================================================
-enum class BoardSurfaceStyle { FLAT, WOOD_GRAIN, GLASS_BEVEL, NEWSPRINT }
+enum class BoardSurfaceStyle { FLAT, WOOD_GRAIN, GLASS_BEVEL, NEWSPRINT, MARBLE, BRUSHED_METAL, CORK, LINEN, STRIPES, DENIM, BASKET_WEAVE, MINIBOARD_CHECK }
+
+/**
+ * Per-material colour accents layered on top of [BoardThemeColors.lightSquare] / [darkSquare].
+ * Kept tiny (2 colours) so the texture painter stays allocation-free at draw time.
+ */
+@Immutable
+data class BoardFinishPalette(
+    val stroke: Color,
+    val sheen: Color
+)
 
 @Immutable
 data class BoardThemeColors(
@@ -651,7 +667,8 @@ data class BoardThemeColors(
     val highlightTo: Color,
     val coordLight: Color,
     val coordDark: Color,
-    val surfaceStyle: BoardSurfaceStyle = BoardSurfaceStyle.FLAT
+    val surfaceStyle: BoardSurfaceStyle = BoardSurfaceStyle.FLAT,
+    val finish: BoardFinishPalette? = null
 )
 
 val AcasBoardThemes = listOf(
@@ -806,7 +823,236 @@ val AcasBoardThemes = listOf(
         highlightTo = Color(0x904F82E8),
         coordLight = Color(0xFF1F2430),
         coordDark = Color(0xFFA6B2C9)
-    )
+    ),
+
+    // ---------------------------------------------------------------
+    // MATERIAL FINISHES — stone, metal, glass, timber, cork, fabric, weave & pattern
+    // Every entry below is a real surface texture, not a flat two-colour swap.
+    // ---------------------------------------------------------------
+    BoardThemeColors(
+        id = "carrara_marble", displayName = "Carrara Marble", category = "Stone",
+        lightSquare = Color(0xFFF2F1EC), darkSquare = Color(0xFFADB2B8),
+        highlightFrom = Color(0x78F0D76C), highlightTo = Color(0xA6CDB955),
+        coordLight = Color(0xFF6C7178), coordDark = Color(0xFFF2F1EC),
+        surfaceStyle = BoardSurfaceStyle.MARBLE,
+        finish = BoardFinishPalette(stroke = Color(0x2E6E7580), sheen = Color(0x40FFFFFF))
+    ),
+    BoardThemeColors(
+        id = "nero_marquina", displayName = "Nero Marquina", category = "Stone",
+        lightSquare = Color(0xFFE7E6E3), darkSquare = Color(0xFF3A3B3D),
+        highlightFrom = Color(0x70F6E6A0), highlightTo = Color(0x94D9C173),
+        coordLight = Color(0xFF3C3D3F), coordDark = Color(0xFFE7E6E3),
+        surfaceStyle = BoardSurfaceStyle.MARBLE,
+        finish = BoardFinishPalette(stroke = Color(0x55FFFFFF), sheen = Color(0x33FFFFFF))
+    ),
+    BoardThemeColors(
+        id = "travertine_stone", displayName = "Travertine", category = "Stone",
+        lightSquare = Color(0xFFEFE3CE), darkSquare = Color(0xFFC0A886),
+        highlightFrom = Color(0x78E8C965), highlightTo = Color(0x94C4AF47),
+        coordLight = Color(0xFF8E7A5C), coordDark = Color(0xFFF6EBD8),
+        surfaceStyle = BoardSurfaceStyle.MARBLE,
+        finish = BoardFinishPalette(stroke = Color(0x2AA98F6B), sheen = Color(0x36FFF7E6))
+    ),
+    BoardThemeColors(
+        id = "slate_quarry", displayName = "Slate Quarry", category = "Stone",
+        lightSquare = Color(0xFFB9C2CB), darkSquare = Color(0xFF4C5866),
+        highlightFrom = Color(0x7074A2FF), highlightTo = Color(0x905283E8),
+        coordLight = Color(0xFF39424E), coordDark = Color(0xFFC9D3DC),
+        surfaceStyle = BoardSurfaceStyle.MARBLE,
+        finish = BoardFinishPalette(stroke = Color(0x39FFFFFF), sheen = Color(0x2EFFFFFF))
+    ),
+    BoardThemeColors(
+        id = "brushed_steel", displayName = "Brushed Steel", category = "Metal",
+        lightSquare = Color(0xFFD6DBE0), darkSquare = Color(0xFF7C8794),
+        highlightFrom = Color(0x78F0D76C), highlightTo = Color(0xA6D7BC54),
+        coordLight = Color(0xFF5A6472), coordDark = Color(0xFFE9EEF3),
+        surfaceStyle = BoardSurfaceStyle.BRUSHED_METAL,
+        finish = BoardFinishPalette(stroke = Color(0x40FFFFFF), sheen = Color(0x4DFFFFFF))
+    ),
+    BoardThemeColors(
+        id = "gunmetal_plate", displayName = "Gunmetal", category = "Metal",
+        lightSquare = Color(0xFF8E98A6), darkSquare = Color(0xFF3C444F),
+        highlightFrom = Color(0x7074A2FF), highlightTo = Color(0x904F82E8),
+        coordLight = Color(0xFF252B33), coordDark = Color(0xFFC3CBD6),
+        surfaceStyle = BoardSurfaceStyle.BRUSHED_METAL,
+        finish = BoardFinishPalette(stroke = Color(0x33DCE7F5), sheen = Color(0x3DFFFFFF))
+    ),
+    BoardThemeColors(
+        id = "champagne_gold", displayName = "Champagne Gold", category = "Metal",
+        lightSquare = Color(0xFFF6E9C6), darkSquare = Color(0xFFC9A659),
+        highlightFrom = Color(0x78FFE9A8), highlightTo = Color(0xA6E2C266),
+        coordLight = Color(0xFF8A6C2C), coordDark = Color(0xFFFFF6DA),
+        surfaceStyle = BoardSurfaceStyle.BRUSHED_METAL,
+        finish = BoardFinishPalette(stroke = Color(0x458F6E22), sheen = Color(0x52FFF3C4))
+    ),
+    BoardThemeColors(
+        id = "copper_patina", displayName = "Copper Patina", category = "Metal",
+        lightSquare = Color(0xFFD9C0A3), darkSquare = Color(0xFF5E8577),
+        highlightFrom = Color(0x78F0D76C), highlightTo = Color(0xA6D7BC54),
+        coordLight = Color(0xFF3E5B50), coordDark = Color(0xFFEEDCC2),
+        surfaceStyle = BoardSurfaceStyle.BRUSHED_METAL,
+        finish = BoardFinishPalette(stroke = Color(0x3D2F4E43), sheen = Color(0x45FFFFFF))
+    ),
+    BoardThemeColors(
+        id = "frosted_glass", displayName = "Frosted Glass", category = "Glass",
+        lightSquare = Color(0xFFE9F3F7), darkSquare = Color(0xFF8FB6C6),
+        highlightFrom = Color(0x78BFE7FF), highlightTo = Color(0x9C6FC3E8),
+        coordLight = Color(0xFF4A7688), coordDark = Color(0xFFF2FAFD),
+        surfaceStyle = BoardSurfaceStyle.GLASS_BEVEL,
+        finish = BoardFinishPalette(stroke = Color(0x66FFFFFF), sheen = Color(0x59FFFFFF))
+    ),
+    BoardThemeColors(
+        id = "sapphire_glass", displayName = "Sapphire Pane", category = "Glass",
+        lightSquare = Color(0xFF9FC0E0), darkSquare = Color(0xFF2A4A78),
+        highlightFrom = Color(0x70A9D4FF), highlightTo = Color(0x94608EE8),
+        coordLight = Color(0xFF1C3557), coordDark = Color(0xFFC7DDF5),
+        surfaceStyle = BoardSurfaceStyle.GLASS_BEVEL,
+        finish = BoardFinishPalette(stroke = Color(0x59DDEBFF), sheen = Color(0x4DFFFFFF))
+    ),
+    BoardThemeColors(
+        id = "amber_glass", displayName = "Amber Glass", category = "Glass",
+        lightSquare = Color(0xFFF6E3C3), darkSquare = Color(0xFFA8702F),
+        highlightFrom = Color(0x78FFE1A0), highlightTo = Color(0xA6DBB166),
+        coordLight = Color(0xFF7A4E1E), coordDark = Color(0xFFFFF2DB),
+        surfaceStyle = BoardSurfaceStyle.GLASS_BEVEL,
+        finish = BoardFinishPalette(stroke = Color(0x59FFF0D2), sheen = Color(0x4DFFFFFF))
+    ),
+    BoardThemeColors(
+        id = "oak_barrel", displayName = "Oak Barrel", category = "Wood",
+        lightSquare = Color(0xFFE8CDA1), darkSquare = Color(0xFF9C6B3D),
+        highlightFrom = Color(0x78E6C86E), highlightTo = Color(0x94C9A84C),
+        coordLight = Color(0xFF7A5329), coordDark = Color(0xFFF3E0C0),
+        surfaceStyle = BoardSurfaceStyle.WOOD_GRAIN,
+        finish = BoardFinishPalette(stroke = Color(0x247A5329), sheen = Color(0x36FFF6E2))
+    ),
+    BoardThemeColors(
+        id = "ebony_wood", displayName = "Ebony Timber", category = "Wood",
+        lightSquare = Color(0xFFB99C80), darkSquare = Color(0xFF3A2A21),
+        highlightFrom = Color(0x75E0BE6B), highlightTo = Color(0x94B08C43),
+        coordLight = Color(0xFF241812), coordDark = Color(0xFFCBAE90),
+        surfaceStyle = BoardSurfaceStyle.WOOD_GRAIN,
+        finish = BoardFinishPalette(stroke = Color(0x33FFFFFF), sheen = Color(0x2EFFFFFF))
+    ),
+    BoardThemeColors(
+        id = "teak_driftwood", displayName = "Teak Driftwood", category = "Wood",
+        lightSquare = Color(0xFFD8C4A5), darkSquare = Color(0xFF8C6F52),
+        highlightFrom = Color(0x75DFBE6B), highlightTo = Color(0x94B89443),
+        coordLight = Color(0xFF63492F), coordDark = Color(0xFFE7D7BE),
+        surfaceStyle = BoardSurfaceStyle.WOOD_GRAIN,
+        finish = BoardFinishPalette(stroke = Color(0x266A4C30), sheen = Color(0x38FFF4E4))
+    ),
+    BoardThemeColors(
+        id = "rosewood_grain", displayName = "Rosewood Grain", category = "Wood",
+        lightSquare = Color(0xFFE0BFA6), darkSquare = Color(0xFF7B3F30),
+        highlightFrom = Color(0x78E9C56B), highlightTo = Color(0x94C9A248),
+        coordLight = Color(0xFF5A2C21), coordDark = Color(0xFFF2D9C6),
+        surfaceStyle = BoardSurfaceStyle.WOOD_GRAIN,
+        finish = BoardFinishPalette(stroke = Color(0x2E43180F), sheen = Color(0x3AFFF2E8))
+    ),
+    BoardThemeColors(
+        id = "cork_board", displayName = "Cork Board", category = "Cork",
+        lightSquare = Color(0xFFDDC29A), darkSquare = Color(0xFFB08E62),
+        highlightFrom = Color(0x78E8C965), highlightTo = Color(0x94C4AF47),
+        coordLight = Color(0xFF7A5B36), coordDark = Color(0xFFF1DFC3),
+        surfaceStyle = BoardSurfaceStyle.CORK,
+        finish = BoardFinishPalette(stroke = Color(0x2E6E4D24), sheen = Color(0x30FFF6E4))
+    ),
+    BoardThemeColors(
+        id = "burnt_cork", displayName = "Burnt Cork", category = "Cork",
+        lightSquare = Color(0xFFC49A6C), darkSquare = Color(0xFF6E4A2C),
+        highlightFrom = Color(0x78E6C86E), highlightTo = Color(0x94C9A84C),
+        coordLight = Color(0xFF43290F), coordDark = Color(0xFFDDBE96),
+        surfaceStyle = BoardSurfaceStyle.CORK,
+        finish = BoardFinishPalette(stroke = Color(0x38241109), sheen = Color(0x33FFEAC8))
+    ),
+    BoardThemeColors(
+        id = "linen_sand", displayName = "Sand Linen", category = "Fabric",
+        lightSquare = Color(0xFFF0E7D6), darkSquare = Color(0xFFC3AD86),
+        highlightFrom = Color(0x78E8C965), highlightTo = Color(0x94C4AF47),
+        coordLight = Color(0xFF8C7752), coordDark = Color(0xFFF8F1E4),
+        surfaceStyle = BoardSurfaceStyle.LINEN,
+        finish = BoardFinishPalette(stroke = Color(0x228B7752), sheen = Color(0x30FFFFFF))
+    ),
+    BoardThemeColors(
+        id = "slate_linen", displayName = "Slate Linen", category = "Fabric",
+        lightSquare = Color(0xFFC8CDD4), darkSquare = Color(0xFF5B6472),
+        highlightFrom = Color(0x7074A2FF), highlightTo = Color(0x905283E8),
+        coordLight = Color(0xFF3A424D), coordDark = Color(0xFFD8DEE6),
+        surfaceStyle = BoardSurfaceStyle.LINEN,
+        finish = BoardFinishPalette(stroke = Color(0x26FFFFFF), sheen = Color(0x2EFFFFFF))
+    ),
+    BoardThemeColors(
+        id = "indigo_linen", displayName = "Indigo Linen", category = "Fabric",
+        lightSquare = Color(0xFFD9D6EC), darkSquare = Color(0xFF5C5488),
+        highlightFrom = Color(0x78B294E6), highlightTo = Color(0x988C6BD1),
+        coordLight = Color(0xFF413A63), coordDark = Color(0xFFE6E2F5),
+        surfaceStyle = BoardSurfaceStyle.LINEN,
+        finish = BoardFinishPalette(stroke = Color(0x2AFFFFFF), sheen = Color(0x33FFFFFF))
+    ),
+    BoardThemeColors(
+        id = "candy_stripes", displayName = "Candy Stripes", category = "Pattern",
+        lightSquare = Color(0xFFFFE9EF), darkSquare = Color(0xFFD9718F),
+        highlightFrom = Color(0x78FFD479), highlightTo = Color(0xA6F4AE72),
+        coordLight = Color(0xFF9C4E67), coordDark = Color(0xFFFFF2F6),
+        surfaceStyle = BoardSurfaceStyle.STRIPES,
+        finish = BoardFinishPalette(stroke = Color(0x55FFFFFF), sheen = Color(0x40FFFFFF))
+    ),
+    BoardThemeColors(
+        id = "mint_stripes", displayName = "Mint Stripes", category = "Pattern",
+        lightSquare = Color(0xFFE4F6EC), darkSquare = Color(0xFF5FA983),
+        highlightFrom = Color(0x78F6E169), highlightTo = Color(0xA6CDBB53),
+        coordLight = Color(0xFF3C7A5C), coordDark = Color(0xFFF0FBF5),
+        surfaceStyle = BoardSurfaceStyle.STRIPES,
+        finish = BoardFinishPalette(stroke = Color(0x55FFFFFF), sheen = Color(0x40FFFFFF))
+    ),
+    BoardThemeColors(
+        id = "denim_blue", displayName = "Denim Blue", category = "Fabric",
+        lightSquare = Color(0xFFD3DDEA), darkSquare = Color(0xFF3F5A80),
+        highlightFrom = Color(0x78E8C965), highlightTo = Color(0x94C4AF47),
+        coordLight = Color(0xFF2F4560), coordDark = Color(0xFFE6EDF6),
+        surfaceStyle = BoardSurfaceStyle.DENIM,
+        finish = BoardFinishPalette(stroke = Color(0x3AFFFFFF), sheen = Color(0x2EFFFFFF))
+    ),
+    BoardThemeColors(
+        id = "denim_indigo", displayName = "Denim Indigo", category = "Fabric",
+        lightSquare = Color(0xFFB9BFD8), darkSquare = Color(0xFF2E3556),
+        highlightFrom = Color(0x7074A2FF), highlightTo = Color(0x904F82E8),
+        coordLight = Color(0xFF1C2138), coordDark = Color(0xFFD2D7E8),
+        surfaceStyle = BoardSurfaceStyle.DENIM,
+        finish = BoardFinishPalette(stroke = Color(0x3AFFFFFF), sheen = Color(0x2EFFFFFF))
+    ),
+    BoardThemeColors(
+        id = "basket_weave", displayName = "Basket Weave", category = "Weave",
+        lightSquare = Color(0xFFE7D2AE), darkSquare = Color(0xFFAE8455),
+        highlightFrom = Color(0x78E6C86E), highlightTo = Color(0x94C9A84C),
+        coordLight = Color(0xFF7C5A32), coordDark = Color(0xFFF4E5C9),
+        surfaceStyle = BoardSurfaceStyle.BASKET_WEAVE,
+        finish = BoardFinishPalette(stroke = Color(0x2E6E4D24), sheen = Color(0x33FFF6E4))
+    ),
+    BoardThemeColors(
+        id = "seagrass_weave", displayName = "Seagrass Weave", category = "Weave",
+        lightSquare = Color(0xFFD9DFAE), darkSquare = Color(0xFF8B9B5C),
+        highlightFrom = Color(0x78E8C965), highlightTo = Color(0x94C4AF47),
+        coordLight = Color(0xFF5D6B36), coordDark = Color(0xFFEAF0CB),
+        surfaceStyle = BoardSurfaceStyle.BASKET_WEAVE,
+        finish = BoardFinishPalette(stroke = Color(0x2A4A5A24), sheen = Color(0x30FFFCE4))
+    ),
+    BoardThemeColors(
+        id = "plaid_heather", displayName = "Heather Plaid", category = "Fabric",
+        lightSquare = Color(0xFFDCD5E4), darkSquare = Color(0xFF7E7096),
+        highlightFrom = Color(0x78B294E6), highlightTo = Color(0x988C6BD1),
+        coordLight = Color(0xFF5C5170), coordDark = Color(0xFFEDE8F4),
+        surfaceStyle = BoardSurfaceStyle.MINIBOARD_CHECK,
+        finish = BoardFinishPalette(stroke = Color(0x33FFFFFF), sheen = Color(0x2EFFFFFF))
+    ),
+    BoardThemeColors(
+        id = "gingham_sky", displayName = "Sky Gingham", category = "Pattern",
+        lightSquare = Color(0xFFDCEBF7), darkSquare = Color(0xFF8FB6D4),
+        highlightFrom = Color(0x78A9D4FF), highlightTo = Color(0x94608EE8),
+        coordLight = Color(0xFF4F7592), coordDark = Color(0xFFF0F8FD),
+        surfaceStyle = BoardSurfaceStyle.MINIBOARD_CHECK,
+        finish = BoardFinishPalette(stroke = Color(0x3DFFFFFF), sheen = Color(0x30FFFFFF))
+    ),
 )
 
 // =========================================================================
@@ -913,19 +1159,41 @@ enum class PieceVisualStyle(
     ALPHA("alpha", "Alpha", "Sharp graphic silhouette", "alpha"),
     METAL("metal", "Metal", "Brushed silver & gunmetal", "metal"),
     GOTHIC("gothic", "Gothic", "Royal dark & warm gold", "gothic"),
-    ICY_SEA("icy_sea", "Icy Sea", "Glacial frost & deep navy", "icy_sea");
+    ICY_SEA("icy_sea", "Icy Sea", "Glacial frost & deep navy", "icy_sea"),
+    MARBLE("marble", "Marble", "Polished stone with grey veining", "marble"),
+    CHROME("chrome", "Chrome", "Mirror-polished liquid metal", "chrome"),
+    GOLD_LEAF("gold_leaf", "Gold Leaf", "Gilded royal court finish", "gold"),
+    CARVED_IVORY("carved_ivory", "Carved Ivory", "Antique hand-turned bone", "ivory"),
+    FROST_ICE("frost_ice", "Frost Ice", "Translucent arctic crystal", "frost"),
+    NEON_GLOW("neon_glow", "Neon Glow", "Arcade cyan-violet rim light", "neon"),
+    CARBON_FIBER("carbon_fiber", "Carbon Fiber", "Racing weave and matte resin", "carbon"),
+    PORCELAIN("porcelain", "Porcelain", "Blue-on-white fine china", "porcelain"),
+    RUBY_RESIN("ruby_resin", "Ruby Resin", "Deep jewel reds and pink", "ruby"),
+    EMERALD_RESIN("emerald_resin", "Emerald Resin", "Forest jade and lime", "emerald"),
+    LAPIS_GLASS("lapis_glass", "Lapis Glass", "Cobalt blue cathedral glass", "lapis"),
+    ROSE_GOLD("rose_gold", "Rose Gold", "Blush champagne metal", "rose_gold"),
+    SANDSTONE_STONE("sandstone_stone", "Sandstone", "Carved desert rock", "sandstone"),
+    SLATE_STONE("slate_stone", "Slate", "Split grey roofing stone", "slate"),
+    BRONZE_ANTIQUE("bronze_antique", "Bronze Antique", "Patina-aged gallery bronze", "bronze"),
+    ONYX_GLOSS("onyx_gloss", "Onyx", "Jet black high-gloss lacquer", "onyx");
 
     companion object {
-        fun fromId(id: String): PieceVisualStyle = when (id) {
-            "neo", "classic_staunton" -> NEO
-            "classic" -> CLASSIC
-            "wood", "royal_gold" -> WOOD
-            "glass" -> GLASS
-            "alpha", "modern_mono" -> ALPHA
-            "metal", "tournament_contrast" -> METAL
-            "gothic" -> GOTHIC
-            "icy_sea" -> ICY_SEA
-            else -> NEO
+        /** Explicit aliases kept for settings/imports written by older app versions. */
+        private val ALIASES = mapOf(
+            "classic_staunton" to NEO,
+            "royal_gold" to WOOD,
+            "modern_mono" to ALPHA,
+            "tournament_contrast" to METAL
+        )
+
+        fun fromId(id: String): PieceVisualStyle {
+            ALIASES[id]?.let { return it }
+            entries.firstOrNull { it.id == id }?.let { return it }
+            // Case/whitespace tolerant match so imported JSON and trimmed prefs still resolve.
+            val normalized = id.trim().lowercase()
+            entries.firstOrNull { it.id == normalized }?.let { return it }
+            val slugMatch = entries.firstOrNull { it.chessComSlug == normalized }
+            return slugMatch ?: NEO
         }
     }
 }
