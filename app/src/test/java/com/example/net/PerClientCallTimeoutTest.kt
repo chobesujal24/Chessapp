@@ -17,7 +17,8 @@ class PerClientCallTimeoutTest {
     private fun callTimeoutMillisOf(target: Any): Long {
         val field = target::class.java.getDeclaredField("httpClient")
         field.isAccessible = true
-        return (field.get(target) as OkHttpClient).callTimeoutMillis
+        // OkHttp exposes the millisecond timeout as Int; widen for the Long-declared helper.
+        return (field.get(target) as OkHttpClient).callTimeoutMillis.toLong()
     }
 
     @Test fun chessComPubApiClientBoundsTheWholeCall() {
