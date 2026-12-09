@@ -204,6 +204,21 @@ class FusionAlphaBlendTest {
         assertEquals(sample(fen).ranked.map { it.move }, sample("4k3/8/8/8/8/8/4P3/4K3 w - - 17 9").ranked.map { it.move })
     }
 
+    @Test fun mixedRankingAndSampleMatchUpstreamVector() {
+        // Golden values from A.C.A.S blend.js, options.js and identity.js at 95c0d0014d6c.
+        val options = FusionAlphaOptions(personality = "Aggressive", tacticalSafety = false,
+            randomness = 100, topP = 100)
+        val result = FusionBlender.blendAlpha(options, legal, mapOf("e2e3" to .6f, "e2e4" to .4f),
+            listOf(FusionCandidate("e2e3", cp = 0), FusionCandidate("e2e4", cp = 60)),
+            mapOf("e2e3" to FusionMoveFeatures(mapOf("advance" to .5)),
+                  "e2e4" to FusionMoveFeatures(mapOf("advance" to 1.0, "central" to 1.0))),
+            identitySeed = 42, fen = fen, sample = true)
+        assertEquals(listOf("e2e3", "e2e4"), result.ranked.map { it.move })
+        assertEquals(-1.145935498462213, result.ranked[0].blendScore, 1e-7)
+        assertEquals(0.34035824746237175, result.ranked[0].blendProbability, 1e-7)
+        assertEquals(-0.4842373418935828, result.ranked[1].blendScore, 1e-7)
+    }
+
     @Test fun moveFeaturesRecognizePawnAdvance() {
         val position = ChessBoardEngine.fromFen(fen)
         val moves = ChessBoardEngine.generateLegalMoves(position)
