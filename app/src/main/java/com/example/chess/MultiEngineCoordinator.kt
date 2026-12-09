@@ -51,6 +51,9 @@ class MultiEngineCoordinator(
         fusionStockfishClient?.close()
     }
 
+    /** Recreating the isolated Fusion engine clears its transposition hash. */
+    fun clearFusionHash() { fusionStockfishClient?.close() }
+
     /** Releases the in-process native Stockfish session under system memory pressure; lazily restarts on next search. */
     fun releaseNativeEngine() {
         nativeStockfishClient.close()

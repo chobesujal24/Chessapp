@@ -729,6 +729,16 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun clearFusionHash() {
+        studioEvalJob?.cancel()
+        liveEvalJob?.cancel()
+        engineCoordinator.clearFusionHash()
+        if (isMaiaFusionFor(_studioState.value.position.variant)) evaluateStudioPosition(speakAlert = false)
+        val live = _liveState.value
+        if (live.boardDetected && isMaiaFusionFor(ChessVariant.STANDARD))
+            evaluateLiveFen(live.detectedFen, live.orientationWhite, live.detectedHost, speakAlert = false)
+    }
+
     private var fusionSettingsJob: Job? = null
 
     fun setFusionAlpha(options: FusionAlphaOptions) {

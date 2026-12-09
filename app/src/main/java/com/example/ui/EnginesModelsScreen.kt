@@ -194,7 +194,8 @@ fun EnginesModelsScreen(
                 options = settings.fusionAlpha,
                 onToggleExpand = { expandedProfileId = if (expandedProfileId == "fusion_alpha") null else "fusion_alpha" },
                 onSelect = { viewModel.setNeuralMaiaRole(if (it) NeuralMaiaRole.FUSION else NeuralMaiaRole.OVERLAY) },
-                onUpdate = { viewModel.setFusionAlpha(it) }
+                onUpdate = { viewModel.setFusionAlpha(it) },
+                onClearHash = { viewModel.clearFusionHash() }
             )
 
             NeuralMaiaEngineCard(
@@ -607,7 +608,8 @@ internal fun FusionAlphaEngineCard(
     options: FusionAlphaOptions,
     onToggleExpand: () -> Unit,
     onSelect: (Boolean) -> Unit,
-    onUpdate: (FusionAlphaOptions) -> Unit
+    onUpdate: (FusionAlphaOptions) -> Unit,
+    onClearHash: () -> Unit
 ) {
     val theme = LocalAcasTheme.current
     GlassCard(cornerRadius = 22.dp, accentGlow = if (selected) theme.secondary else null,
@@ -627,7 +629,12 @@ internal fun FusionAlphaEngineCard(
                 size = 48.dp, onClick = onToggleExpand)
         }
         AnimatedVisibility(visible = expanded) {
-            Column(modifier = Modifier.padding(top = 10.dp)) { FusionAlphaSettings(options, onUpdate) }
+            Column(modifier = Modifier.padding(top = 10.dp)) {
+                FusionAlphaSettings(options, onUpdate)
+                OutlinedButton(onClick = onClearHash, modifier = Modifier.testTag("fusion_clear_hash")) {
+                    Text("Clear Fusion hash")
+                }
+            }
         }
     }
 }
