@@ -23,6 +23,16 @@ The workflow assigns `versionCode = 1 + GitHub Actions run number` and `versionN
 
 Each release contains `app-release.apk` and `manifest.json`. The manifest is generated from the APK's Gradle output metadata and actual bytes; the changelog uses `release-notes.txt` when present (otherwise it is empty). The APK URL is tied to that release's unique tag. Publication starts as a draft, and the release becomes latest only after both assets are uploaded. If publication fails after creating the draft, inspect or delete the incomplete draft and start a new workflow run. If an existing latest release lacks `manifest.json`, the workflow stops for manual review instead of guessing its version.
 
+### Optional APK download proxy (CDN)
+
+Set the repository Actions **variable** `APK_DOWNLOAD_BASE_URL` (Settings → Secrets and variables → Actions → Variables) to an `https://` URL prefix to route manifest `apkUrl` entries through a proxy or custom CDN — for example a Cloudflare Worker that fetches from GitHub Releases:
+
+```text
+https://frosty-poetry-71aa.chobesujal24.workers.dev/releases/download
+```
+
+When set, every generated URL (universal and per-ABI) becomes `<APK_DOWNLOAD_BASE_URL>/<tag>/<apk-filename>`, e.g. `https://…workers.dev/releases/download/build-42/app-universal-release.apk`; when unset or empty, the manifest keeps the default `https://github.com/<owner>/<repo>/releases/download/<tag>/<apk-filename>` URLs. GitHub Releases remains the origin the workflow uploads the APKs and manifest to, and the SHA-256 checks in the app are unchanged. The variable must start with `https://`; anything else fails manifest generation.
+
 ## Updating the phone
 
 In the currently installed app, open **Settings → Advanced → Custom Update Manifest URL** and paste the permanent URL above. Check for updates and choose **Download & Install**, allowing Android's install permission if requested. After updating, new versions use this URL by default (an existing custom URL may still override it). An in-place upgrade preserves app data when the application ID and signing certificate match and the new version code is higher; keep a backup of important data where possible.

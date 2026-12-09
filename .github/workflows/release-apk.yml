@@ -3,6 +3,10 @@ name: Build and publish APK
 on:
   push:
     branches: [main]
+    # Documentation-only merges must not spend a 45-minute APK build.
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
   workflow_dispatch:
 
 permissions:
@@ -88,16 +92,24 @@ jobs:
         env:
           TAG: ${{ steps.version.outputs.tag }}
           VERSION_CODE: ${{ steps.version.outputs.code }}
+          APK_DOWNLOAD_BASE_URL: ${{ vars.APK_DOWNLOAD_BASE_URL }}
         shell: bash
         run: |
           set -euo pipefail
           # Release notes are intentionally authored, never derived from Git subjects.
           if [ -f release-notes.txt ]; then cp release-notes.txt "$RUNNER_TEMP/changelog.txt"; else : > "$RUNNER_TEMP/changelog.txt"; fi
-          python3 scripts/create_update_manifest.py \
-            --metadata app/build/outputs/apk/release/output-metadata.json \
-            --apk app/build/outputs/apk/release/app-universal-release.apk \
-            --repository "$GITHUB_REPOSITORY" --tag "$TAG" \
+          manifest_args=(
+            --metadata app/build/outputs/apk/release/output-metadata.json
+            --apk app/build/outputs/apk/release/app-universal-release.apk
+            --repository "$GITHUB_REPOSITORY" --tag "$TAG"
             --changelog "$RUNNER_TEMP/changelog.txt" --output "$RUNNER_TEMP/manifest.json"
+          )
+          # Optional CDN/proxy: route apkUrl entries through APK_DOWNLOAD_BASE_URL/<tag>/…
+          # while GitHub Releases stays the upload origin. Empty variable = default GitHub URLs.
+          if [ -n "$APK_DOWNLOAD_BASE_URL" ]; then
+            manifest_args+=(--base-url "${APK_DOWNLOAD_BASE_URL%/}/${TAG}")
+          fi
+          python3 scripts/create_update_manifest.py "${manifest_args[@]}"
           python3 -c 'import json, os; assert json.load(open(os.environ["RUNNER_TEMP"] + "/manifest.json"))["appVersionCode"] == int(os.environ["VERSION_CODE"])'
 
       - name: Publish release
