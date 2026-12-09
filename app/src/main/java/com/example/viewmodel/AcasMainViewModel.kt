@@ -706,7 +706,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         if (role == NeuralMaiaRole.FUSION) {
             // Do not leave the previous engine's arrows visible during the
             // preference collector's debounce when switching into Fusion.
-            studioEvalJob?.cancel()
+            if (isPlayersTurnInStudio(_studioState.value)) studioEvalJob?.cancel()
             liveEvalJob?.cancel()
             neuralStudioJob?.cancel()
             neuralLiveJob?.cancel()
@@ -734,10 +734,11 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         val studioFusion = isMaiaFusionFor(_studioState.value.position.variant)
         val live = _liveState.value
         val liveFusion = live.boardDetected && isMaiaFusionFor(ChessVariant.STANDARD)
-        if (studioFusion) studioEvalJob?.cancel()
+        val canRestartStudio = studioFusion && isPlayersTurnInStudio(_studioState.value)
+        if (canRestartStudio) studioEvalJob?.cancel()
         if (liveFusion) liveEvalJob?.cancel()
         engineCoordinator.clearFusionHash()
-        if (studioFusion) evaluateStudioPosition(speakAlert = false)
+        if (canRestartStudio) evaluateStudioPosition(speakAlert = false)
         if (liveFusion) evaluateLiveFen(live.detectedFen, live.orientationWhite, live.detectedHost, speakAlert = false)
     }
 
@@ -1075,12 +1076,18 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         perspective: PieceColor,
         sampleFusion: Boolean = true
     ): EngineEvaluation {
+        val fusion = isMaiaFusionFor(pos.variant)
+        // A mode change can happen while a coach-match evaluation is finishing.
+        // Never expose its former engine's raw arrows under the new Fusion role.
+        if (fusion && activeEngineNames.none { it == com.example.chess.FusionStockfishClient.ENGINE_NAME } &&
+            pvLines.any { !it.isFusionLine }) {
+            return FusionBlender.holdFusionObjective(this).copy(fusionObjectiveLines = emptyList())
+        }
         val cached = neuralMaiaPredictionCache ?: return this
         // Only merge into the exact board, model, mode, perspective, and (in reply mode)
         // leading engine move that this arrow was computed for.
         if (cached.sourceFen != fen) return this
         if (cached.model != neuralMaia.selectedModel()) return this
-        val fusion = isMaiaFusionFor(pos.variant)
         val expectedPredictsCurrent = fusion || neuralMaia.predictsCurrentPosition() || pos.sideToMove != perspective
         if (cached.predictsCurrent != expectedPredictsCurrent) return this
         if (cached.perspective != perspective) return this

@@ -67,12 +67,14 @@ class FusionAlphaBlendTest {
         val line = PvLine(rank = 1, scoreCp = 100, movesUci = listOf("e2e4"), movesSan = listOf("e4"), bestMoveSpoken = "e4", pvSpoken = listOf("e4"), sourceEngine = "Stockfish")
         val objective = EngineEvaluation(fen = fen, variant = ChessVariant.STANDARD, depth = 4,
             nodesEvaluated = 10, scoreCpWhite = 100, pvLines = listOf(line),
+            maiaPredictionUci = "d2d4", maiaPredictionSan = "d4", maiaConfidence = .7f,
             opponentReplyUci = "e7e5", opponentReplySan = "e5", premoveUci = "g1f3",
             premoveSan = "Nf3", premoveSpoken = "knight f3", premoveConfidence = .9f,
             premoveIsSafe = true, premoveReason = "raw", opponentThreatSpoken = "raw")
         val held = FusionBlender.holdFusionObjective(objective)
         assertTrue(held.pvLines.isEmpty())
         assertEquals(listOf(line), held.fusionObjectiveLines)
+        assertNull(held.maiaPredictionUci)
         assertNull(held.opponentReplyUci)
         assertNull(held.premoveUci)
         assertFalse(held.premoveIsSafe)

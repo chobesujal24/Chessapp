@@ -314,6 +314,8 @@ object FusionBlender {
     fun holdFusionObjective(evaluation: EngineEvaluation): EngineEvaluation =
         evaluation.copy(
             fusionObjectiveLines = evaluation.pvLines, pvLines = emptyList(),
+            maiaPredictionUci = null, maiaPredictionSan = null, maiaPredictionSpoken = null,
+            maiaConfidence = 0f, maiaPredictsCurrent = false,
             opponentReplyUci = null, opponentReplySan = null,
             premoveUci = null, premoveSan = null, premoveSpoken = null,
             premoveConfidence = 0f, premoveIsSafe = false, premoveReason = "",
