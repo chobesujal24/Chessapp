@@ -12,6 +12,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
@@ -479,6 +481,7 @@ fun ChessgroundBoardCanvas(
     var snapbackStartOffset by remember { mutableStateOf(Offset.Zero) }
     val snapbackProgress = remember { Animatable(1f) }
     var snapbackJob by remember { mutableStateOf<Job?>(null) }
+    val dragMemory = remember { BoardDragMemory() }
 
     fun triggerSnapback(fromSq: Square, liftedOffset: Offset) {
         snapbackJob?.cancel()
@@ -509,14 +512,27 @@ fun ChessgroundBoardCanvas(
         }
     }
 
-    // Reset active drag & snapback cleanly if board position or orientation flips mid-drag
+    // Reset snapback on every position/orientation change. An active drag survives an opponent
+    // reply (premove drags) but is dropped on a flip or when its piece left the origin square.
     LaunchedEffect(posFen, flipped) {
+        val keepDrag = keepDragAcrossPositionChange(
+            flippedChanged = dragMemory.lastFlipped != null && dragMemory.lastFlipped != flipped,
+            draggedPiece = dragMemory.piece,
+            pieceOnOrigin = draggingFrom?.let { position.pieceAt(it) }
+        )
+        dragMemory.lastFlipped = flipped
         snapbackJob?.cancel()
         snapbackJob = null
-        draggingFrom = null
-        dragHoverSquare = null
-        dragLegalTargets = emptySet()
-        dragOutOfBounds = false
+        if (keepDrag) {
+            // Targets were computed for the previous position.
+            dragLegalTargets = emptySet()
+        } else {
+            draggingFrom = null
+            dragMemory.piece = null
+            dragHoverSquare = null
+            dragLegalTargets = emptySet()
+            dragOutOfBounds = false
+        }
         snapbackSquare = null
         snapbackPiece = null
         snapbackProgress.snapTo(1f)
@@ -561,6 +577,12 @@ fun ChessgroundBoardCanvas(
                 .padding(4.dp)
                 .clip(innerShape)
                 .pointerInput(Unit) {
+                    // Observe (never consume) each touch-down so a drag picks up the touched square.
+                    awaitEachGesture {
+                        dragMemory.downOffset = awaitFirstDown(requireUnconsumed = false).position
+                    }
+                }
+                .pointerInput(Unit) {
                     detectTapGestures { offset ->
                         val sqSize = size.width / 8f
                         if (sqSize <= 0f) return@detectTapGestures
@@ -574,7 +596,8 @@ fun ChessgroundBoardCanvas(
                         onDragStart = { startOffset ->
                             val sqSize = size.width / 8f
                             if (sqSize <= 0f) return@detectDragGestures
-                            val sq = offsetToSquare(startOffset, sqSize, currentFlipped)
+                            val down = dragMemory.downOffset
+                            val sq = dragOriginSquare(down?.x, down?.y, startOffset.x, startOffset.y, sqSize, currentFlipped)
                             val p = currentPosition.pieceAt(sq)
                             val isOwnTurnPiece = p != null && p.color == currentPosition.sideToMove
                             val isPremoveDragPiece = p != null &&
@@ -589,6 +612,7 @@ fun ChessgroundBoardCanvas(
                                 snapbackSquare = null
                                 snapbackPiece = null
                                 draggingFrom = sq
+                                dragMemory.piece = p
                                 dragFingerOffset = startOffset
                                 dragHoverSquare = sq
                                 dragOutOfBounds = false
@@ -636,6 +660,7 @@ fun ChessgroundBoardCanvas(
                             val to = if (dragOutOfBounds) null else dragHoverSquare
                             val liftedPos = dragFingerOffset - Offset(0f, sqSize * 0.15f)
                             draggingFrom = null
+                            dragMemory.piece = null
                             dragHoverSquare = null
                             dragLegalTargets = emptySet()
                             dragOutOfBounds = false
@@ -661,6 +686,7 @@ fun ChessgroundBoardCanvas(
                             val from = draggingFrom
                             val liftedPos = dragFingerOffset - Offset(0f, sqSize * 0.15f)
                             draggingFrom = null
+                            dragMemory.piece = null
                             dragHoverSquare = null
                             dragLegalTargets = emptySet()
                             dragOutOfBounds = false
@@ -1391,12 +1417,14 @@ private fun DrawScope.drawColoredSquareHighlight(
     drawLine(oStroke, fromTL + Offset(sqSize - inset, sqSize - inset), fromTL + Offset(sqSize - inset, sqSize - inset - cornerLen), frameStroke * 0.7f, StrokeCap.Round)
 }
 
-private fun offsetToSquare(offset: Offset, sqSize: Float, flipped: Boolean): Square {
-    val col = (offset.x / sqSize).toInt().coerceIn(0, 7)
-    val row = (offset.y / sqSize).toInt().coerceIn(0, 7)
-    val file = if (flipped) 7 - col else col
-    val rank = if (flipped) row else 7 - row
-    return Square(file, rank)
+private fun offsetToSquare(offset: Offset, sqSize: Float, flipped: Boolean): Square =
+    boardOffsetToSquare(offset.x, offset.y, sqSize, flipped)
+
+/** Gesture bookkeeping that never needs to trigger recomposition or redraw. */
+private class BoardDragMemory {
+    var downOffset: Offset? = null
+    var piece: Piece? = null
+    var lastFlipped: Boolean? = null
 }
 
 private fun squareCenter(sq: Square, flipped: Boolean, sqSize: Float): Offset {

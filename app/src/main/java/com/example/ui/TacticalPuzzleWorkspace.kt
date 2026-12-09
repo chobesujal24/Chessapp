@@ -145,8 +145,7 @@ fun TacticalPuzzleWorkspace(
                         border = BorderStroke(
                             1.dp,
                             if (selected) Color.Transparent
-                            else if (palette.isDark) palette.outlineSubtle
-                            else Color(0x140F172A)
+                            else palette.cardHairline
                         ),
                         shadowElevation = if (selected || palette.isDark) 0.dp else 1.dp,
                         modifier = Modifier
@@ -175,7 +174,7 @@ fun TacticalPuzzleWorkspace(
                 color = if (palette.isDark) palette.surfaceHigh else Color.White,
                 border = BorderStroke(
                     1.dp,
-                    if (palette.isDark) palette.outlineSubtle else Color(0x140F172A)
+                    palette.cardHairline
                 ),
                 shadowElevation = if (palette.isDark) 0.dp else 1.dp,
                 modifier = Modifier
@@ -230,8 +229,7 @@ fun TacticalPuzzleWorkspace(
                             border = BorderStroke(
                                 1.dp,
                                 if (selected) cs.secondary.copy(alpha = 0.55f)
-                                else if (palette.isDark) palette.outlineSubtle
-                                else Color(0x140F172A)
+                                else palette.cardHairline
                             ),
                             modifier = Modifier.testTag("puzzle_diff_${diff.id}")
                         ) {
@@ -262,8 +260,7 @@ fun TacticalPuzzleWorkspace(
                             border = BorderStroke(
                                 1.dp,
                                 if (selected) cs.tertiary.copy(alpha = 0.55f)
-                                else if (palette.isDark) palette.outlineSubtle
-                                else Color(0x140F172A)
+                                else palette.cardHairline
                             ),
                             modifier = Modifier.testTag("puzzle_theme_${motif.id}")
                         ) {
@@ -322,7 +319,7 @@ fun TacticalPuzzleWorkspace(
                         color = if (palette.isDark) palette.surfaceHigh else Color.White,
                         border = BorderStroke(
                             1.dp,
-                            if (palette.isDark) palette.outlineSubtle else Color(0x12000000)
+                            palette.cardHairline
                         )
                     ) {
                         Row(
@@ -703,7 +700,7 @@ fun TacticalPuzzleWorkspace(
                 color = if (palette.isDark) palette.surfaceHigh else Color.White,
                 border = BorderStroke(
                     1.dp,
-                    if (palette.isDark) palette.outlineSubtle else Color(0x140F172A)
+                    palette.cardHairline
                 ),
                 shadowElevation = if (palette.isDark) 0.dp else 1.dp,
                 modifier = Modifier
@@ -726,7 +723,7 @@ fun TacticalPuzzleWorkspace(
                 color = if (palette.isDark) palette.surfaceHigh else Color.White,
                 border = BorderStroke(
                     1.dp,
-                    if (palette.isDark) palette.outlineSubtle else Color(0x140F172A)
+                    palette.cardHairline
                 ),
                 shadowElevation = if (palette.isDark) 0.dp else 1.dp,
                 modifier = Modifier
@@ -824,8 +821,7 @@ private fun PuzzleToolPillButton(
         border = BorderStroke(
             1.dp,
             if (highlight) cs.primary.copy(alpha = 0.35f)
-            else if (palette.isDark) palette.outlineSubtle
-            else Color(0x140F172A)
+            else palette.cardHairline
         ),
         shadowElevation = if (!enabled || palette.isDark) 0.dp else 1.dp,
         modifier = modifier.heightIn(min = 48.dp)

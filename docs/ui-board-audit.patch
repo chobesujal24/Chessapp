@@ -1,0 +1,604 @@
+diff --git a/app/src/main/java/com/example/ui/AcasToolsScreen.kt b/app/src/main/java/com/example/ui/AcasToolsScreen.kt
+index ecee2f6..25b9ec8 100644
+--- a/app/src/main/java/com/example/ui/AcasToolsScreen.kt
++++ b/app/src/main/java/com/example/ui/AcasToolsScreen.kt
+@@ -99,6 +99,7 @@ import com.example.chess.PieceType
+ import com.example.chess.SoundPackPreset
+ import com.example.coach.CoachDetailLevel
+ import com.example.ui.ChessPieceRenderer.drawChessComPiece
++import com.example.ui.components.FloatingDockReservedHeight
+ import com.example.ui.components.GlassCard
+ import com.example.ui.components.GlassTextField
+ import com.example.ui.components.NeumorphicButton
+@@ -1225,7 +1226,7 @@ private fun DoppelMaiaTab(viewModel: AcasMainViewModel, modifier: Modifier = Mod
+                 Spacer(Modifier.height(112.dp).navigationBarsPadding())
+             }
+         } else {
+-            MaiaTrainerPane(viewModel, Modifier.weight(1f).padding(bottom = 72.dp).navigationBarsPadding())
++            MaiaTrainerPane(viewModel, Modifier.weight(1f).padding(bottom = FloatingDockReservedHeight + 8.dp).navigationBarsPadding())
+         }
+     }
+ }
+diff --git a/app/src/main/java/com/example/ui/AnalysisStudioScreen.kt b/app/src/main/java/com/example/ui/AnalysisStudioScreen.kt
+index f1a4403..96f41c6 100644
+--- a/app/src/main/java/com/example/ui/AnalysisStudioScreen.kt
++++ b/app/src/main/java/com/example/ui/AnalysisStudioScreen.kt
+@@ -2001,6 +2001,8 @@ private fun FullscreenStudioBoard(
+     assistanceConcealed: Boolean
+ ) {
+     val cs = MaterialTheme.colorScheme
++    // Streaming snapshots recompose this board often; build the FEN once per position.
++    val fsCurrentFen = remember(studio.position) { studio.position.toFen() }
+     Box(
+         modifier = Modifier
+             .fillMaxSize()
+@@ -2048,7 +2050,7 @@ private fun FullscreenStudioBoard(
+                         val isFsMaiaPrimary = freshEval?.isMaiaPrimary == true
+                         val fsWinText = freshEval?.maiaWinProbWhite?.let { formatMaiaWinProb(it) }
+                         val fsBarScore = studio.barEvaluation
+-                            ?.takeIf { it.fen == studio.position.toFen() && it.variant == studio.position.variant }
++                            ?.takeIf { it.fen == fsCurrentFen && it.variant == studio.position.variant }
+                             ?.pvLines?.firstOrNull()?.formattedScore
+                         val fsTitleScore = when {
+                             settings.evalBarSource == EvalBarSource.MAIA_WIN_PROB && fsWinText != null -> fsWinText
+@@ -2126,7 +2128,7 @@ private fun FullscreenStudioBoard(
+                     studio.position.variant == ChessVariant.STANDARD &&
+                     settings.evalBarSource == EvalBarSource.MAIA_WIN_PROB
+                 val fsMaiaWin = if (fsUseMaiaBar && isEvalFresh) studio.evaluation?.maiaWinProbWhite else null
+-                val fsStockfishFresh = studio.barEvaluation?.let { it.fen == studio.position.toFen() && it.variant == studio.position.variant } == true
++                val fsStockfishFresh = studio.barEvaluation?.let { it.fen == fsCurrentFen && it.variant == studio.position.variant } == true
+                 MaterialEvalBar(
+                     scoreCpWhite = studio.barEvaluation?.scoreCpWhite ?: 0,
+                     mateIn = studio.barEvaluation?.mateIn,
+diff --git a/app/src/main/java/com/example/ui/BoardInputRules.kt b/app/src/main/java/com/example/ui/BoardInputRules.kt
+index fa308ec..308784d 100644
+--- a/app/src/main/java/com/example/ui/BoardInputRules.kt
++++ b/app/src/main/java/com/example/ui/BoardInputRules.kt
+@@ -1,6 +1,8 @@
+ package com.example.ui
+ 
++import com.example.chess.Piece
+ import com.example.chess.PieceColor
++import com.example.chess.Square
+ 
+ /** Analysis can move either side on its turn. In bot games only the player can drag. */
+ internal fun canDragBoardPiece(pieceColor: PieceColor?, sideToMove: PieceColor, playerColor: PieceColor?): Boolean =
+@@ -9,3 +11,40 @@ internal fun canDragBoardPiece(pieceColor: PieceColor?, sideToMove: PieceColor,
+ /** A queued premove has not moved yet; its eventual execution should still animate. */
+ internal fun suppressSlideAfterDrag(sideToMove: PieceColor, playerColor: PieceColor?): Boolean =
+     playerColor == null || sideToMove == playerColor
++
++/**
++ * Screen offset to square, clamped to the board. Shared by the board canvas so the mapping has a
++ * single source of truth and can be unit-tested without a device.
++ */
++internal fun boardOffsetToSquare(x: Float, y: Float, squareSize: Float, flipped: Boolean): Square {
++    val col = (x / squareSize).toInt().coerceIn(0, 7)
++    val row = (y / squareSize).toInt().coerceIn(0, 7)
++    val file = if (flipped) 7 - col else col
++    val rank = if (flipped) row else 7 - row
++    return Square(file, rank)
++}
++
++/**
++ * The square a drag picks up. Drag detection fires only after touch slop, by which time the
++ * finger may already be over a neighbouring square, so the original touch-down point wins.
++ */
++internal fun dragOriginSquare(
++    downX: Float?,
++    downY: Float?,
++    slopX: Float,
++    slopY: Float,
++    squareSize: Float,
++    flipped: Boolean
++): Square = if (downX != null && downY != null) {
++    boardOffsetToSquare(downX, downY, squareSize, flipped)
++} else {
++    boardOffsetToSquare(slopX, slopY, squareSize, flipped)
++}
++
++/**
++ * Keeps an in-progress drag (typically a premove) alive when the position changes underneath it,
++ * for example when the opponent replies mid-drag. The drag is dropped when the board flips or the
++ * dragged piece is no longer on its origin square.
++ */
++internal fun keepDragAcrossPositionChange(flippedChanged: Boolean, draggedPiece: Piece?, pieceOnOrigin: Piece?): Boolean =
++    !flippedChanged && draggedPiece != null && draggedPiece == pieceOnOrigin
+diff --git a/app/src/main/java/com/example/ui/ChessgroundBoardCanvas.kt b/app/src/main/java/com/example/ui/ChessgroundBoardCanvas.kt
+index 9859add..4ab63d7 100644
+--- a/app/src/main/java/com/example/ui/ChessgroundBoardCanvas.kt
++++ b/app/src/main/java/com/example/ui/ChessgroundBoardCanvas.kt
+@@ -12,6 +12,8 @@ import androidx.compose.foundation.BorderStroke
+ import androidx.compose.foundation.Canvas
+ import androidx.compose.foundation.background
+ import androidx.compose.foundation.border
++import androidx.compose.foundation.gestures.awaitEachGesture
++import androidx.compose.foundation.gestures.awaitFirstDown
+ import androidx.compose.foundation.gestures.detectDragGestures
+ import androidx.compose.foundation.gestures.detectTapGestures
+ import androidx.compose.foundation.layout.Box
+@@ -479,6 +481,7 @@ fun ChessgroundBoardCanvas(
+     var snapbackStartOffset by remember { mutableStateOf(Offset.Zero) }
+     val snapbackProgress = remember { Animatable(1f) }
+     var snapbackJob by remember { mutableStateOf<Job?>(null) }
++    val dragMemory = remember { BoardDragMemory() }
+ 
+     fun triggerSnapback(fromSq: Square, liftedOffset: Offset) {
+         snapbackJob?.cancel()
+@@ -509,14 +512,27 @@ fun ChessgroundBoardCanvas(
+         }
+     }
+ 
+-    // Reset active drag & snapback cleanly if board position or orientation flips mid-drag
++    // Reset snapback on every position/orientation change. An active drag survives an opponent
++    // reply (premove drags) but is dropped on a flip or when its piece left the origin square.
+     LaunchedEffect(posFen, flipped) {
++        val keepDrag = keepDragAcrossPositionChange(
++            flippedChanged = dragMemory.lastFlipped != null && dragMemory.lastFlipped != flipped,
++            draggedPiece = dragMemory.piece,
++            pieceOnOrigin = draggingFrom?.let { position.pieceAt(it) }
++        )
++        dragMemory.lastFlipped = flipped
+         snapbackJob?.cancel()
+         snapbackJob = null
+-        draggingFrom = null
+-        dragHoverSquare = null
+-        dragLegalTargets = emptySet()
+-        dragOutOfBounds = false
++        if (keepDrag) {
++            // Targets were computed for the previous position.
++            dragLegalTargets = emptySet()
++        } else {
++            draggingFrom = null
++            dragMemory.piece = null
++            dragHoverSquare = null
++            dragLegalTargets = emptySet()
++            dragOutOfBounds = false
++        }
+         snapbackSquare = null
+         snapbackPiece = null
+         snapbackProgress.snapTo(1f)
+@@ -560,6 +576,12 @@ fun ChessgroundBoardCanvas(
+                 .fillMaxSize()
+                 .padding(4.dp)
+                 .clip(innerShape)
++                .pointerInput(Unit) {
++                    // Observe (never consume) each touch-down so a drag picks up the touched square.
++                    awaitEachGesture {
++                        dragMemory.downOffset = awaitFirstDown(requireUnconsumed = false).position
++                    }
++                }
+                 .pointerInput(Unit) {
+                     detectTapGestures { offset ->
+                         val sqSize = size.width / 8f
+@@ -574,7 +596,8 @@ fun ChessgroundBoardCanvas(
+                         onDragStart = { startOffset ->
+                             val sqSize = size.width / 8f
+                             if (sqSize <= 0f) return@detectDragGestures
+-                            val sq = offsetToSquare(startOffset, sqSize, currentFlipped)
++                            val down = dragMemory.downOffset
++                            val sq = dragOriginSquare(down?.x, down?.y, startOffset.x, startOffset.y, sqSize, currentFlipped)
+                             val p = currentPosition.pieceAt(sq)
+                             val isOwnTurnPiece = p != null && p.color == currentPosition.sideToMove
+                             val isPremoveDragPiece = p != null &&
+@@ -589,6 +612,7 @@ fun ChessgroundBoardCanvas(
+                                 snapbackSquare = null
+                                 snapbackPiece = null
+                                 draggingFrom = sq
++                                dragMemory.piece = p
+                                 dragFingerOffset = startOffset
+                                 dragHoverSquare = sq
+                                 dragOutOfBounds = false
+@@ -636,6 +660,7 @@ fun ChessgroundBoardCanvas(
+                             val to = if (dragOutOfBounds) null else dragHoverSquare
+                             val liftedPos = dragFingerOffset - Offset(0f, sqSize * 0.15f)
+                             draggingFrom = null
++                            dragMemory.piece = null
+                             dragHoverSquare = null
+                             dragLegalTargets = emptySet()
+                             dragOutOfBounds = false
+@@ -661,6 +686,7 @@ fun ChessgroundBoardCanvas(
+                             val from = draggingFrom
+                             val liftedPos = dragFingerOffset - Offset(0f, sqSize * 0.15f)
+                             draggingFrom = null
++                            dragMemory.piece = null
+                             dragHoverSquare = null
+                             dragLegalTargets = emptySet()
+                             dragOutOfBounds = false
+@@ -1391,12 +1417,14 @@ private fun DrawScope.drawColoredSquareHighlight(
+     drawLine(oStroke, fromTL + Offset(sqSize - inset, sqSize - inset), fromTL + Offset(sqSize - inset, sqSize - inset - cornerLen), frameStroke * 0.7f, StrokeCap.Round)
+ }
+ 
+-private fun offsetToSquare(offset: Offset, sqSize: Float, flipped: Boolean): Square {
+-    val col = (offset.x / sqSize).toInt().coerceIn(0, 7)
+-    val row = (offset.y / sqSize).toInt().coerceIn(0, 7)
+-    val file = if (flipped) 7 - col else col
+-    val rank = if (flipped) row else 7 - row
+-    return Square(file, rank)
++private fun offsetToSquare(offset: Offset, sqSize: Float, flipped: Boolean): Square =
++    boardOffsetToSquare(offset.x, offset.y, sqSize, flipped)
++
++/** Gesture bookkeeping that never needs to trigger recomposition or redraw. */
++private class BoardDragMemory {
++    var downOffset: Offset? = null
++    var piece: Piece? = null
++    var lastFlipped: Boolean? = null
+ }
+ 
+ private fun squareCenter(sq: Square, flipped: Boolean, sqSize: Float): Offset {
+diff --git a/app/src/main/java/com/example/ui/TacticalPuzzleWorkspace.kt b/app/src/main/java/com/example/ui/TacticalPuzzleWorkspace.kt
+index 3e864c9..16a87d3 100644
+--- a/app/src/main/java/com/example/ui/TacticalPuzzleWorkspace.kt
++++ b/app/src/main/java/com/example/ui/TacticalPuzzleWorkspace.kt
+@@ -145,8 +145,7 @@ fun TacticalPuzzleWorkspace(
+                         border = BorderStroke(
+                             1.dp,
+                             if (selected) Color.Transparent
+-                            else if (palette.isDark) palette.outlineSubtle
+-                            else Color(0x140F172A)
++                            else palette.cardHairline
+                         ),
+                         shadowElevation = if (selected || palette.isDark) 0.dp else 1.dp,
+                         modifier = Modifier
+@@ -175,7 +174,7 @@ fun TacticalPuzzleWorkspace(
+                 color = if (palette.isDark) palette.surfaceHigh else Color.White,
+                 border = BorderStroke(
+                     1.dp,
+-                    if (palette.isDark) palette.outlineSubtle else Color(0x140F172A)
++                    palette.cardHairline
+                 ),
+                 shadowElevation = if (palette.isDark) 0.dp else 1.dp,
+                 modifier = Modifier
+@@ -230,8 +229,7 @@ fun TacticalPuzzleWorkspace(
+                             border = BorderStroke(
+                                 1.dp,
+                                 if (selected) cs.secondary.copy(alpha = 0.55f)
+-                                else if (palette.isDark) palette.outlineSubtle
+-                                else Color(0x140F172A)
++                                else palette.cardHairline
+                             ),
+                             modifier = Modifier.testTag("puzzle_diff_${diff.id}")
+                         ) {
+@@ -262,8 +260,7 @@ fun TacticalPuzzleWorkspace(
+                             border = BorderStroke(
+                                 1.dp,
+                                 if (selected) cs.tertiary.copy(alpha = 0.55f)
+-                                else if (palette.isDark) palette.outlineSubtle
+-                                else Color(0x140F172A)
++                                else palette.cardHairline
+                             ),
+                             modifier = Modifier.testTag("puzzle_theme_${motif.id}")
+                         ) {
+@@ -322,7 +319,7 @@ fun TacticalPuzzleWorkspace(
+                         color = if (palette.isDark) palette.surfaceHigh else Color.White,
+                         border = BorderStroke(
+                             1.dp,
+-                            if (palette.isDark) palette.outlineSubtle else Color(0x12000000)
++                            palette.cardHairline
+                         )
+                     ) {
+                         Row(
+@@ -703,7 +700,7 @@ fun TacticalPuzzleWorkspace(
+                 color = if (palette.isDark) palette.surfaceHigh else Color.White,
+                 border = BorderStroke(
+                     1.dp,
+-                    if (palette.isDark) palette.outlineSubtle else Color(0x140F172A)
++                    palette.cardHairline
+                 ),
+                 shadowElevation = if (palette.isDark) 0.dp else 1.dp,
+                 modifier = Modifier
+@@ -726,7 +723,7 @@ fun TacticalPuzzleWorkspace(
+                 color = if (palette.isDark) palette.surfaceHigh else Color.White,
+                 border = BorderStroke(
+                     1.dp,
+-                    if (palette.isDark) palette.outlineSubtle else Color(0x140F172A)
++                    palette.cardHairline
+                 ),
+                 shadowElevation = if (palette.isDark) 0.dp else 1.dp,
+                 modifier = Modifier
+@@ -824,8 +821,7 @@ private fun PuzzleToolPillButton(
+         border = BorderStroke(
+             1.dp,
+             if (highlight) cs.primary.copy(alpha = 0.35f)
+-            else if (palette.isDark) palette.outlineSubtle
+-            else Color(0x140F172A)
++            else palette.cardHairline
+         ),
+         shadowElevation = if (!enabled || palette.isDark) 0.dp else 1.dp,
+         modifier = modifier.heightIn(min = 48.dp)
+diff --git a/app/src/main/java/com/example/ui/components/AcasBento2026Kit.kt b/app/src/main/java/com/example/ui/components/AcasBento2026Kit.kt
+index aa9dd2e..4f97aff 100644
+--- a/app/src/main/java/com/example/ui/components/AcasBento2026Kit.kt
++++ b/app/src/main/java/com/example/ui/components/AcasBento2026Kit.kt
+@@ -472,6 +472,12 @@ data class FloatingSvgDockItem(
+     val preserveSelectedColors: Boolean = false
+ )
+ 
++/**
++ * Height the floating dock occupies above the navigation bar (60 dp pill + 2 x 10 dp vertical
++ * padding). Screens that stack content above the dock reserve at least this much.
++ */
++val FloatingDockReservedHeight: Dp = 80.dp
++
+ /**
+  * Compact 4-Tab Soft Glassmorphism Floating Dock.
+  * Centered translucent frosted-glass capsule with luminous top specular highlight,
+diff --git a/app/src/main/java/com/example/ui/theme/Color.kt b/app/src/main/java/com/example/ui/theme/Color.kt
+index ee902ac..620ef26 100644
+--- a/app/src/main/java/com/example/ui/theme/Color.kt
++++ b/app/src/main/java/com/example/ui/theme/Color.kt
+@@ -116,7 +116,9 @@ data class AcasAppThemePalette(
+     val dockSurface: Color = if (isDark) Color(0xF5151C29) else Color(0xFAFFFFFF),
+     val dockIconInactive: Color = if (isDark) Color(0xFF94A3B8) else Color(0xFF475569),
+     val tickActiveWarm: Color = if (isDark) Color(0xFFD6A98F) else Color(0xFFB3704B),
+-    val tickInactive: Color = if (isDark) Color(0x30FFFFFF) else Color(0xD9FFFFFF)
++    val tickInactive: Color = if (isDark) Color(0x30FFFFFF) else Color(0xD9FFFFFF),
++    /** Hairline border for unselected cards and chips: the palette outline on dark, a faint slate on light. */
++    val cardHairline: Color = if (isDark) outlineSubtle else Color(0x140F172A)
+ )
+ 
+ val AcasAppThemes = listOf(
+diff --git a/app/src/test/java/com/example/ui/BoardInputRulesTest.kt b/app/src/test/java/com/example/ui/BoardInputRulesTest.kt
+index 110bbae..dfc2f11 100644
+--- a/app/src/test/java/com/example/ui/BoardInputRulesTest.kt
++++ b/app/src/test/java/com/example/ui/BoardInputRulesTest.kt
+@@ -1,6 +1,10 @@
+ package com.example.ui
+ 
++import com.example.chess.Piece
+ import com.example.chess.PieceColor
++import com.example.chess.PieceType
++import com.example.chess.Square
++import org.junit.Assert.assertEquals
+ import org.junit.Assert.assertFalse
+ import org.junit.Assert.assertTrue
+ import org.junit.Test
+@@ -26,4 +30,37 @@ class BoardInputRulesTest {
+         assertTrue(suppressSlideAfterDrag(PieceColor.WHITE, PieceColor.WHITE))
+         assertTrue(suppressSlideAfterDrag(PieceColor.BLACK, null))
+     }
++
++    @Test fun boardOffsetMappingHonorsFlippedOrientation() {
++        assertEquals(Square(0, 7), boardOffsetToSquare(1f, 1f, 10f, flipped = false))
++        assertEquals(Square(7, 0), boardOffsetToSquare(1f, 1f, 10f, flipped = true))
++        // Off-board offsets clamp to the nearest edge square: far right + above the board is h8
++        // when White is at the bottom (the previous expectation, Square(7, 0) = h1, contradicted
++        // the mapping used by the first assertion).
++        assertEquals(Square(7, 7), boardOffsetToSquare(999f, -20f, 10f, flipped = false))
++        assertEquals(Square(0, 0), boardOffsetToSquare(999f, -20f, 10f, flipped = true))
++        assertEquals(Square(4, 3), boardOffsetToSquare(45f, 45f, 10f, flipped = false))
++        assertEquals(Square(3, 4), boardOffsetToSquare(45f, 45f, 10f, flipped = true))
++    }
++
++    @Test fun dragPicksUpTheTouchDownSquareNotTheSlopSquare() {
++        // Touch down near the top edge of e2 (white at bottom, 10 px squares), slop crosses into e3.
++        val origin = dragOriginSquare(downX = 45f, downY = 60.5f, slopX = 45f, slopY = 59f, squareSize = 10f, flipped = false)
++        assertEquals(Square(4, 1), origin)
++        assertEquals(Square(4, 2), boardOffsetToSquare(45f, 59f, 10f, flipped = false))
++        // Without a recorded down point, fall back to the slop position.
++        assertEquals(Square(4, 2), dragOriginSquare(null, null, 45f, 59f, 10f, flipped = false))
++        assertEquals(Square(4, 2), dragOriginSquare(45f, null, 45f, 59f, 10f, flipped = false))
++        // Flipped board: the same screen point is the mirrored square.
++        assertEquals(Square(3, 6), dragOriginSquare(45f, 60.5f, 45f, 59f, 10f, flipped = true))
++    }
++
++    @Test fun premoveDragSurvivesOpponentReplyButNotFlipOrCapture() {
++        val knight = Piece(PieceColor.WHITE, PieceType.KNIGHT)
++        assertTrue(keepDragAcrossPositionChange(flippedChanged = false, draggedPiece = knight, pieceOnOrigin = knight))
++        assertFalse(keepDragAcrossPositionChange(flippedChanged = true, draggedPiece = knight, pieceOnOrigin = knight))
++        assertFalse(keepDragAcrossPositionChange(false, knight, Piece(PieceColor.BLACK, PieceType.BISHOP)))
++        assertFalse(keepDragAcrossPositionChange(false, knight, null))
++        assertFalse(keepDragAcrossPositionChange(false, null, null))
++    }
+ }
+diff --git a/app/src/test/java/com/example/ui/ThemeTokenTest.kt b/app/src/test/java/com/example/ui/ThemeTokenTest.kt
+new file mode 100644
+index 0000000..905dcdd
+--- /dev/null
++++ b/app/src/test/java/com/example/ui/ThemeTokenTest.kt
+@@ -0,0 +1,21 @@
++package com.example.ui
++
++import androidx.compose.ui.graphics.Color
++import com.example.ui.theme.AcasAppThemes
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class ThemeTokenTest {
++    @Test fun cardHairlineFollowsEachPalette() {
++        assertTrue(AcasAppThemes.isNotEmpty())
++        for (palette in AcasAppThemes) {
++            val expected = if (palette.isDark) palette.outlineSubtle else Color(0x140F172A)
++            assertEquals(palette.id, expected, palette.cardHairline)
++        }
++    }
++
++    @Test fun paletteIdsAreUnique() {
++        assertEquals(AcasAppThemes.size, AcasAppThemes.map { it.id }.toSet().size)
++    }
++}
+diff --git a/docs/ui-board-audit-handoff.md b/docs/ui-board-audit-handoff.md
+new file mode 100644
+index 0000000..dd1868e
+--- /dev/null
++++ b/docs/ui-board-audit-handoff.md
+@@ -0,0 +1,178 @@
++# UI / board audit handoff (board drag, recomposition, theme)
++
++Scope: `ChessgroundBoardCanvas.kt`, `BoardInputRules.kt`, `ChessPieceRenderer.kt`,
++`ChessComPieceSpriteCache.kt`, `BoardOverlaysSheet.kt`, bounded parts of `AnalysisStudioScreen.kt`,
++`AcasBento2026Kit.kt`, `AcasGlassNeumorphKit.kt`, `StudioActionButton.kt`, theme files,
++`RecompositionDebugOverlay.kt`, `BoardTacticalAnalyzer.kt`, plus targeted `rg` across `ui/`.
++Files owned by earlier handoffs were not touched (`NativeStockfishClient.kt`, `AcasDatabase.kt`,
++`LiveArenaScreen.kt`, `AcasWebBridgeScripts.kt`, `LiveOriginPolicy.kt`, `app/build.gradle.kts`,
++`third_party/`, `app/src/main/assets/`).
++
++Base: `863fb66` (merge of PR #36). Nothing here has been compiled or run (no JDK 21 /
++Android SDK in this sandbox: `java: command not found`).
++
++**Adaptation note.** The delivered `docs/ui-board-audit.patch` was authored against a slightly
++different tree: its context expected `boardOffsetToSquare`/`resolveDragDropTarget` in
++`BoardInputRules.kt` and a `produceState`-based `BoardLegalSnapshot` in `ChessgroundBoardCanvas.kt`
++that never existed in this repository's history (`git log -S` is empty for both). The backend patch
++matched this tree exactly and applied verbatim; the UI patch was therefore applied file-by-file —
++the six hunks whose context matched (`AnalysisStudioScreen.kt`, `theme/Color.kt`,
++`TacticalPuzzleWorkspace.kt`, `AcasBento2026Kit.kt`, `AcasToolsScreen.kt`, `ThemeTokenTest.kt`)
++applied with `git apply`, and the three divergent files were re-implemented against this tree with
++the same intent (details below). `docs/ui-board-audit.patch` was regenerated from the final diff,
++so it applies cleanly to `863fb66`.
++Line numbers below refer to the patched files.
++
++---
++
++## Fixed in the patch
++
++### P0
++
++1. **Stale legal-move snapshot shown after every move — verified not present in this tree (no
++   change needed).** The patch's premise (legal moves computed on `Dispatchers.Default` via
++   `produceState`, keeping the previous position's value until the new one lands) does not exist
++   here. `ChessgroundBoardCanvas.kt:368-378` computes `posFen`, `legalMovesNow`, `legalUciSet` and
++   `checkedKingSquare` synchronously in `remember(position)` during composition, so the snapshot
++   always belongs to the displayed position — there is no async window to gate, and the three
++   symptoms (old check halo, PV filtering against the old legal set, old drag targets from a stale
++   snapshot) cannot occur. `legalTargets` (selected-square dots) comes from ViewModel state set
++   synchronously in tap handlers. Consequently `isLegalSnapshotCurrent` and its test were **not**
++   carried over — they would be dead code. The one real stale-target window that does exist here is
++   mid-drag across an opponent's reply; that is cleared by item 4 below.
++2. **Drag picked up the wrong piece near square edges** - `ChessgroundBoardCanvas.kt:581-583`,
++   `:599-600`; `BoardInputRules.kt:31`. `detectDragGestures` reports the start only after touch
++   slop, by which time the finger can be over the next square, so a drag started near an edge lifted
++   the neighbouring piece (or nothing). A non-consuming
++   `awaitEachGesture { awaitFirstDown(requireUnconsumed = false) }` observer records the touch-down
++   point (verified against the androidx source: the block runs first, so the inner `awaitFirstDown`
++   captures the current gesture's down, and the call loops per gesture) and `dragOriginSquare(...)`
++   resolves the origin from it, falling back to the slop position when no down point was recorded.
++   The offset→square mapping itself was extracted to `boardOffsetToSquare`
++   (`BoardInputRules.kt:19`) with `offsetToSquare` (`ChessgroundBoardCanvas.kt:1419-1420`)
++   delegating to it, so one implementation serves taps, drags and tests.
++3. **`BoardInputRulesTest` clamping coverage** - `app/src/test/java/com/example/ui/BoardInputRulesTest.kt:34-44`.
++   This tree's test file did not yet contain the off-board assertion at all (another symptom of the
++   base divergence), so the corrected expectation — `boardOffsetToSquare(999f, -20f, 10f,
++   flipped = false)` returns `Square(7, 7)` (h8: clamped top-right with White at the bottom),
++   consistent with the mapping's first assertion — was added together with mid-board and flipped
++   cases. Confirm with the unit-test command below.
++
++### P1
++
++4. **Premove drag cancelled when the opponent replies** - `ChessgroundBoardCanvas.kt:516-540`.
++   `LaunchedEffect(posFen, flipped)` cleared every drag on any position change, so a premove drag in
++   progress was dropped the moment the bot or opponent moved. The drag now survives when the board
++   did not flip and the same piece is still on its origin square (`keepDragAcrossPositionChange`,
++   `BoardInputRules.kt:49`); stale drag targets are cleared on every change either way. Gesture
++   bookkeeping lives in `BoardDragMemory` (`ChessgroundBoardCanvas.kt:1423-1427`, never read in
++   composition or draw): the dragged piece is recorded at drag start (`:615`) and cleared on drop /
++   cancel (`:663`, `:689`) and on a dropped drag (`:531`). Drops are still validated by the
++   ViewModel (`tryMoveStudio`).
++5. **Maia trainer pane sat 8 dp under the floating dock** - `AcasToolsScreen.kt:1229`.
++   The dock reserves 80 dp above the navigation bar (60 dp pill + 2 x 10 dp padding,
++   `AcasBento2026Kit.kt:479`) but the pane reserved 72 dp. Now `FloatingDockReservedHeight + 8.dp`,
++   with the constant exported next to `FloatingPillBottomDock`.
++6. **Fullscreen Studio rebuilt the FEN string twice per streaming snapshot** -
++   `AnalysisStudioScreen.kt:2005` (used at `:2053`, `:2131`). Now `remember(studio.position)`.
++7. **Hard-coded light-mode hairline in Tactical Puzzles** - 8 sites in `TacticalPuzzleWorkspace.kt`
++   (`:148`, `:177`, `:232`, `:263`, `:322`, `:703`, `:726`, `:824`) used
++   `if (palette.isDark) palette.outlineSubtle else Color(0x140F172A)` (one used `0x12000000`).
++   New palette token `cardHairline` (`theme/Color.kt:121`) with the same values; all sites use it.
++
++Tests added (plain JUnit, no Robolectric, no ViewModel):
++- `BoardInputRulesTest`: flipped/unflipped clamping of `boardOffsetToSquare`, `dragOriginSquare`
++  (touch-down wins over slop, fallback without a down point, flipped board), and
++  `keepDragAcrossPositionChange`.
++- `ThemeTokenTest`: `cardHairline` matches each palette; palette ids are unique.
++
++---
++
++## Open findings (not changed)
++
++### P1
++
++8. **Whole Analysis Studio body recomposes on every engine snapshot** - `AnalysisStudioScreen.kt:153`
++   reads the entire `studioState`; streaming updates arrive about every 90 ms, so the ~2,000-line
++   screen body re-executes each time. Children with unchanged inputs skip (strong skipping), but the
++   body work and allocations still run. Fix: hoist the board + eval bar into a child composable that
++   collects narrow flows (`studioState.map { it.evaluation }.distinctUntilChanged()`, likewise
++   `barEvaluation`), or pass `() -> EngineEvaluation?` lambdas so reads happen in the child. Profile
++   with `RecompositionDebugOverlay` before and after.
++9. **Per-frame allocations in the board draw lambda** - `ChessgroundBoardCanvas.kt:717`
++   (`visiblePvs` `take/filter` each frame), `:806` (`Brush.radialGradient` for the check halo each
++   frame), `:875`, `:1015`, `:1052`, `:1074`, `:1096` (`ChessMove.fromUci` for every arrow each
++   frame). During a drag the canvas redraws on every pointer event (60-120 Hz), so these become GC
++   churn. Fix: precompute parsed arrows with `remember(evaluation, legalUciSet, maxPvArrows, ...)`
++   outside `Canvas {}` and cache the halo brush keyed by `(sqSize, checkedKingSquare, flipped)`.
++10. **A drag redraws the entire board** - the lifted piece is drawn inside the single board `Canvas`
++    (`:1270+`), so each finger move redraws 64 squares, overlays and arrows. Fix: draw the lifted
++    piece in a small overlay layer positioned with
++    `Modifier.graphicsLayer { translationX = ...; translationY = ... }` so drag frames only move one
++    layer. Larger refactor; do after item 9.
++11. **Studio hanging markers are computed during composition** - `AnalysisStudioScreen.kt:1984-1987`
++    calls `BoardTacticalAnalyzer.findHangingPieces` inside `remember` (keyed on position, so once per
++    position change while the toggle is on — but on the main thread, and its cost scales with the
++    `countAttackers` allocations noted in the backend handoff). The ViewModel live sites
++    (`AcasMainViewModel.kt:1445`, `:3898`, `:4065`) have the same shape. Move to
++    `Dispatchers.Default` with a keyed snapshot (the same pattern as item 1's synchronous guarantee)
++    if long lines stutter.
++
++### P2
++
++12. **Castling drag targets** - `ChessgroundBoardCanvas.kt` drag-start targets use `legalMoves.to`
++    (`:617`); if castling is encoded king-to-g1/c1 only, dropping the king on its rook (Chess.com
++    style, and required for Chess960) is not offered. Verify in `ChessBoardEngine` /
++    `tryMoveStudio` and accept both encodings.
++13. **Sprite cache** - `ChessComPieceSpriteCache.kt:106`, `:145`, `:155` update `_cacheRevision`
++    with a non-atomic read-modify-write from IO coroutines (use `update { it + 1 }`);
++    `prefetchStyle` (`:121`) ignores the failure backoff; `clearDiskCache` (`:150`) races with
++    in-flight loads that repopulate memory. No P0: decode runs on `Dispatchers.IO`, memory is
++    bounded (LruCache of 96 bitmaps at 150 px, roughly 8-9 MB), and the vector renderer is the
++    fallback when offline.
++14. **`recompositionDebugger` uses `Modifier.composed`** - `RecompositionDebugOverlay.kt:192`,
++    applied to the board Surface. It costs a composed-modifier materialisation per recomposition
++    even when disabled. Migrate to a `Modifier.Node` or apply only when debugging is enabled.
++15. **Dock clearance magic numbers** - 108/112 dp spacers in `AnalysisStudioScreen.kt:1397`,
++    `GameReviewWorkspace.kt:1540`, `AcasToolsScreen.kt:276`, `:1226`,
++    `TacticalPuzzleWorkspace.kt:790`, `EnginesModelsScreen.kt:564`. All clear the 80 dp dock;
++    migrate to `FloatingDockReservedHeight` plus spacing so a dock change cannot cause overlap.
++16. **Remaining hard-coded colours** - `OnboardingScreen.kt:108` (`0x180F172A`, could use
++    `cardHairline`), `:271` (`0x10342566` shadow spot); `GameReviewWorkspace.kt:1445` (fixed blue
++    gradient, ignores palette accent); `AdvancedSettingsHub.kt:648-650` heat legend colours
++    (should come from the same source as the board heatmap). Intentional and fine: eval-bar
++    white/black (`ChessgroundBoardCanvas.kt:172-288`), piece materials (`ChessPieceRenderer.kt`),
++    debug overlay, puzzle turn chip (`TacticalPuzzleWorkspace.kt:404`).
++17. **Main-thread legal-move generation in Game Review** - `GameReviewWorkspace.kt:269-271`
++    (inside `remember`, once per tap) and `:206` (line stepping). Acceptable today; move off-thread
++    if long lines stutter. The same pattern holds for `ChessgroundBoardCanvas.kt:369`
++    (`generateLegalMoves` in `remember`, once per position change) — fine at this cost, but it is
++    why item 1 needs no async pipeline: moving it off-thread later must gate the snapshot by FEN.
++
++### Checked and fine
++
++- `BoardTacticalAnalyzer` is never called during composition *of the draw phase* or during draw; the
++  composition-time site is item 11 above, keyed on position/player.
++- `ChessPieceRenderer` caches paths, materials and brushes; no per-draw allocation found.
++- Board paints and path are remembered (`ChessgroundBoardCanvas.kt:542`, `:555`); drag offset is
++  read only in the draw phase (draw invalidation, not recomposition).
++- Board lambdas (`onSquareTap`, `onDragMove`) capture only the stable ViewModel
++  (`AnalysisStudioScreen.kt:760-761`, `:449-450`); with Kotlin 2.x strong skipping they are
++  memoised.
++
++---
++
++## Verification
++
++```bash
++./gradlew --no-daemon :app:testDebugUnitTest --tests "com.example.ui.BoardInputRulesTest" --tests "com.example.ui.ThemeTokenTest"
++./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8" -Dorg.gradle.parallel=false :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest
++./gradlew --no-daemon :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.example.ui.StudioActionButtonTest,com.example.ui.AppNavigationSmokeTest
++```
++
++Manual checks on a device (60 Hz and 120 Hz if available):
++- Start a drag with the finger near the top edge of a piece's square: the touched piece lifts.
++- Bot game: drag a premove while the bot is thinking; the drag survives the bot's reply and drops as a move.
++- Make a move that gives check: the halo appears on the new king only, never on the old square.
++- Tools > Maia trainer: the pane's bottom edge clears the floating dock.
++- Tactical Puzzles in a light and a dark palette: card borders look as before.

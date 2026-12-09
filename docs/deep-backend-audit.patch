@@ -1,0 +1,633 @@
+diff --git a/app/src/main/java/com/example/download/DownloadService.kt b/app/src/main/java/com/example/download/DownloadService.kt
+--- a/app/src/main/java/com/example/download/DownloadService.kt
++++ b/app/src/main/java/com/example/download/DownloadService.kt
+@@ -30,6 +30,7 @@
+     private val running = mutableMapOf<String, Job>()
+     private lateinit var runtime: DownloadRuntime
+     private var sequence = 100
++    private var lastStartId = 0
+
+     override fun onCreate() {
+         super.onCreate()
+@@ -48,23 +49,29 @@
+     }
+
+     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
++        // Stop only with the newest start id: a startForegroundService() that is still queued
++        // must reach startForeground() instead of being torn down by an older job finishing.
++        lastStartId = startId
+         if (intent?.action == CANCEL_ALL) {
+             cancelTransfers()
+             return START_NOT_STICKY
+         }
+-        val initial = notification("Starting download…", null, true)
+-        if (Build.VERSION.SDK_INT >= 29) startForeground(FOREGROUND_ID, initial, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+-        else startForeground(FOREGROUND_ID, initial)
++        try {
++            val initial = notification("Starting download…", null, true)
++            if (Build.VERSION.SDK_INT >= 29) startForeground(FOREGROUND_ID, initial, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
++            else startForeground(FOREGROUND_ID, initial)
++        } catch (e: RuntimeException) {
++            // Android 12+ can refuse promotion (background start, or the Android 15 dataSync
++            // time limit). Stop before the start-foreground deadline instead of crashing.
++            postResult("Android did not allow the download to start in the background. Open the app and retry.")
++            stopIfIdle()
++            return START_NOT_STICKY
++        }
+         val action = intent?.action
+         val id = intent?.getStringExtra("id").orEmpty()
+-        val key = when (action) {
+-            MODEL -> "model:$id"
+-            CUSTOM -> "custom"
+-            APK, OTA -> "update"
+-            else -> ""
+-        }
++        val key = downloadJobKey(action, id)
+         if (key.isEmpty() || running.containsKey(key)) {
+-            if (running.isEmpty()) stopSelf()
++            stopIfIdle()
+             return START_NOT_STICKY
+         }
+         val completed = AtomicBoolean(false)
+@@ -87,7 +94,7 @@
+         }
+         if (job == null) {
+             if (action == CUSTOM) runtime.models.customDownloadState.value?.errorMessage?.let { postResult(it) }
+-            if (running.isEmpty()) stopSelf()
++            stopIfIdle()
+             return START_NOT_STICKY
+         }
+         running[key] = job
+@@ -108,7 +115,7 @@
+             }
+             running.remove(key)
+             postResult(message)
+-            if (running.isEmpty()) stopSelf() else updateProgress()
++            if (running.isEmpty()) stopSelf(lastStartId) else updateProgress()
+         }
+         updateProgress()
+         return START_NOT_STICKY
+@@ -122,7 +129,11 @@
+                 key == "update" -> runtime.updates.cancelDownload()
+             }
+         }
+-        if (running.isEmpty()) stopSelf()
++        stopIfIdle()
++    }
++
++    private fun stopIfIdle() {
++        if (running.isEmpty()) stopSelf(lastStartId)
+     }
+
+     override fun onTimeout(startId: Int, fgsType: Int) {
+@@ -197,3 +208,11 @@
+         }
+     }
+ }
++
++/** Deduplication key for a start request; empty when the request is not a runnable download. */
++internal fun downloadJobKey(action: String?, id: String): String = when (action) {
++    DownloadService.MODEL -> if (id.isBlank()) "" else "model:$id"
++    DownloadService.CUSTOM -> "custom"
++    DownloadService.APK, DownloadService.OTA -> "update"
++    else -> ""
++}
+diff --git a/app/src/main/java/com/example/chess/ChessBoardEngine.kt b/app/src/main/java/com/example/chess/ChessBoardEngine.kt
+--- a/app/src/main/java/com/example/chess/ChessBoardEngine.kt
++++ b/app/src/main/java/com/example/chess/ChessBoardEngine.kt
+@@ -2,6 +2,7 @@
+
+ import androidx.compose.runtime.Immutable
+ import kotlin.math.abs
++import kotlin.random.Random
+
+ @Immutable
+ data class ChessPosition(
+@@ -98,11 +99,18 @@
+     const val HORDE_START_FEN = "rnbqkbnr/pppppppp/8/1PP2PP1/PPPPPPPP/PPPPPPPP/PPPPPPPP/PPPPPPPP w kq - 0 1"
+     const val RACING_KINGS_START_FEN = "8/8/8/8/8/8/krbnNBRK/qrbnNBRQ w - - 0 1"
+
+-    fun initialPosition(variant: ChessVariant = ChessVariant.STANDARD): ChessPosition {
++    /** Scharnagl index of the standard back rank (RNBQKBNR) among the 960 start positions. */
++    const val CHESS960_STANDARD_INDEX = 518
++
++    /**
++     * Start position for [variant]. Chess960 uses [chess960Index] (0..959, Scharnagl numbering)
++     * when given, so the same index always rebuilds the same position; otherwise a random index.
++     */
++    fun initialPosition(variant: ChessVariant = ChessVariant.STANDARD, chess960Index: Int? = null): ChessPosition {
+         val fen = when (variant) {
+             ChessVariant.HORDE -> HORDE_START_FEN
+             ChessVariant.RACING_KINGS -> RACING_KINGS_START_FEN
+-            ChessVariant.CHESS960 -> generateChess960Fen()
++            ChessVariant.CHESS960 -> chess960StartFen(chess960Index ?: Random.nextInt(960))
+             ChessVariant.CRAZYHOUSE -> STANDARD_START_FEN.replace(" w ", "[] w ")
+             ChessVariant.THREE_CHECK -> STANDARD_START_FEN.replace(" - 0 1", " - 3+3 0 1")
+             else -> STANDARD_START_FEN
+@@ -110,20 +118,33 @@
+         return fromFen(fen, variant)
+     }
+
+-    private fun generateChess960Fen(): String {
++    /** Knight placements over the 5 squares left after bishops and queen (Scharnagl table). */
++    private val CHESS960_KNIGHT_TABLE = arrayOf(
++        intArrayOf(0, 1), intArrayOf(0, 2), intArrayOf(0, 3), intArrayOf(0, 4), intArrayOf(1, 2),
++        intArrayOf(1, 3), intArrayOf(1, 4), intArrayOf(2, 3), intArrayOf(2, 4), intArrayOf(3, 4)
++    )
++
++    /** Deterministic Chess960 start FEN for Scharnagl index [index] in 0..959. */
++    fun chess960StartFen(index: Int): String {
++        require(index in 0..959) { "Chess960 index must be in 0..959, was $index" }
+         val backRank = CharArray(8) { ' ' }
+-        val evenFiles = listOf(0, 2, 4, 6)
+-        val oddFiles = listOf(1, 3, 5, 7)
+-        backRank[evenFiles.random()] = 'b'
+-        backRank[oddFiles.random()] = 'b'
+-        val empty1 = (0..7).filter { backRank[it] == ' ' }.toMutableList()
+-        val qIdx = empty1.random(); backRank[qIdx] = 'q'; empty1.remove(qIdx)
+-        val n1 = empty1.random(); backRank[n1] = 'n'; empty1.remove(n1)
+-        val n2 = empty1.random(); backRank[n2] = 'n'; empty1.remove(n2)
+-        empty1.sort()
+-        backRank[empty1[0]] = 'r'
+-        backRank[empty1[1]] = 'k'
+-        backRank[empty1[2]] = 'r'
++        var n = index
++        backRank[2 * (n % 4) + 1] = 'b'
++        n /= 4
++        backRank[2 * (n % 4)] = 'b'
++        n /= 4
++        val queenSlot = n % 6
++        n /= 6
++        val afterBishops = (0..7).filter { backRank[it] == ' ' }
++        backRank[afterBishops[queenSlot]] = 'q'
++        val afterQueen = (0..7).filter { backRank[it] == ' ' }
++        val knights = CHESS960_KNIGHT_TABLE[n]
++        backRank[afterQueen[knights[0]]] = 'n'
++        backRank[afterQueen[knights[1]]] = 'n'
++        val remaining = (0..7).filter { backRank[it] == ' ' }
++        backRank[remaining[0]] = 'r'
++        backRank[remaining[1]] = 'k'
++        backRank[remaining[2]] = 'r'
+         val black = String(backRank)
+         val white = black.uppercase()
+         return "$black/pppppppp/8/8/8/8/PPPPPPPP/$white w KQkq - 0 1"
+diff --git a/app/src/main/java/com/example/chess/PersistentUciWsClient.kt b/app/src/main/java/com/example/chess/PersistentUciWsClient.kt
+--- a/app/src/main/java/com/example/chess/PersistentUciWsClient.kt
++++ b/app/src/main/java/com/example/chess/PersistentUciWsClient.kt
+@@ -5,6 +5,7 @@
+ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.channels.ProducerScope
+ import kotlinx.coroutines.channels.awaitClose
++import kotlinx.coroutines.channels.trySendBlocking
+ import kotlinx.coroutines.flow.Flow
+ import kotlinx.coroutines.flow.channelFlow
+ import kotlinx.coroutines.flow.flowOn
+@@ -299,6 +300,7 @@
+     )
+
+     private val sessionMutex = Mutex()
++    private val connectBackoff = UciWsConnectBackoff()
+     private val stateLock = Any()
+     private val searchGen = AtomicLong(0L)
+
+@@ -508,7 +510,8 @@
+             legalMoves = legalMoves,
+             sourceEngine = "${profile.name} (WS)",
+             multiPvTarget = minOf(profile.multiPv.coerceIn(1, 5), legalMoves.size),
+-            onSnapshot = { snap -> trySend(snap) }
++            // Streaming frames may be dropped under back-pressure; the single final frame must not be.
++            onSnapshot = { snap -> if (snap.isFinal) runCatching { trySendBlocking(snap) } else trySend(snap) }
+         )
+
+         val ready = sessionMutex.withLock {
+@@ -516,7 +519,17 @@
+             // of allowing a late bestmove from the old search to finish the new search.
+             if (synchronized(stateLock) { currentSearch != null }) resetSessionInternal()
+
+-            val ws = ensureReadySession(profile, pos.variant, contemptCp)
++            // After a failed connect, skip the WS for a growing interval so an unreachable server
++            // does not add a multi-second handshake stall to every position before local fallback.
++            val backoffKey = profile.wsUrl.trim()
++            val ws = if (connectBackoff.isBlocked(backoffKey, System.currentTimeMillis())) {
++                null
++            } else {
++                ensureReadySession(profile, pos.variant, contemptCp).also { session ->
++                    if (session == null) connectBackoff.recordFailure(backoffKey, System.currentTimeMillis())
++                    else connectBackoff.recordSuccess(backoffKey)
++                }
++            }
+             if (ws == null) {
+                 false
+             } else {
+@@ -657,8 +670,10 @@
+                         val (callback, finalSnap, doneSignal) = synchronized(stateLock) {
+                             if (webSocket !== activeSocket) return@synchronized Triple(null, null, null)
+                             val search = currentSearch ?: return@synchronized Triple(null, null, null)
+-                            val bestMove = line.split(WS_REGEX).getOrNull(1)
+-                            val snap = bestMove?.let(search.tracker::snapshot)
++                            val bestMove = line.split(WS_REGEX).getOrNull(1)?.takeIf { it.isNotBlank() && it != "(none)" }
++                            // Same rule as native Stockfish: fall back to the deepest completed line when
++                            // a movetime cutoff lands right after a fail-high on a new best move.
++                            val snap = bestMove?.let(search.tracker::finalSnapshot)
+                             currentSearch = null
+                             connectionState = UciWsConnectionState.READY
+                             Triple(search.onSnapshot, snap, search.completed)
+@@ -687,3 +702,49 @@
+         }
+     }
+ }
++
++/**
++ * Exponential connect backoff for one WebSocket URL (1 s, 2 s, 4 s ... capped at [maxMs]).
++ * Changing the URL resets it, so fixing a typo in settings takes effect immediately.
++ */
++internal class UciWsConnectBackoff(
++    private val baseMs: Long = 1_000L,
++    private val maxMs: Long = 30_000L
++) {
++    private var key = ""
++    private var failures = 0
++    private var blockedUntilMs = 0L
++
++    @Synchronized
++    fun isBlocked(key: String, nowMs: Long): Boolean {
++        resetIfNewKey(key)
++        return nowMs < blockedUntilMs
++    }
++
++    @Synchronized
++    fun recordFailure(key: String, nowMs: Long): Long {
++        resetIfNewKey(key)
++        failures++
++        val delay = delayFor(failures)
++        blockedUntilMs = nowMs + delay
++        return delay
++    }
++
++    @Synchronized
++    fun recordSuccess(key: String) {
++        resetIfNewKey(key)
++        failures = 0
++        blockedUntilMs = 0L
++    }
++
++    fun delayFor(failures: Int): Long =
++        if (failures <= 0) 0L else (baseMs shl (failures - 1).coerceAtMost(16)).coerceAtMost(maxMs)
++
++    private fun resetIfNewKey(next: String) {
++        if (next != key) {
++            key = next
++            failures = 0
++            blockedUntilMs = 0L
++        }
++    }
++}
+diff --git a/app/src/main/java/com/example/coach/CustomLlmEndpointClient.kt b/app/src/main/java/com/example/coach/CustomLlmEndpointClient.kt
+--- a/app/src/main/java/com/example/coach/CustomLlmEndpointClient.kt
++++ b/app/src/main/java/com/example/coach/CustomLlmEndpointClient.kt
+@@ -60,9 +60,7 @@
+     ): Result<String> = withContext(Dispatchers.IO) {
+         cancellableResult {
+             val base = normalizeBaseUrl(baseUrl)
+-            require(base.startsWith("http://") || base.startsWith("https://")) {
+-                "Base URL must start with http:// or https://"
+-            }
++            customLlmBaseUrlProblem(base)?.let { throw IllegalArgumentException(it) }
+             require(modelName.isNotBlank()) { "Enter a model name (e.g. qwen2.5:3b or deepseek-chat)" }
+
+             val payload = JSONObject().apply {
+@@ -190,7 +188,7 @@
+     ): String {
+         val base = normalizeBaseUrl(llmConfig.customApiBaseUrl)
+         val model = llmConfig.customApiModelName.trim()
+-        require(base.startsWith("http://") || base.startsWith("https://")) { "Invalid custom LLM base URL" }
++        customLlmBaseUrlProblem(base)?.let { throw IllegalArgumentException(it) }
+         require(model.isNotBlank()) { "Missing custom LLM model name" }
+
+         val body = JSONObject().apply {
+@@ -266,3 +264,16 @@
+         }.getOrDefault("")
+     }
+ }
++
++/**
++ * Validates a custom LLM base URL against `network_security_config.xml`: HTTPS anywhere, cleartext
++ * only to loopback/emulator hosts. Returns a user-facing problem, or null when the URL is usable.
++ * This also keeps API keys from being sent in cleartext to remote hosts.
++ */
++internal fun customLlmBaseUrlProblem(base: String): String? = when {
++    !(base.startsWith("http://", ignoreCase = true) || base.startsWith("https://", ignoreCase = true)) ->
++        "Base URL must start with http:// or https://"
++    !SharedHttpClients.isHttpsOrLoopbackUrl(base) ->
++        "Use https://, or http:// only for 127.0.0.1, localhost or 10.0.2.2 (Android blocks other cleartext hosts)."
++    else -> null
++}
+diff --git a/app/src/main/java/com/example/data/AcasPreferencesStore.kt b/app/src/main/java/com/example/data/AcasPreferencesStore.kt
+--- a/app/src/main/java/com/example/data/AcasPreferencesStore.kt
++++ b/app/src/main/java/com/example/data/AcasPreferencesStore.kt
+@@ -2,6 +2,7 @@
+
+ import android.content.Context
+ import androidx.compose.runtime.Immutable
++import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+ import androidx.datastore.preferences.core.booleanPreferencesKey
+ import androidx.datastore.preferences.core.edit
+ import androidx.datastore.preferences.core.emptyPreferences
+@@ -22,7 +23,12 @@
+ import org.json.JSONObject
+ import java.io.IOException
+
+-private val Context.acasDataStore by preferencesDataStore(name = "acas_mobile_prefs")
++// A corrupted preferences file is replaced with empty preferences (defaults) instead of failing
++// every read and, worse, every edit() forever.
++private val Context.acasDataStore by preferencesDataStore(
++    name = "acas_mobile_prefs",
++    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() }
++)
+
+ @Immutable
+ data class LlmAdvancedConfig(
+diff --git a/app/src/test/java/com/example/chess/Chess960StartTest.kt b/app/src/test/java/com/example/chess/Chess960StartTest.kt
+new file mode 100644
+--- /dev/null
++++ b/app/src/test/java/com/example/chess/Chess960StartTest.kt
+@@ -0,0 +1,47 @@
++package com.example.chess
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertThrows
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class Chess960StartTest {
++    private fun backRank(index: Int) = ChessBoardEngine.chess960StartFen(index).substringBefore('/')
++
++    @Test fun knownScharnaglIndices() {
++        assertEquals("rnbqkbnr", backRank(ChessBoardEngine.CHESS960_STANDARD_INDEX))
++        assertEquals("bbqnnrkr", backRank(0))
++        assertEquals("rkrnnqbb", backRank(959))
++    }
++
++    @Test fun allIndicesAreDistinctAndLegal() {
++        val ranks = (0..959).map(::backRank)
++        assertEquals(960, ranks.toSet().size)
++        for (rank in ranks) {
++            val bishops = rank.indices.filter { rank[it] == 'b' }
++            assertEquals(rank, 2, bishops.size)
++            assertTrue(rank, bishops[0] % 2 != bishops[1] % 2)
++            val rooks = rank.indices.filter { rank[it] == 'r' }
++            val king = rank.indexOf('k')
++            assertTrue(rank, rooks.size == 2 && rooks[0] < king && king < rooks[1])
++            assertEquals(rank, 2, rank.count { it == 'n' })
++            assertEquals(rank, 1, rank.count { it == 'q' })
++        }
++    }
++
++    @Test fun sameIndexRebuildsSamePosition() {
++        val first = ChessBoardEngine.initialPosition(ChessVariant.CHESS960, chess960Index = 123).toFen()
++        val second = ChessBoardEngine.initialPosition(ChessVariant.CHESS960, chess960Index = 123).toFen()
++        assertEquals(first, second)
++        assertEquals(
++            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
++            ChessBoardEngine.initialPosition(ChessVariant.CHESS960, ChessBoardEngine.CHESS960_STANDARD_INDEX).toFen().substringBefore(' ')
++        )
++        assertTrue(ChessBoardEngine.generateLegalMoves(ChessBoardEngine.initialPosition(ChessVariant.CHESS960, 0)).size >= 18)
++    }
++
++    @Test fun rejectsOutOfRangeIndex() {
++        assertThrows(IllegalArgumentException::class.java) { ChessBoardEngine.chess960StartFen(960) }
++        assertThrows(IllegalArgumentException::class.java) { ChessBoardEngine.chess960StartFen(-1) }
++    }
++}
+diff --git a/app/src/test/java/com/example/chess/UciWsConnectBackoffTest.kt b/app/src/test/java/com/example/chess/UciWsConnectBackoffTest.kt
+new file mode 100644
+--- /dev/null
++++ b/app/src/test/java/com/example/chess/UciWsConnectBackoffTest.kt
+@@ -0,0 +1,37 @@
++package com.example.chess
++
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertFalse
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class UciWsConnectBackoffTest {
++    @Test fun delaysGrowExponentiallyAndCap() {
++        val backoff = UciWsConnectBackoff(baseMs = 1_000L, maxMs = 30_000L)
++        assertEquals(0L, backoff.delayFor(0))
++        assertEquals(listOf(1_000L, 2_000L, 4_000L, 8_000L, 16_000L, 30_000L, 30_000L), (1..7).map(backoff::delayFor))
++        assertEquals(30_000L, backoff.delayFor(1_000))
++    }
++
++    @Test fun failureBlocksUntilDelayPassesAndSuccessClears() {
++        val backoff = UciWsConnectBackoff()
++        val url = "ws://192.168.1.5:8080"
++        assertFalse(backoff.isBlocked(url, 0L))
++        assertEquals(1_000L, backoff.recordFailure(url, 0L))
++        assertTrue(backoff.isBlocked(url, 999L))
++        assertFalse(backoff.isBlocked(url, 1_000L))
++        assertEquals(2_000L, backoff.recordFailure(url, 1_000L))
++        assertTrue(backoff.isBlocked(url, 2_500L))
++        backoff.recordSuccess(url)
++        assertFalse(backoff.isBlocked(url, 2_500L))
++        assertEquals(1_000L, backoff.recordFailure(url, 3_000L))
++    }
++
++    @Test fun changingUrlResetsBackoff() {
++        val backoff = UciWsConnectBackoff()
++        backoff.recordFailure("ws://old:1", 0L)
++        backoff.recordFailure("ws://old:1", 0L)
++        assertFalse(backoff.isBlocked("wss://new.example", 10L))
++        assertEquals(1_000L, backoff.recordFailure("wss://new.example", 10L))
++    }
++}
+diff --git a/app/src/test/java/com/example/coach/CustomLlmUrlValidationTest.kt b/app/src/test/java/com/example/coach/CustomLlmUrlValidationTest.kt
+new file mode 100644
+--- /dev/null
++++ b/app/src/test/java/com/example/coach/CustomLlmUrlValidationTest.kt
+@@ -0,0 +1,22 @@
++package com.example.coach
++
++import org.junit.Assert.assertNotNull
++import org.junit.Assert.assertNull
++import org.junit.Test
++
++class CustomLlmUrlValidationTest {
++    @Test fun acceptsHttpsAndLoopbackCleartext() {
++        assertNull(customLlmBaseUrlProblem("https://api.deepseek.com/v1"))
++        assertNull(customLlmBaseUrlProblem("http://127.0.0.1:11434/v1"))
++        assertNull(customLlmBaseUrlProblem("http://localhost:1234/v1"))
++        assertNull(customLlmBaseUrlProblem("http://10.0.2.2:11434/v1"))
++    }
++
++    @Test fun rejectsRemoteCleartextCredentialsAndOtherSchemes() {
++        assertNotNull(customLlmBaseUrlProblem("http://192.168.1.20:11434/v1"))
++        assertNotNull(customLlmBaseUrlProblem("http://api.example.com/v1"))
++        assertNotNull(customLlmBaseUrlProblem("https://user:secret@api.example.com/v1"))
++        assertNotNull(customLlmBaseUrlProblem("ftp://api.example.com"))
++        assertNotNull(customLlmBaseUrlProblem(""))
++    }
++}
+diff --git a/app/src/test/java/com/example/download/DownloadJobKeyTest.kt b/app/src/test/java/com/example/download/DownloadJobKeyTest.kt
+new file mode 100644
+--- /dev/null
++++ b/app/src/test/java/com/example/download/DownloadJobKeyTest.kt
+@@ -0,0 +1,19 @@
++package com.example.download
++
++import org.junit.Assert.assertEquals
++import org.junit.Test
++
++class DownloadJobKeyTest {
++    @Test fun mapsActionsToDeduplicationKeys() {
++        assertEquals("model:maia3", downloadJobKey(DownloadService.MODEL, "maia3"))
++        assertEquals("custom", downloadJobKey(DownloadService.CUSTOM, ""))
++        assertEquals("update", downloadJobKey(DownloadService.APK, ""))
++        assertEquals("update", downloadJobKey(DownloadService.OTA, "ignored"))
++    }
++
++    @Test fun rejectsUnknownActionsAndBlankModelIds() {
++        assertEquals("", downloadJobKey(null, "x"))
++        assertEquals("", downloadJobKey("com.example.download.CANCEL_ALL", ""))
++        assertEquals("", downloadJobKey(DownloadService.MODEL, " "))
++    }
++}
+diff --git a/docs/deep-backend-audit-handoff.md b/docs/deep-backend-audit-handoff.md
+new file mode 100644
+--- /dev/null
++++ b/docs/deep-backend-audit-handoff.md
+@@ -0,0 +1,134 @@
++# Deep backend audit handoff (services, updater, chess core, coach, persistence)
++
++Scope (read): `DownloadService.kt`, `DownloadRuntime.kt`, `AppUpdateManager.kt`, `ApkVariantSelector.kt`,
++`SharedHttpClients.kt`, `PersistentUciWsClient.kt`, `PolyglotOpeningBook.kt`, `ChessBoardEngine.kt`,
++`BoardTacticalAnalyzer.kt`, `AcasPreferencesStore.kt`, `AcasLocalRepository.kt`, `LocalGgufCoach.kt`,
++`GeminiChessCoach.kt`, `CustomLlmEndpointClient.kt`, `StreamingVoiceEngine.kt`, `ModelAssetManager.kt`.
++Large files were read with targeted `rg` and bounded line ranges. Files owned by earlier handoffs were not
++touched, and `BoardTacticalAnalyzer.kt` was not changed (no overlap with the UI session).
++
++Nothing here has been compiled or run (no JDK 21 / Android SDK on the authoring machine).
++Patch: `docs/deep-backend-audit.patch` (checked with `git apply --check` against the original files).
++Line numbers refer to the patched files.
++
++---
++
++## Fixed in the patch
++
++### P1-14 - DownloadService foreground ordering (`download/DownloadService.kt`)
++
++1. **Stopping with a stale start id** (`:54`, `:135`). Every completion path called `stopSelf()`. If the app
++   called `startForegroundService()` for a second download while the first job was finishing, the finishing
++   job could stop the service before the queued `onStartCommand` ran `startForeground()`, which Android 12+
++   reports as `ForegroundServiceDidNotStartInTimeException` (the app crashes). The service now records the
++   newest `startId` and stops with `stopSelf(lastStartId)` (`stopIfIdle()`), so a pending start always reaches
++   `startForeground()`. `onTimeout` (`:142`) still stops unconditionally, as Android 15 requires.
++2. **`startForeground()` throwing** (`:61`). On Android 12+ promotion can be refused (background start, or the
++   Android 15 dataSync time limit), which crashed the service. It is now caught: a result notification
++   explains the problem and the service stops before the deadline.
++3. **Blank model id** (`:213`). `downloadJobKey()` is now a pure function; a MODEL request with a blank id is
++   rejected instead of running as `model:`.
++
++### P1-13 - Chess960 start positions (`chess/ChessBoardEngine.kt`)
++
++4. `initialPosition(CHESS960)` produced a new random back rank on every call (`:109`). New deterministic
++   `chess960StartFen(index)` (`:128`, Scharnagl numbering, 0..959, 518 = standard) and an optional
++   `chess960Index` parameter on `initialPosition`. Without an index the behaviour is unchanged (random new
++   game), so all existing callers keep working.
++   **Follow-up (not in this patch, files outside scope):** call sites that rebuild an existing game must not use
++   a random start: `chess/PgnParser.kt:75`, `:160`, `:214` and `chess/GameReviewAnalyzer.kt:131` call
++   `initialPosition(variant)`. For Chess960 they should use the game's `FEN`/`SetUp` tag (Chess960 PGNs carry
++   one) or fail clearly instead of replaying moves on a random position.
++
++### External UCI WebSocket (`chess/PersistentUciWsClient.kt`)
++
++5. **Every move stalled when the server was down** (P1, `:525`). With an unreachable WS server each
++   position waited up to 2.2 s (open) plus 2.2 s (`uciok`) before the local fallback. New `UciWsConnectBackoff`
++   (`:710`): after a failed connect the WS is skipped for 1 s, 2 s, 4 s ... up to 30 s; success or a URL change
++   resets it.
++6. **Final result could be dropped** (P1, `:514`). The final snapshot went through `trySend`, so a full buffer
++   silently dropped it and the coordinator re-ran the whole search locally. Final frames now use
++   `trySendBlocking`; streaming frames still use `trySend`.
++7. **Valid searches discarded as "no result"** (P1, `:676`). `bestmove` used `tracker.snapshot(bestMove)`,
++   which returns nothing when a movetime cutoff lands right after a fail-high on a new move. It now uses
++   `tracker.finalSnapshot(bestMove)`, the same rule as native Stockfish (`UciPvTracker` itself is unchanged).
++   `bestmove (none)` yields no snapshot.
++
++### Persistence and coach
++
++8. **Corrupted preferences file broke settings forever** (P1, `data/AcasPreferencesStore.kt:30`). The DataStore
++   had no corruption handler: reads were masked by `.catch` (`:509`), but every `edit()` kept failing, so no
++   setting (including `EngineBudget`) could be saved again. Now
++   `ReplaceFileCorruptionHandler { emptyPreferences() }` resets to defaults. `EngineBudget` persistence and
++   rebase logic is unchanged.
++9. **Custom LLM URL validation** (P1, `coach/CustomLlmEndpointClient.kt:273`, used at `:63` and `:191`). Any
++   `http://` host was accepted, but `network_security_config.xml` only allows cleartext to loopback, so LAN
++   URLs failed later with a confusing platform error, and URLs with embedded credentials were accepted. The API
++   key would also have been sent in cleartext if the policy were relaxed. New `customLlmBaseUrlProblem()`
++   accepts HTTPS anywhere and `http://` only for `127.0.0.1`, `localhost`, `10.0.2.2`, with a clear message.
++
++Tests added (plain JUnit): `Chess960StartTest`, `UciWsConnectBackoffTest`, `CustomLlmUrlValidationTest`,
++`DownloadJobKeyTest`.
++
++---
++
++## Open findings (not changed)
++
++### P1
++
++10. **PGN / Game Review Chess960 replay** - see item 4 follow-up (`PgnParser.kt:75`, `:160`, `:214`,
++    `GameReviewAnalyzer.kt:131`).
++11. **Local GGUF errors outside `Exception`** - `coach/LocalGgufCoach.kt:79-85` catches `Exception` and
++    `LinkageError` only. Any other `Error` (for example `OutOfMemoryError` while decoding a large answer)
++    escapes on the `local-gguf` executor thread, which crashes the app, and the coroutine is never resumed.
++    Catch `Throwable` there, resume with an exception, and rethrow only fatal VM errors after resuming.
++
++### P2
++
++12. **No call timeout on the shared HTTP client** - `net/SharedHttpClients.kt:22-23` sets connect/read
++    timeouts only; a server that trickles bytes can keep a manifest or coach call alive indefinitely. Add
++    `callTimeout` on per-purpose clients (not on the download client).
++13. **`currentCoroutineContext()[Job]!!`** - `update/AppUpdateManager.kt:408`, `:472`;
++    `coach/ModelAssetManager.kt:260`, `:437`. Safe today (always inside `scope.launch`), but
++    `currentCoroutineContext().isActive` expresses the same without `!!`.
++14. **APK variant fallback** - `update/AppUpdateManager.kt:599` falls back to the universal top-level
++    `apkUrl` when no ABI variant matches; correct, but nothing logs that a variant manifest was ignored.
++    `ApkVariantSelector` itself is correct (HTTPS, 64-hex SHA-256, positive size, device ABI order) and
++    already tested.
++15. **`countAttackers` allocations** - `chess/ChessBoardEngine.kt:617`, `:625` allocate `listOf`/`arrayOf`
++    per call; `findHangingPieces` calls it up to 128 times per position (on `Dispatchers.Default`). Hoist
++    the delta tables to constants. No crash paths and no `!!` found in `ChessBoardEngine.kt` or
++    `BoardTacticalAnalyzer.kt` (P1-12 audit result: clean).
++16. **TTS readiness flag** - `coach/StreamingVoiceEngine.kt:33`/`:59` writes `isReady` from the TTS init
++    callback without `@Volatile`; mark it volatile.
++17. **APK rename fallback** - `update/AppUpdateManager.kt:451-454` falls back to
++    `copyTo` when rename fails, leaving a partially copied APK if the copy throws; delete `apkFile` on
++    failure.
++
++### Checked and fine
++
++- `DownloadRuntime` is a correct process-wide singleton (double-checked locking, application context).
++- APK download: HTTPS-only (including after redirects), size cap during streaming, SHA-256 verified before
++  the atomic rename, `.part` cleaned on failure and cancellation, `CancellationException` rethrown.
++- `readUtf8Limited` bounds response and file reads; responses are closed with `use`.
++- `PolyglotOpeningBook`: 32 MB cap, 16-byte alignment check, EPD line/position/move caps, all parsing in
++  `Result`.
++- `GeminiChessCoach` and `CustomLlmEndpointClient` rethrow `CancellationException` before broad catches;
++  `executeRequest` cancels the OkHttp call on coroutine cancellation.
++- `ModelAssetManager` downloads: HTTPS-only, size cap, optional SHA-256, `.part` + rename.
++
++---
++
++## Verification
++
++```bash
++./gradlew --no-daemon :app:testDebugUnitTest --tests "com.example.chess.Chess960StartTest" --tests "com.example.chess.UciWsConnectBackoffTest" --tests "com.example.coach.CustomLlmUrlValidationTest" --tests "com.example.download.DownloadJobKeyTest" --tests "com.example.download.DownloadStateTest" --tests "com.example.update.ApkVariantSelectorTest"
++./gradlew --no-daemon --max-workers=2 -Dorg.gradle.jvmargs="-Xmx3g -Dfile.encoding=UTF-8" -Dorg.gradle.parallel=false :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest
++```
++
++Manual device checks:
++- Start a model download, and while it finishes start a second one: no crash, both complete.
++- External WS engine pointed at a stopped server: positions fall back to local analysis without a 2-4 s delay
++  each time; restarting the server reconnects within 30 s (or immediately after editing the URL).
++- Custom LLM with `http://192.168.x.x` shows the new validation message; `http://127.0.0.1` and HTTPS work.
++- New Chess960 game still gets a random start; the same index always gives the same position.

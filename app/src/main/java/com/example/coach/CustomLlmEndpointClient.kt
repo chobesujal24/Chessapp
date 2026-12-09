@@ -60,9 +60,7 @@ class CustomLlmEndpointClient {
     ): Result<String> = withContext(Dispatchers.IO) {
         cancellableResult {
             val base = normalizeBaseUrl(baseUrl)
-            require(base.startsWith("http://") || base.startsWith("https://")) {
-                "Base URL must start with http:// or https://"
-            }
+            customLlmBaseUrlProblem(base)?.let { throw IllegalArgumentException(it) }
             require(modelName.isNotBlank()) { "Enter a model name (e.g. qwen2.5:3b or deepseek-chat)" }
 
             val payload = JSONObject().apply {
@@ -190,7 +188,7 @@ class CustomLlmEndpointClient {
     ): String {
         val base = normalizeBaseUrl(llmConfig.customApiBaseUrl)
         val model = llmConfig.customApiModelName.trim()
-        require(base.startsWith("http://") || base.startsWith("https://")) { "Invalid custom LLM base URL" }
+        customLlmBaseUrlProblem(base)?.let { throw IllegalArgumentException(it) }
         require(model.isNotBlank()) { "Missing custom LLM model name" }
 
         val body = JSONObject().apply {
@@ -265,4 +263,17 @@ class CustomLlmEndpointClient {
             content.trim()
         }.getOrDefault("")
     }
+}
+
+/**
+ * Validates a custom LLM base URL against `network_security_config.xml`: HTTPS anywhere, cleartext
+ * only to loopback/emulator hosts. Returns a user-facing problem, or null when the URL is usable.
+ * This also keeps API keys from being sent in cleartext to remote hosts.
+ */
+internal fun customLlmBaseUrlProblem(base: String): String? = when {
+    !(base.startsWith("http://", ignoreCase = true) || base.startsWith("https://", ignoreCase = true)) ->
+        "Base URL must start with http:// or https://"
+    !SharedHttpClients.isHttpsOrLoopbackUrl(base) ->
+        "Use https://, or http:// only for 127.0.0.1, localhost or 10.0.2.2 (Android blocks other cleartext hosts)."
+    else -> null
 }

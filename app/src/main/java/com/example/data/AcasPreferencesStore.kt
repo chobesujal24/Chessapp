@@ -2,6 +2,7 @@ package com.example.data
 
 import android.content.Context
 import androidx.compose.runtime.Immutable
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
@@ -22,7 +23,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 
-private val Context.acasDataStore by preferencesDataStore(name = "acas_mobile_prefs")
+// A corrupted preferences file is replaced with empty preferences (defaults) instead of failing
+// every read and, worse, every edit() forever.
+private val Context.acasDataStore by preferencesDataStore(
+    name = "acas_mobile_prefs",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() }
+)
 
 @Immutable
 data class LlmAdvancedConfig(
