@@ -159,7 +159,7 @@ fun EnginesModelsScreen(
                 Column {
                     Text("AI Lab • Engines & LLMs", style = MaterialTheme.typography.titleLarge, color = theme.textPrimary)
                     Text(
-                        "Choose Neural Maia as your primary arrow engine or companion overlay. Fusion needs local Stockfish lines; higher-priority external or cloud sources and local fallback do not blend. Eval bars can use Stockfish 19 Full or Maia's human win %. Game review uses Stockfish 19 Full.",
+                        "Choose an engine or Neural Maia overlay. Fusion α uses Maia 3 and its own Stockfish 18 Lite WASM; it never falls back to a Stockfish-only suggestion. Eval bars and game review can use Stockfish 19 Full.",
                         style = MaterialTheme.typography.bodySmall,
                         color = theme.textSecondary
                     )
@@ -187,17 +187,25 @@ fun EnginesModelsScreen(
                 }
             }
 
+            FusionAlphaEngineCard(
+                selected = settings.neuralMaiaRole == NeuralMaiaRole.FUSION,
+                hasMaia3 = maiaSelection.isSelected && !maiaSelection.isLegacy,
+                expanded = expandedProfileId == "fusion_alpha",
+                options = settings.fusionAlpha,
+                onToggleExpand = { expandedProfileId = if (expandedProfileId == "fusion_alpha") null else "fusion_alpha" },
+                onSelect = { viewModel.setNeuralMaiaRole(if (it) NeuralMaiaRole.FUSION else NeuralMaiaRole.OVERLAY) },
+                onUpdate = { viewModel.setFusionAlpha(it) }
+            )
+
             NeuralMaiaEngineCard(
                 selection = maiaSelection,
                 availability = maiaAvailability,
                 statusLine = maiaStatusLine,
                 role = settings.neuralMaiaRole,
-                fusionAlpha = settings.fusionAlpha,
                 evalBarSource = settings.evalBarSource,
                 expanded = expandedProfileId == "neural_maia",
                 onToggleExpand = { expandedProfileId = if (expandedProfileId == "neural_maia") null else "neural_maia" },
                 onSelectRole = { viewModel.setNeuralMaiaRole(it) },
-                onSelectFusionAlpha = { viewModel.setFusionAlpha(it) },
                 onSelectEvalBarSource = { viewModel.setEvalBarSource(it) },
                 onSelectTarget = { viewModel.setNeuralMaiaPredictionTarget(it) },
                 onSelectBundledLegacy = { viewModel.selectBundledLegacyMaia(it) },
@@ -592,17 +600,48 @@ fun EnginesModelsScreen(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
+internal fun FusionAlphaEngineCard(
+    selected: Boolean,
+    hasMaia3: Boolean,
+    expanded: Boolean,
+    options: FusionAlphaOptions,
+    onToggleExpand: () -> Unit,
+    onSelect: (Boolean) -> Unit,
+    onUpdate: (FusionAlphaOptions) -> Unit
+) {
+    val theme = LocalAcasTheme.current
+    GlassCard(cornerRadius = 22.dp, accentGlow = if (selected) theme.secondary else null,
+        contentPadding = PaddingValues(16.dp), modifier = Modifier.fillMaxWidth().testTag("engine_card_fusion_alpha")) {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(modifier = Modifier.weight(1f).clickable(onClick = onToggleExpand)) {
+                Text("Fusion α", style = MaterialTheme.typography.titleSmall, color = theme.textPrimary)
+                Text(if (!hasMaia3) "Select a Maia 3 model in Neural Maia to enable suggestions"
+                    else if (selected) "Active · Maia 3 + Stockfish 18 Lite WASM" else "Maia 3 + Stockfish 18 Lite WASM",
+                    style = MaterialTheme.typography.labelSmall, color = theme.textSecondary)
+            }
+            NeumorphicToggle(checked = selected, onCheckedChange = onSelect,
+                modifier = Modifier.testTag("fusion_alpha_toggle"))
+            NeumorphicIconButton(icon = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                contentDescription = "Expand Fusion alpha options", tint = theme.textSecondary,
+                size = 48.dp, onClick = onToggleExpand)
+        }
+        AnimatedVisibility(visible = expanded) {
+            Column(modifier = Modifier.padding(top = 10.dp)) { FusionAlphaSettings(options, onUpdate) }
+        }
+    }
+}
+
+@Composable
 private fun NeuralMaiaEngineCard(
     selection: NeuralMaiaSelection,
     availability: MaiaAvailability,
     statusLine: String?,
     role: NeuralMaiaRole,
-    fusionAlpha: FusionAlphaOptions,
     evalBarSource: EvalBarSource,
     expanded: Boolean,
     onToggleExpand: () -> Unit,
     onSelectRole: (NeuralMaiaRole) -> Unit,
-    onSelectFusionAlpha: (FusionAlphaOptions) -> Unit,
     onSelectEvalBarSource: (EvalBarSource) -> Unit,
     onSelectTarget: (Boolean) -> Unit,
     onSelectBundledLegacy: (Int) -> Unit,
@@ -720,10 +759,6 @@ private fun NeuralMaiaEngineCard(
                             }
                         }
                         Text(evalBarSource.summary, style = MaterialTheme.typography.bodySmall, color = theme.textSecondary)
-                    }
-
-                    if (role == NeuralMaiaRole.FUSION) {
-                        FusionAlphaSettings(fusionAlpha, onSelectFusionAlpha)
                     }
 
                     if (role == NeuralMaiaRole.OVERLAY) {
