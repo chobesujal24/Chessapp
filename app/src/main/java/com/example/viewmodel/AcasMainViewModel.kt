@@ -867,8 +867,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         val isTargetCurrentBoard = !predictingReply
         // Reuse a verified prediction for this exact analysed position and history.
         neuralMaiaPredictionCache?.let { cached ->
-            if (cached.matches(model, targetFen, frames) && (!fusionMode ||
-                (cached.fusionElo == fusionOptions.uciElo && cached.fusionEnemyElo == fusionOptions.enemyElo))) {
+            if (cached.matches(model, targetFen, frames) && (!fusionMode || FusionBlender.fusionCacheMatches(fusionOptions, cached.fusionElo, cached.fusionEnemyElo))) {
                 val updatedPrediction = cached.prediction.copy(predictsCurrent = isTargetCurrentBoard)
                 neuralMaiaPredictionCache = cached.copy(
                     sourceFen = sourceFen,
@@ -1087,6 +1086,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         // leading engine move that this arrow was computed for.
         if (cached.sourceFen != fen) return this
         if (cached.model != neuralMaia.selectedModel()) return this
+        if (fusion && !FusionBlender.fusionCacheMatches(settings.value.fusionAlpha, cached.fusionElo, cached.fusionEnemyElo)) return this
         val expectedPredictsCurrent = fusion || neuralMaia.predictsCurrentPosition() || pos.sideToMove != perspective
         if (cached.predictsCurrent != expectedPredictsCurrent) return this
         if (cached.perspective != perspective) return this

@@ -52,6 +52,13 @@ class FusionAlphaBlendTest {
         assertEquals(external, FusionBlender.fusionSearchProfile(external, FusionAlphaOptions(), 20))
     }
 
+    @Test fun fusionNeverReusesArrowModeOrWrongEloPolicy() {
+        val options = FusionAlphaOptions()
+        assertFalse(FusionBlender.fusionCacheMatches(options, null, null))
+        assertFalse(FusionBlender.fusionCacheMatches(options, 1500, 1500))
+        assertTrue(FusionBlender.fusionCacheMatches(options, 2600, 1500))
+    }
+
     @Test fun identityMatchesUpstreamJavascriptVectors() {
         assertEquals(0.3950773417018354, FusionIdentity.seededValue(1, "style:defense"), 0.0)
         assertEquals(0.07953424123115838, FusionIdentity.seededValue(Int.MAX_VALUE, "sample:gate:abc"), 0.0)

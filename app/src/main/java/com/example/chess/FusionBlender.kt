@@ -322,6 +322,12 @@ object FusionBlender {
             opponentThreatSpoken = ""
         )
 
+    /** Only a full Fusion policy requested at the current Elos can be reused. */
+    fun fusionCacheMatches(options: FusionAlphaOptions, cachedElo: Int?, cachedEnemyElo: Int?): Boolean {
+        val current = options.clamped()
+        return cachedElo == current.uciElo && cachedEnemyElo == current.enemyElo
+    }
+
     /** Hide an old engine's suggestions when a role switch races an in-flight search. */
     fun suppressForeignFusionLines(evaluation: EngineEvaluation, fusionEnabled: Boolean): EngineEvaluation {
         if (!fusionEnabled || evaluation.activeEngineNames.any { it == FusionStockfishClient.ENGINE_NAME } ||
