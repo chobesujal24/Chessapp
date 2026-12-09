@@ -54,6 +54,18 @@ class FusionAlphaBlendTest {
         assertNotNull(result.unavailableReason)
     }
 
+    @Test fun objectiveSearchLinesStayHiddenUntilFusionRanksThem() {
+        val line = PvLine(rank = 1, scoreCp = 100, movesUci = listOf("e2e4"), movesSan = listOf("e4"), bestMoveSpoken = "e4", pvSpoken = listOf("e4"), sourceEngine = "Stockfish")
+        val objective = EngineEvaluation(fen = fen, variant = ChessVariant.STANDARD, depth = 4,
+            nodesEvaluated = 10, scoreCpWhite = 100, pvLines = listOf(line))
+        val held = FusionBlender.holdFusionObjective(objective)
+        assertTrue(held.pvLines.isEmpty())
+        assertEquals(listOf(line), held.fusionObjectiveLines)
+        assertEquals(100, held.scoreCpWhite)
+        val noPolicy = blend(emptyMap(), listOf(FusionCandidate("e2e4", cp = 100)))
+        assertTrue(FusionBlender.fusionPvLines(noPolicy, held.fusionObjectiveLines, fen).isEmpty())
+    }
+
     @Test fun unsafePoolFallsBackToMaiaWithoutPenalty() {
         val result = blend(mapOf("e2e3" to 0.9f), listOf(
             FusionCandidate("e2e4", cp = 100), FusionCandidate("e2e3", cp = 0)

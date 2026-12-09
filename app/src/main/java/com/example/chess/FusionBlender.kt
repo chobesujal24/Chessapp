@@ -310,6 +310,10 @@ object FusionBlender {
         return if (moveTimeMs == null) wait else minOf(wait, (moveTimeMs.toLong() - elapsedMs.coerceAtLeast(0)).coerceAtLeast(0))
     }
 
+    /** Preserve Stockfish's objective evaluation, but never expose its raw PV as a Fusion move. */
+    fun holdFusionObjective(evaluation: EngineEvaluation): EngineEvaluation =
+        evaluation.copy(fusionObjectiveLines = evaluation.pvLines, pvLines = emptyList())
+
     /** Fusion's objective search must not inherit a deliberately weakened bot profile. */
     fun fusionSearchProfile(profile: EngineProfile, options: FusionAlphaOptions, legalMoveCount: Int): EngineProfile {
         if (!profile.enabled || profile.kind != EngineKind.NATIVE_STOCKFISH_UCI) return profile
@@ -339,8 +343,8 @@ object FusionBlender {
      * Maps a blend result back onto [engineLines]: scored candidates keep their real
      * engine score/PV; an unsearched fallback move becomes a one-move line with
      * [PvLine.scoreAvailable] = false so no centipawn value is fabricated.
-     * An empty result returns [engineLines] untouched (arrow mode then falls back to
-     * the plain engine arrow, exactly as before).
+     * An empty result returns no Fusion lines. The separate legacy arrow-mode [blend]
+     * retains its own Stockfish fallback and is not changed by this rule.
      */
     fun fusionPvLines(
         result: FusionBlendResult,
@@ -348,8 +352,8 @@ object FusionBlender {
         fen: String,
         label: String = FUSION_ALPHA_LABEL
     ): List<PvLine> {
-        if (result.ranked.isEmpty()) return engineLines
-        val position = runCatching { ChessBoardEngine.fromFen(fen) }.getOrNull() ?: return engineLines
+        if (result.ranked.isEmpty()) return emptyList()
+        val position = runCatching { ChessBoardEngine.fromFen(fen) }.getOrNull() ?: return emptyList()
         val engineByMove = HashMap<String, PvLine>(engineLines.size * 2)
         for (line in engineLines) {
             val first = line.movesUci.firstOrNull()?.lowercase() ?: continue

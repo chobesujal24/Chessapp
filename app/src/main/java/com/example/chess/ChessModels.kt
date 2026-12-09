@@ -199,7 +199,7 @@ enum class NeuralMaiaRole(val label: String, val summary: String) {
     ),
     FUSION(
         label = "Fusion α",
-        summary = "Maia 3 policy blended with local Stockfish, personality and seeded variation. Without Maia policy no Fusion suggestion is produced. Standard chess only."
+        summary = "Maia 3 policy blended with Stockfish 18 Lite WASM, personality and seeded variation. Without Maia policy no Fusion suggestion is produced. Standard chess only."
     ),
     OVERLAY(
         label = "Companion overlay",
@@ -356,7 +356,9 @@ data class EngineEvaluation(
     val tacticalMotifs: List<String> = emptyList(),
     val opponentThreatSpoken: String = "",
     val activeEngineNames: List<String> = emptyList(),
-    val bookHitMoveUci: String? = null
+    val bookHitMoveUci: String? = null,
+    /** Objective Fusion search lines are held privately from arrow consumers until Maia ranks them. */
+    val fusionObjectiveLines: List<PvLine> = emptyList()
 ) {
     /** True when the solid ranked [pvLines] come directly from Neural Maia policy probabilities. */
     val isMaiaPrimary: Boolean

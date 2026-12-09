@@ -989,8 +989,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         applyFusion: Boolean
     ): EngineEvaluation {
         val top = predicted.primary
-        val blendedLines = if (applyFusion && predicted.predictsCurrent && pvLines.isNotEmpty() &&
-            activeEngineNames.any { it == StockfishProfiles.FULL_NAME || it == StockfishProfiles.LITE_NAME }) {
+        val baseLines = if (applyFusion) fusionObjectiveLines else pvLines
+        val blendedLines = if (applyFusion && predicted.predictsCurrent) {
             runCatching {
                 val position = ChessBoardEngine.fromFen(fen)
                 val legal = ChessBoardEngine.generateLegalMoves(position)
@@ -1001,15 +1001,19 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                     options = opts,
                     legalUci = legal.map { it.uci.lowercase() }.toSet(),
                     policy = policy,
-                    candidates = FusionBlender.fusionCandidates(pvLines, sideToMove, depth),
+                    candidates = FusionBlender.fusionCandidates(baseLines, sideToMove, depth),
                     features = features,
                     identitySeed = if (opts.randomSeed > 0) opts.randomSeed else predicted.identitySeed,
                     fen = fen,
                     sample = true
                 )
-                FusionBlender.fusionPvLines(result.copy(ranked = result.ranked.take(opts.multiPv)), pvLines, fen)
-            }.getOrElse { pvLines }
-        } else pvLines
+                FusionBlender.fusionPvLines(result.copy(ranked = result.ranked.take(opts.multiPv)), baseLines, fen)
+            }.getOrElse { emptyList() }
+        } else if (applyFusion) emptyList() else pvLines
+        if (applyFusion && blendedLines.isEmpty()) return copy(
+            pvLines = emptyList(), maiaPredictionUci = null, maiaPredictionSan = null,
+            maiaPredictionSpoken = null, maiaConfidence = 0f, maiaPredictsCurrent = false
+        )
         val topLine = blendedLines.firstOrNull()
         val didBlend = blendedLines.any { it.isFusionLine }
         val activeNames = if (didBlend) {
@@ -1688,7 +1692,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 globalContemptCp = s.engineBoardTweaks.globalContemptCp,
                 moveOverheadMs = s.engineBoardTweaks.moveOverheadMs,
                 premoveSafetyThresholdCp = s.engineBoardTweaks.premoveSafetyThresholdCp,
-                positionHistory = historySnapshot
+                positionHistory = historySnapshot,
+                fusionStockfish = if (useLiveFusion) s.fusionAlpha else null
             ).collect { update ->
                 if (_liveState.value.detectedFen != fen) return@collect
                 val eval = update.evaluation
@@ -2986,7 +2991,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 globalContemptCp = s.engineBoardTweaks.globalContemptCp,
                 moveOverheadMs = s.engineBoardTweaks.moveOverheadMs,
                 premoveSafetyThresholdCp = s.engineBoardTweaks.premoveSafetyThresholdCp,
-                positionHistory = stSnapshot.positionHistory
+                positionHistory = stSnapshot.positionHistory,
+                fusionStockfish = if (useStudioFusion) s.fusionAlpha else null
             ).collect { update ->
                 if (_studioState.value.position.toFen() != targetFen) return@collect
                 // Reply mode on our turn asks Maia as soon as the engine has one line.

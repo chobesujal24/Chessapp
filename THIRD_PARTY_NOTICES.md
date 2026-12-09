@@ -41,3 +41,9 @@ The modified code is in `app/src/main/java/com/example/chess/FusionBlender.kt`
 and `FusionMoveFeatures.kt`. The GPL-3.0 license text is packaged as
 `maia/ACAS-GPL-3.0.txt`. Distributors must comply with applicable license,
 notice, and corresponding-source requirements.
+
+The bundled Stockfish 18 Lite Single WebAssembly engine is Stockfish.js v18.0.0,
+GPL-3.0-or-later. Its binary hashes, exact upstream source, build files and Lite
+network provenance are documented in `third_party/stockfish18-wasm/PROVENANCE.md`;
+the GPL text is in `third_party/stockfish18-wasm/Copying.txt`. Fusion uses these
+assets through a dedicated WebView worker; Android device validation is pending.

@@ -1130,7 +1130,7 @@ private fun FusionAlphaSettings(options: FusionAlphaOptions, onUpdate: (FusionAl
     val theme = LocalAcasTheme.current
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("Fusion α settings", style = MaterialTheme.typography.titleSmall, color = theme.textPrimary)
-        Text("Requires Maia 3 and local Stockfish. If no evaluated move passes the quality gate, Fusion ranks the plausible Maia policy with personality; no policy means no Fusion suggestion. Elo above 2600 is uncalibrated.",
+        Text("Requires Maia 3 and Stockfish 18 Lite WASM. If no evaluated move passes the quality gate, Fusion ranks the plausible Maia policy with personality; no policy means no Fusion suggestion. Elo above 2600 is uncalibrated.",
             style = MaterialTheme.typography.bodySmall, color = theme.textSecondary)
         Text("Personality", style = MaterialTheme.typography.labelMedium, color = theme.textPrimary)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
