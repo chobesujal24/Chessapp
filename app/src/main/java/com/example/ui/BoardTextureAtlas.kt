@@ -4,9 +4,10 @@ import android.content.Context
 import android.graphics.BitmapFactory
 import android.graphics.BitmapShader
 import android.graphics.Shader
-import androidx.compose.foundation.brush.ShaderBrush
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.platform.LocalContext
 import com.example.R
 import com.example.ui.theme.BoardSurfaceStyle
@@ -65,7 +66,10 @@ object BoardTextureAtlas {
         val bitmap = BitmapFactory.decodeResource(context.applicationContext.resources, res)
             ?: return null
         val shader = BitmapShader(bitmap, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
-        val brush = ShaderBrush(shader)
+        // ShaderBrush is abstract: wrap the already-tiled bitmap shader (size-independent).
+        val brush = object : ShaderBrush() {
+            override fun createShader(size: Size): Shader = shader
+        }
         synchronized(cache) { cache[style] = brush }
         return brush
     }

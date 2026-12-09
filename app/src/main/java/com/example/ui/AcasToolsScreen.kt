@@ -741,7 +741,6 @@ private fun AppThemeSwatchCard(
     }
 }
 
-@Composable
 /** Exact five-column gallery of textured board swatches (target layout). */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
