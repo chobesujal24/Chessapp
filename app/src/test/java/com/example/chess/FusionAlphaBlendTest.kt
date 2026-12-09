@@ -212,6 +212,26 @@ class FusionAlphaBlendTest {
         assertEquals(1.0, features.getValue("e2e4")["central"], 0.0)
     }
 
+    @Test fun personalityFeaturesMatchUpstreamForCastleAndCaptures() {
+        // Golden vectors from Psyyke/A.C.A.S personality.js at 95c0d0014d6c.
+        val sourceFen = "r3k2r/ppp2ppp/2n5/3qp3/3P4/2N5/PPP2PPP/R2QK2R w KQkq - 0 10"
+        val position = ChessBoardEngine.fromFen(sourceFen)
+        val features = FusionMoveFeaturesCalc.moveFeatures(sourceFen, ChessBoardEngine.generateLegalMoves(position))
+        val castle = features.getValue("e1g1")
+        assertEquals(1.0, castle["castle"], 0.0)
+        assertEquals(-0.23655913978494625, castle["kingSafety"], 1e-12)
+        assertEquals(0.7096774193548387, castle["shelter"], 1e-12)
+        assertEquals(0.15, castle["rescue"], 1e-12)
+        val capture = features.getValue("c3d5")
+        assertEquals(1.0, capture["capture"], 0.0)
+        assertEquals(1.0 / 3.0, capture["exchange"], 1e-12)
+        assertEquals(0.25, capture["rescue"], 1e-12)
+        val pawn = features.getValue("d4e5")
+        assertEquals(0.5, pawn["pawnStorm"], 1e-12)
+        assertEquals(-0.4731182795698925, pawn["kingSafety"], 1e-12)
+        assertEquals(-0.6, pawn["rescue"], 1e-12)
+    }
+
     @Test fun rejectsMalformedRank() {
         try {
             FusionBoardMatrix.matrixBoard("4k3/8/8/8/8/8/44/4K3 w - - 0 1")
