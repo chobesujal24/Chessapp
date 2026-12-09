@@ -1,6 +1,7 @@
 package com.example.ui
 
 
+import android.text.paint.TextPaint
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -13,12 +14,14 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -76,6 +79,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.material3.Button
 import androidx.compose.ui.platform.LocalContext
@@ -84,8 +89,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -366,19 +374,54 @@ private fun ThemesAndCustomizationModule(viewModel: AcasMainViewModel) {
             }
         }
 
-        FlowRow(
-            modifier = Modifier
-                .fillMaxWidth()
-                .selectableGroup(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            AcasBoardThemes.forEach { bt ->
-                BoardThemeSwatchCard(
-                    boardTheme = bt,
-                    selected = settings.selectedBoardThemeId == bt.id,
-                    onClick = { viewModel.selectBoardTheme(bt.id) }
-                )
+        val activeBoard = remember(settings.selectedBoardThemeId) {
+            AcasBoardThemes.firstOrNull { it.id == settings.selectedBoardThemeId } ?: AcasBoardThemes.first()
+        }
+        val activePieceStyle = remember(settings.selectedPieceStyleId) {
+            PieceVisualStyle.fromId(settings.selectedPieceStyleId)
+        }
+
+        // Target gallery layout: an exact five-column grid of textured swatches beside a
+        // large live preview on wide screens; the preview stacks above the gallery when
+        // the viewport is too narrow to hold both side by side.
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            if (maxWidth >= 560.dp) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    BoardThemeGallery(
+                        selectedId = settings.selectedBoardThemeId,
+                        onSelect = { viewModel.selectBoardTheme(it) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    BoardThemePreviewCard(
+                        boardTheme = activeBoard,
+                        pieceStyle = activePieceStyle,
+                        spriteCache = viewModel.pieceSpriteCache,
+                        onlineSpritesEnabled = settings.engineBoardTweaks.enableOnlineSprites,
+                        modifier = Modifier.width(240.dp)
+                    )
+                }
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    BoardThemePreviewCard(
+                        boardTheme = activeBoard,
+                        pieceStyle = activePieceStyle,
+                        spriteCache = viewModel.pieceSpriteCache,
+                        onlineSpritesEnabled = settings.engineBoardTweaks.enableOnlineSprites,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    BoardThemeGallery(
+                        selectedId = settings.selectedBoardThemeId,
+                        onSelect = { viewModel.selectBoardTheme(it) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             }
         }
 
@@ -393,9 +436,6 @@ private fun ThemesAndCustomizationModule(viewModel: AcasMainViewModel) {
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            val activeBoard = remember(settings.selectedBoardThemeId) {
-                AcasBoardThemes.firstOrNull { it.id == settings.selectedBoardThemeId } ?: AcasBoardThemes.first()
-            }
             PieceVisualStyle.entries.forEach { ps ->
                 PieceStyleSwatchCard(
                     pieceStyle = ps,
@@ -477,7 +517,10 @@ private fun ThemesAndCustomizationModule(viewModel: AcasMainViewModel) {
         }
 
         Text("Max Engine Arrows Shown", style = MaterialTheme.typography.labelMedium, color = theme.textSecondary)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             listOf(1, 2, 3).forEach { count ->
                 NeumorphicPill(
                     label = "$count PV ${if (count == 1) "Arrow" else "Arrows"}",
@@ -699,73 +742,276 @@ private fun AppThemeSwatchCard(
 }
 
 @Composable
-private fun BoardThemeSwatchCard(
-    boardTheme: BoardThemeColors,
-    selected: Boolean,
-    onClick: () -> Unit
+/** Exact five-column gallery of textured board swatches (target layout). */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BoardThemeGallery(
+    selectedId: String,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    val activeTheme = LocalAcasTheme.current
-    val shape = RoundedCornerShape(18.dp)
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-        modifier = Modifier
-            .width(108.dp)
-            .clip(shape)
-            .background(if (selected) activeTheme.accentPrimary.copy(alpha = 0.16f) else activeTheme.neuWellFill)
-            .border(
-                width = if (selected) 1.8.dp else 0.9.dp,
-                color = if (selected) activeTheme.accentBright else activeTheme.outline,
-                shape = shape
-            )
-            .selectable(selected = selected, onClick = onClick, role = Role.RadioButton)
-            .padding(8.dp)
-            .testTag("board_theme_swatch_${boardTheme.id}")
-    ) {
-        // Real textured 4x4 mini chessboard preview — same procedural material painter the board uses.
-        Canvas(
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val gap = 8.dp
+        val columns = 5
+        // Fixed cell width keeps every swatch on one line — exactly five per row at any
+        // container width, so the gallery never reflows into ragged rows.
+        val cellWidth = (maxWidth - gap * (columns - 1)) / columns
+        FlowRow(
             modifier = Modifier
-                .size(64.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .border(0.8.dp, activeTheme.outline, RoundedCornerShape(10.dp))
+                .fillMaxWidth()
+                .selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(gap),
+            verticalArrangement = Arrangement.spacedBy(gap)
         ) {
-            val sq = size.width / 4f
-            val previewBevel = Stroke(width = 0.6f)
-            for (row in 0 until 4) {
-                for (col in 0 until 4) {
-                    val isLight = (row + col) % 2 == 0
-                    val topLeft = Offset(col * sq, row * sq)
-                    drawRect(
-                        color = if (isLight) boardTheme.lightSquare else boardTheme.darkSquare,
-                        topLeft = topLeft,
-                        size = Size(sq, sq)
-                    )
-                    drawBoardSquareSurface(
-                        style = boardTheme.surfaceStyle,
-                        topLeft = topLeft,
-                        squareSize = sq,
-                        isLight = isLight,
-                        finish = boardTheme.finish,
-                        bevelStroke = previewBevel,
-                        seed = col * 4 + row
+            // Category grouping for the 44 finishes: a full-width header line before each
+            // category's swatches (the grid stays label-less per the target design).
+            AcasBoardThemes.groupBy { it.category }.forEach { (category, themes) ->
+                Text(
+                    text = category,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = LocalAcasTheme.current.textMuted
+                )
+                themes.forEach { bt ->
+                    BoardThemeSwatchCard(
+                        boardTheme = bt,
+                        selected = selectedId == bt.id,
+                        onClick = { onSelect(bt.id) },
+                        width = cellWidth
                     )
                 }
             }
         }
-        Text(
-            text = boardTheme.displayName,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = activeTheme.textPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Text(
-            text = boardTheme.category,
-            style = MaterialTheme.typography.labelSmall,
-            color = activeTheme.textMuted,
-            maxLines = 1
-        )
+    }
+}
+
+/** Large live preview of the active board finish with showcase pieces and rank coordinates. */
+@Composable
+private fun BoardThemePreviewCard(
+    boardTheme: BoardThemeColors,
+    pieceStyle: PieceVisualStyle,
+    spriteCache: ChessComPieceSpriteCache,
+    onlineSpritesEnabled: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val activeTheme = LocalAcasTheme.current
+    val shape = RoundedCornerShape(16.dp)
+    val texBrush = rememberBoardTextureBrush(boardTheme.surfaceStyle)
+    // Redraws when an online sprite batch lands in the cache.
+    val spriteRevision by spriteCache.cacheRevision.collectAsStateWithLifecycle()
+    val rankPaint = remember(boardTheme.id) {
+        TextPaint().apply {
+            isAntiAlias = true
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+        }
+    }
+    Column(
+        modifier = modifier
+            .clip(shape)
+            .background(activeTheme.neuWellFill)
+            .border(0.9.dp, activeTheme.outline, shape)
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Canvas(
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .clip(RoundedCornerShape(10.dp))
+                .border(0.8.dp, activeTheme.outline, RoundedCornerShape(10.dp))
+        ) {
+            // Three-by-three top-left corner zoom (files a-c, ranks 8-6) matching the
+            // reference gallery preview.
+            val cell = size.width / 3f
+            if (texBrush != null) {
+                drawRect(brush = texBrush, topLeft = Offset.Zero, size = size)
+            }
+            for (row in 0 until 3) {
+                for (col in 0 until 3) {
+                    val rank = 7 - row
+                    val isLight = (col + rank) % 2 == 1
+                    val color = if (isLight) boardTheme.lightSquare else boardTheme.darkSquare
+                    val topLeft = Offset(col * cell, row * cell)
+                    drawRect(
+                        color = if (texBrush != null) {
+                            color.copy(
+                                alpha = if (isLight) {
+                                    BoardTextureAtlas.TEXTURE_LIGHT_TINT_ALPHA
+                                } else {
+                                    BoardTextureAtlas.TEXTURE_DARK_TINT_ALPHA
+                                }
+                            )
+                        } else {
+                            color
+                        },
+                        topLeft = topLeft,
+                        size = Size(cell, cell)
+                    )
+                    if (texBrush == null) {
+                        drawBoardSquareSurface(
+                            style = boardTheme.surfaceStyle,
+                            topLeft = topLeft,
+                            squareSize = cell,
+                            isLight = isLight,
+                            finish = boardTheme.finish,
+                            bevelStroke = Stroke(0.7f),
+                            seed = rank * 3 + col
+                        )
+                    }
+                }
+            }
+            // Rank coordinates in the theme's coordinate colours (green club palette etc.).
+            for (row in 0 until 3) {
+                val rank = 7 - row
+                val onLightFile = rank % 2 == 1 // the a-file square of this row
+                rankPaint.textSize = cell * 0.15f
+                rankPaint.color =
+                    (if (onLightFile) boardTheme.coordLight else boardTheme.coordDark).toArgb()
+                drawContext.canvas.nativeCanvas.drawText(
+                    (rank + 1).toString(),
+                    cell * 0.10f,
+                    row * cell + cell * 0.76f,
+                    rankPaint
+                )
+            }
+            // Showcase pieces as in the reference preview: dark minor/major on the top row,
+            // white back-rank pieces on the bottom row.
+            val showcase = listOf(
+                Piece(PieceColor.BLACK, PieceType.BISHOP) to Offset(0.5f, 0.5f),
+                Piece(PieceColor.BLACK, PieceType.QUEEN) to Offset(1.5f, 0.5f),
+                Piece(PieceColor.BLACK, PieceType.PAWN) to Offset(2.5f, 0.5f),
+                Piece(PieceColor.WHITE, PieceType.KNIGHT) to Offset(0.5f, 2.5f),
+                Piece(PieceColor.WHITE, PieceType.KING) to Offset(1.5f, 2.5f),
+                Piece(PieceColor.WHITE, PieceType.ROOK) to Offset(2.5f, 2.5f)
+            )
+            for ((piece, cellCenter) in showcase) {
+                val sprite = spriteCache.getSprite(pieceStyle, piece, onlineSpritesEnabled)
+                val center = Offset(cellCenter.x * cell, cellCenter.y * cell)
+                if (sprite != null) {
+                    val pad = cell * 0.06f
+                    val dim = (cell - 2 * pad).toInt()
+                    drawImage(
+                        sprite,
+                        dstOffset = IntOffset(
+                            (center.x - dim / 2f).roundToInt(),
+                            (center.y - dim / 2f).roundToInt()
+                        ),
+                        dstSize = IntSize(dim, dim)
+                    )
+                } else {
+                    drawChessComPiece(piece = piece, center = center, sqSize = cell, style = pieceStyle)
+                }
+            }
+            @Suppress("UNUSED_EXPRESSION")
+            spriteRevision // trigger redraw when async sprites land
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                boardTheme.displayName,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = activeTheme.textPrimary,
+                maxLines = 2
+            )
+            Text(
+                "${boardTheme.category} · ${pieceStyle.displayName}",
+                style = MaterialTheme.typography.labelSmall,
+                color = activeTheme.textSecondary,
+                maxLines = 2
+            )
+        }
+    }
+}
+
+@Composable
+private fun BoardThemeSwatchCard(
+    boardTheme: BoardThemeColors,
+    selected: Boolean,
+    onClick: () -> Unit,
+    width: Dp
+) {
+    val activeTheme = LocalAcasTheme.current
+    val shape = RoundedCornerShape(12.dp)
+    val texBrush = rememberBoardTextureBrush(boardTheme.surfaceStyle)
+    Box(
+        modifier = Modifier
+            .width(width)
+            .aspectRatio(1f)
+            .clip(shape)
+            .background(if (selected) activeTheme.accentPrimary.copy(alpha = 0.16f) else activeTheme.neuWellFill)
+            .border(
+                width = if (selected) 2.dp else 0.8.dp,
+                color = if (selected) activeTheme.accentBright else activeTheme.outline,
+                shape = shape
+            )
+            .selectable(selected = selected, onClick = onClick, role = Role.RadioButton)
+            .semantics { contentDescription = boardTheme.displayName }
+            .padding(4.dp)
+            .testTag("board_theme_swatch_${boardTheme.id}")
+    ) {
+        // Label-less textured mini board: the swatch carries the material, and the full
+        // name/category live in the preview header, so names are never truncated.
+        Canvas(
+            Modifier
+                .fillMaxSize()
+                .clip(RoundedCornerShape(8.dp))
+        ) {
+            if (texBrush != null) {
+                drawRect(brush = texBrush, topLeft = Offset.Zero, size = size)
+            }
+            val half = size.minDimension / 2f
+            for (row in 0 until 2) {
+                for (col in 0 until 2) {
+                    val isLight = (row + col) % 2 == 0
+                    val color = if (isLight) boardTheme.lightSquare else boardTheme.darkSquare
+                    val topLeft = Offset(col * half, row * half)
+                    drawRect(
+                        color = if (texBrush != null) {
+                            color.copy(
+                                alpha = if (isLight) {
+                                    BoardTextureAtlas.TEXTURE_LIGHT_TINT_ALPHA
+                                } else {
+                                    BoardTextureAtlas.TEXTURE_DARK_TINT_ALPHA
+                                }
+                            )
+                        } else {
+                            color
+                        },
+                        topLeft = topLeft,
+                        size = Size(half, half)
+                    )
+                    if (texBrush == null) {
+                        drawBoardSquareSurface(
+                            style = boardTheme.surfaceStyle,
+                            topLeft = topLeft,
+                            squareSize = half,
+                            isLight = isLight,
+                            finish = boardTheme.finish,
+                            bevelStroke = Stroke(0.6f),
+                            seed = row * 2 + col
+                        )
+                    }
+                }
+            }
+        }
+        if (selected) {
+            // Green circular checkmark badge on the selected swatch (target design).
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(4.dp)
+                    .size(18.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF22C55E))
+                    .border(1.5.dp, Color.White.copy(alpha = 0.9f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Filled.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
+            }
+        }
     }
 }
 
@@ -781,9 +1027,8 @@ private fun PieceStyleSwatchCard(
     val activeTheme = LocalAcasTheme.current
     val spriteRevision by spriteCache.cacheRevision.collectAsStateWithLifecycle()
     val shape = RoundedCornerShape(18.dp)
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+    val texBrush = rememberBoardTextureBrush(boardTheme.surfaceStyle)
+    Box(
         modifier = Modifier
             .width(104.dp)
             .clip(shape)
@@ -794,86 +1039,131 @@ private fun PieceStyleSwatchCard(
                 shape = shape
             )
             .clickable(onClick = onClick)
-            .padding(8.dp)
             .testTag("piece_style_swatch_${pieceStyle.id}")
     ) {
-        Canvas(
-            modifier = Modifier
-                .width(84.dp)
-                .height(44.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .border(0.8.dp, activeTheme.outline, RoundedCornerShape(10.dp))
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(8.dp)
         ) {
-            @Suppress("UNUSED_VARIABLE")
-            val revTick = spriteRevision
-            val sq = size.height
-            val previewBevel = Stroke(width = 0.6f)
-            drawRect(boardTheme.lightSquare, Offset(0f, 0f), Size(sq, sq))
-            drawRect(boardTheme.darkSquare, Offset(sq, 0f), Size(size.width - sq, sq))
-            drawBoardSquareSurface(
-                style = boardTheme.surfaceStyle,
-                topLeft = Offset(0f, 0f),
-                squareSize = sq,
-                isLight = true,
-                finish = boardTheme.finish,
-                bevelStroke = previewBevel,
-                seed = 7
-            )
-            drawBoardSquareSurface(
-                style = boardTheme.surfaceStyle,
-                topLeft = Offset(sq, 0f),
-                squareSize = sq,
-                isLight = false,
-                finish = boardTheme.finish,
-                bevelStroke = previewBevel,
-                seed = 9
-            )
-
-            val whiteKnight = Piece(PieceColor.WHITE, PieceType.KNIGHT)
-            val blackQueen = Piece(PieceColor.BLACK, PieceType.QUEEN)
-            val pad = (sq * 0.06f).roundToInt()
-            val drawDim = (sq * 0.88f).roundToInt().coerceAtLeast(1)
-
-            val wnSprite = spriteCache.getSprite(pieceStyle, whiteKnight, onlineSpritesEnabled)
-            if (wnSprite != null) {
-                drawImage(
-                    image = wnSprite,
-                    dstOffset = IntOffset(pad, pad),
-                    dstSize = IntSize(drawDim, drawDim)
+            Canvas(
+                modifier = Modifier
+                    .width(84.dp)
+                    .height(44.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .border(0.8.dp, activeTheme.outline, RoundedCornerShape(10.dp))
+            ) {
+                @Suppress("UNUSED_VARIABLE")
+                val revTick = spriteRevision
+                val sq = size.height
+                val previewBevel = Stroke(width = 0.6f)
+                // Same photographic material pipeline as the board: tile first, tint the
+                // two squares over it, procedural finish only as a fallback.
+                if (texBrush != null) {
+                    drawRect(brush = texBrush, topLeft = Offset.Zero, size = size)
+                }
+                drawRect(
+                    color = if (texBrush != null) {
+                        boardTheme.lightSquare.copy(alpha = BoardTextureAtlas.TEXTURE_LIGHT_TINT_ALPHA)
+                    } else {
+                        boardTheme.lightSquare
+                    },
+                    topLeft = Offset(0f, 0f),
+                    size = Size(sq, sq)
                 )
-            } else {
-                drawChessComPiece(
-                    piece = whiteKnight,
-                    center = Offset(sq * 0.5f, sq * 0.5f),
-                    sqSize = sq,
-                    style = pieceStyle
+                drawRect(
+                    color = if (texBrush != null) {
+                        boardTheme.darkSquare.copy(alpha = BoardTextureAtlas.TEXTURE_DARK_TINT_ALPHA)
+                    } else {
+                        boardTheme.darkSquare
+                    },
+                    topLeft = Offset(sq, 0f),
+                    size = Size(size.width - sq, sq)
                 )
+                if (texBrush == null) {
+                    drawBoardSquareSurface(
+                        style = boardTheme.surfaceStyle,
+                        topLeft = Offset(0f, 0f),
+                        squareSize = sq,
+                        isLight = true,
+                        finish = boardTheme.finish,
+                        bevelStroke = previewBevel,
+                        seed = 7
+                    )
+                    drawBoardSquareSurface(
+                        style = boardTheme.surfaceStyle,
+                        topLeft = Offset(sq, 0f),
+                        squareSize = sq,
+                        isLight = false,
+                        finish = boardTheme.finish,
+                        bevelStroke = previewBevel,
+                        seed = 9
+                    )
+                }
+
+                val whiteKnight = Piece(PieceColor.WHITE, PieceType.KNIGHT)
+                val blackQueen = Piece(PieceColor.BLACK, PieceType.QUEEN)
+                val pad = (sq * 0.06f).roundToInt()
+                val drawDim = (sq * 0.88f).roundToInt().coerceAtLeast(1)
+
+                val wnSprite = spriteCache.getSprite(pieceStyle, whiteKnight, onlineSpritesEnabled)
+                if (wnSprite != null) {
+                    drawImage(
+                        image = wnSprite,
+                        dstOffset = IntOffset(pad, pad),
+                        dstSize = IntSize(drawDim, drawDim)
+                    )
+                } else {
+                    drawChessComPiece(
+                        piece = whiteKnight,
+                        center = Offset(sq * 0.5f, sq * 0.5f),
+                        sqSize = sq,
+                        style = pieceStyle
+                    )
+                }
+
+                val bqSprite = spriteCache.getSprite(pieceStyle, blackQueen, onlineSpritesEnabled)
+                if (bqSprite != null) {
+                    drawImage(
+                        image = bqSprite,
+                        dstOffset = IntOffset((sq + pad).roundToInt(), pad),
+                        dstSize = IntSize(drawDim, drawDim)
+                    )
+                } else {
+                    // Center the vector piece at the same x as the sprite path (1.5·sq, not
+                    // 1.48·sq) so switching sprite batches never nudges the queen sideways.
+                    drawChessComPiece(
+                        piece = blackQueen,
+                        center = Offset(sq * 1.5f, sq * 0.5f),
+                        sqSize = sq,
+                        style = pieceStyle
+                    )
+                }
             }
-
-            val bqSprite = spriteCache.getSprite(pieceStyle, blackQueen, onlineSpritesEnabled)
-            if (bqSprite != null) {
-                drawImage(
-                    image = bqSprite,
-                    dstOffset = IntOffset((sq + pad).roundToInt(), pad),
-                    dstSize = IntSize(drawDim, drawDim)
-                )
-            } else {
-                drawChessComPiece(
-                    piece = blackQueen,
-                    center = Offset(sq * 1.48f, sq * 0.5f),
-                    sqSize = sq,
-                    style = pieceStyle
-                )
+            Text(
+                text = pieceStyle.displayName,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = activeTheme.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (selected) {
+            // Green circular checkmark badge on the selected piece style (target design).
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(4.dp)
+                    .size(16.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF22C55E))
+                    .border(1.5.dp, Color.White.copy(alpha = 0.9f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Filled.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(11.dp))
             }
         }
-        Text(
-            text = pieceStyle.displayName,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = activeTheme.textPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
     }
 }
 
@@ -931,7 +1221,10 @@ private fun CoachProfilesGalleryModule(viewModel: AcasMainViewModel) {
         ) { viewModel.toggleAutoSpeakCoach() }
 
         Text("Coaching Detail Level", style = MaterialTheme.typography.labelMedium, color = theme.textSecondary)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             CoachDetailLevel.entries.forEach { lvl ->
                 NeumorphicPill(
                     label = lvl.displayName,
