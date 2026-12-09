@@ -511,29 +511,6 @@ fun AnalysisStudioScreen(
                                     .padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                // Play vs Bot / Coach Match Header (only shown in Play mode)
-                                if (activeWorkspace == BoardWorkspaceMode.PLAY) {
-                            PlayMatchControlCard(
-                                studio = studio,
-                                persona = persona,
-                                neuralMaiaLabel = if (neuralMaiaSelection.isSelected) neuralMaiaSelection.label else "Neural Maia",
-                                neuralMaiaSelected = neuralMaiaSelection.isSelected,
-                                onSelectPlayMode = { viewModel.setStudioPlayMode(it) },
-                                onSelectBot = { viewModel.selectStudioBot(it) },
-                                onSelectColorWhite = { viewModel.setStudioPlayerColor(it) },
-                                onSelectTimeControl = { viewModel.setBotTimeControl(it) },
-                                onSelectMaiaVariety = { temp, topP -> viewModel.setMaiaBotVariety(temp, topP) },
-                                onToggleMaiaOpeningVariety = { viewModel.setMaiaOpeningVariety(!studio.maiaOpeningVariety) },
-                                onToggleMaiaHumanPauses = { viewModel.setMaiaHumanPauses(!studio.maiaHumanPauses) },
-                                onRequestHint = { viewModel.requestCoachHint() },
-                                onCancelPremove = { viewModel.clearQueuedPremove() },
-                                onDismissRetry = { viewModel.dismissCoachRetryAndContinue() },
-                                onRetryBlunder = { viewModel.retryLastBlunder() },
-                                onRematch = { viewModel.resetStudioBoard() },
-                                onReviewMatch = { viewModel.reviewCurrentStudioGame() }
-                            )
-                        }
-
                         // Clean Material 3 Eval Bar + Compact Status
                         val useMaiaBar = neuralMaiaSelection.isSelected &&
                             studio.position.variant == ChessVariant.STANDARD &&
@@ -761,6 +738,30 @@ fun AnalysisStudioScreen(
                             onSquareTap = { viewModel.onStudioSquareTapped(it) },
                             onDragMove = { from, to -> viewModel.tryMoveStudio(from, to) }
                         )
+
+                                // Match controls follow the board so transient premove/thinking rows cannot move it.
+                                if (activeWorkspace == BoardWorkspaceMode.PLAY) {
+                            PlayMatchControlCard(
+                                studio = studio,
+                                persona = persona,
+                                neuralMaiaLabel = if (neuralMaiaSelection.isSelected) neuralMaiaSelection.label else "Neural Maia",
+                                neuralMaiaSelected = neuralMaiaSelection.isSelected,
+                                onSelectPlayMode = { viewModel.setStudioPlayMode(it) },
+                                onSelectBot = { viewModel.selectStudioBot(it) },
+                                onSelectColorWhite = { viewModel.setStudioPlayerColor(it) },
+                                onSelectTimeControl = { viewModel.setBotTimeControl(it) },
+                                onSelectMaiaVariety = { temp, topP -> viewModel.setMaiaBotVariety(temp, topP) },
+                                onToggleMaiaOpeningVariety = { viewModel.setMaiaOpeningVariety(!studio.maiaOpeningVariety) },
+                                onToggleMaiaHumanPauses = { viewModel.setMaiaHumanPauses(!studio.maiaHumanPauses) },
+                                onRequestHint = { viewModel.requestCoachHint() },
+                                onCancelPremove = { viewModel.clearQueuedPremove() },
+                                onDismissRetry = { viewModel.dismissCoachRetryAndContinue() },
+                                onRetryBlunder = { viewModel.retryLastBlunder() },
+                                onRematch = { viewModel.resetStudioBoard() },
+                                onReviewMatch = { viewModel.reviewCurrentStudioGame() }
+                            )
+                        }
+
 
                         // Clean 4-Action Material 3 Quick Toolbar with spring tactile buttons
                         Surface(
