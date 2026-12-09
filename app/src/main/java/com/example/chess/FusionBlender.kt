@@ -312,7 +312,13 @@ object FusionBlender {
 
     /** Preserve Stockfish's objective evaluation, but never expose its raw PV as a Fusion move. */
     fun holdFusionObjective(evaluation: EngineEvaluation): EngineEvaluation =
-        evaluation.copy(fusionObjectiveLines = evaluation.pvLines, pvLines = emptyList())
+        evaluation.copy(
+            fusionObjectiveLines = evaluation.pvLines, pvLines = emptyList(),
+            opponentReplyUci = null, opponentReplySan = null,
+            premoveUci = null, premoveSan = null, premoveSpoken = null,
+            premoveConfidence = 0f, premoveIsSafe = false, premoveReason = "",
+            opponentThreatSpoken = ""
+        )
 
     /** Fusion's objective search must not inherit a deliberately weakened bot profile. */
     fun fusionSearchProfile(profile: EngineProfile, options: FusionAlphaOptions, legalMoveCount: Int): EngineProfile {

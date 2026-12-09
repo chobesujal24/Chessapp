@@ -57,10 +57,17 @@ class FusionAlphaBlendTest {
     @Test fun objectiveSearchLinesStayHiddenUntilFusionRanksThem() {
         val line = PvLine(rank = 1, scoreCp = 100, movesUci = listOf("e2e4"), movesSan = listOf("e4"), bestMoveSpoken = "e4", pvSpoken = listOf("e4"), sourceEngine = "Stockfish")
         val objective = EngineEvaluation(fen = fen, variant = ChessVariant.STANDARD, depth = 4,
-            nodesEvaluated = 10, scoreCpWhite = 100, pvLines = listOf(line))
+            nodesEvaluated = 10, scoreCpWhite = 100, pvLines = listOf(line),
+            opponentReplyUci = "e7e5", opponentReplySan = "e5", premoveUci = "g1f3",
+            premoveSan = "Nf3", premoveSpoken = "knight f3", premoveConfidence = .9f,
+            premoveIsSafe = true, premoveReason = "raw", opponentThreatSpoken = "raw")
         val held = FusionBlender.holdFusionObjective(objective)
         assertTrue(held.pvLines.isEmpty())
         assertEquals(listOf(line), held.fusionObjectiveLines)
+        assertNull(held.opponentReplyUci)
+        assertNull(held.premoveUci)
+        assertFalse(held.premoveIsSafe)
+        assertEquals("", held.opponentThreatSpoken)
         assertEquals(100, held.scoreCpWhite)
         val noPolicy = blend(emptyMap(), listOf(FusionCandidate("e2e4", cp = 100)))
         assertTrue(FusionBlender.fusionPvLines(noPolicy, held.fusionObjectiveLines, fen).isEmpty())

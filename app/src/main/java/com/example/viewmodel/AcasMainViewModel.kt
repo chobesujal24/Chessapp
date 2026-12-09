@@ -995,7 +995,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     private fun EngineEvaluation.withNeuralMerged(
         sideToMove: PieceColor,
         predicted: ResolvedNeuralPrediction,
-        applyFusion: Boolean
+        applyFusion: Boolean,
+        sampleFusion: Boolean = true
     ): EngineEvaluation {
         val top = predicted.primary
         val baseLines = if (applyFusion) fusionObjectiveLines else pvLines
@@ -1014,7 +1015,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                     features = features,
                     identitySeed = if (opts.randomSeed > 0) opts.randomSeed else predicted.identitySeed,
                     fen = fen,
-                    sample = true
+                    sample = sampleFusion
                 )
                 FusionBlender.fusionPvLines(result.copy(ranked = result.ranked.take(opts.multiPv)), baseLines, fen)
             }.getOrElse { emptyList() }
@@ -1031,8 +1032,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         return copy(
             pvLines = blendedLines,
             activeEngineNames = activeNames,
-            opponentReplyUci = if (didBlend) topLine?.movesUci?.getOrNull(1) ?: opponentReplyUci else opponentReplyUci,
-            opponentReplySan = if (didBlend) topLine?.movesSan?.getOrNull(1) ?: opponentReplySan else opponentReplySan,
+            opponentReplyUci = if (didBlend) topLine?.movesUci?.getOrNull(1) else opponentReplyUci,
+            opponentReplySan = if (didBlend) topLine?.movesSan?.getOrNull(1) else opponentReplySan,
             maiaPredictionUci = top.move.uci,
             maiaPredictionSan = top.san,
             maiaPredictionSpoken = ChessBoardEngine.sanToSpoken(top.san),
@@ -1049,7 +1050,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
      */
     private fun EngineEvaluation.withCachedNeuralArrow(
         pos: ChessPosition,
-        perspective: PieceColor
+        perspective: PieceColor,
+        sampleFusion: Boolean = true
     ): EngineEvaluation {
         val cached = neuralMaiaPredictionCache ?: return this
         // Only merge into the exact board, model, mode, perspective, and (in reply mode)
@@ -1064,7 +1066,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             pvLines.firstOrNull()?.movesUci?.firstOrNull()
         } else null
         if (cached.anchorBestMoveUci != expectedAnchor) return this
-        return withNeuralMerged(pos.sideToMove, cached.prediction, applyFusion = fusion)
+        return withNeuralMerged(pos.sideToMove, cached.prediction, applyFusion = fusion, sampleFusion = sampleFusion)
     }
 
     /** Merges a neural arrow (and Fusion ranking when active) into the studio evaluation. */
@@ -1082,7 +1084,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             val fusion = isMaiaFusionFor(current.position.variant)
             current.copy(
                 maiaStatusLine = null,
-                evaluation = curEval.withNeuralMerged(current.position.sideToMove, predicted, applyFusion = fusion)
+                evaluation = curEval.withNeuralMerged(current.position.sideToMove, predicted, applyFusion = fusion, sampleFusion = !current.isEvaluating)
             )
         }
     }
@@ -1110,7 +1112,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 }
                 current.copy(
                     maiaStatusLine = null,
-                    evaluation = curEval.withNeuralMerged(sideToMove, predicted, applyFusion = fusion)
+                    evaluation = curEval.withNeuralMerged(sideToMove, predicted, applyFusion = fusion, sampleFusion = !current.isEvaluating)
                 )
             } else if (allowStandalone) {
                 val bar = current.barEvaluation?.takeIf { it.fen == fen }
@@ -1130,7 +1132,10 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                         maiaWinProbWhite = predicted.winProbWhite,
                         maiaPredictsCurrent = predicted.predictsCurrent,
                         activeEngineNames = listOf(_neuralMaiaSelection.value.label)
-                    )
+                    ).let { standalone ->
+                        if (fusion) standalone.withNeuralMerged(sideToMove, predicted, applyFusion = true)
+                        else standalone
+                    }
                 )
             } else current
         }
@@ -1523,6 +1528,9 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 orientationWhite = orientationWhite,
                 detectedHost = host.ifBlank { it.activeSite.displayName },
                 isEvaluating = true,
+                // On a same-FEN mode change do not leave a previous Stockfish-only
+                // suggestion visible while Fusion waits for a fresh Maia policy.
+                evaluation = if (isMaiaFusionFor(ChessVariant.STANDARD, currentSettings)) null else it.evaluation,
                 bookMoves = emptyList(),
                 hangingMarkers = immediateHanging,
                 liveOpeningLabel = immediateOpening,
@@ -1657,6 +1665,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             // In companion overlay or Fusion mode, when predicting the current side to move,
             // launch Maia immediately in parallel instead of waiting for Stockfish's first PV line.
             val useLiveFusion = isMaiaFusionFor(ChessVariant.STANDARD, s)
+            if (useLiveFusion && !neuralMaia.selected()) onNeuralMaiaUnavailable("Fusion α requires a selected Maia 3 model.")
             val fusionLiveStartedNanos = System.nanoTime()
             if (neuralMaia.selected() && (useLiveFusion || neuralMaia.predictsCurrentPosition() || pos.sideToMove != perspective)) {
                 neuralLivePredictionFen = fen
@@ -1723,7 +1732,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 _liveState.update {
                     if (it.detectedFen != fen) it
                     else it.copy(
-                        evaluation = eval.withCachedNeuralArrow(pos, perspective),
+                        evaluation = eval.withCachedNeuralArrow(pos, perspective, sampleFusion = update.isFinal),
                         isEvaluating = !update.isFinal,
                         barEvaluation = if (liveBarSharesMain && NativeStockfishClient.isFullBarSnapshot(eval)) eval else it.barEvaluation
                     )
@@ -2777,7 +2786,10 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         neuralStudioJob?.cancel()
         neuralPredictionRequestedFen = null
         neuralStudioRequestedAnchor = null
-        _studioState.update { it.copy(isEvaluating = true) }
+        _studioState.update {
+            it.copy(isEvaluating = true,
+                evaluation = if (isMaiaFusionFor(it.position.variant)) null else it.evaluation)
+        }
 
         studioEvalJob = viewModelScope.launch {
             val stSnapshot = _studioState.value
@@ -2938,6 +2950,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             }
 
             val useStudioFusion = isMaiaFusionFor(pos.variant, s)
+            if (useStudioFusion && !neuralMaia.selected()) onNeuralMaiaUnavailable("Fusion α requires a selected Maia 3 model.")
             val conserveStudioMem = shouldConserveStudioMemory(stSnapshot.playMode)
             val (studioThreadCap, studioHashCap) = interactiveBudget(conserveStudioMem)
             val studioBar = barProfile.copy(threads = studioThreadCap, hashMb = studioHashCap)
@@ -3023,7 +3036,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                     _studioState.update { current ->
                         if (current.position.toFen() != targetFen) current
                         else current.copy(
-                            evaluation = update.evaluation.withCachedNeuralArrow(pos, perspective),
+                            evaluation = update.evaluation.withCachedNeuralArrow(pos, perspective, sampleFusion = false),
                             barEvaluation = if (mirrorBar && current.position.variant == pos.variant) update.evaluation else current.barEvaluation
                         )
                     }
