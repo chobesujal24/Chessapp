@@ -1080,10 +1080,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         val fusion = isMaiaFusionFor(pos.variant)
         // A mode change can happen while a coach-match evaluation is finishing.
         // Never expose its former engine's raw arrows under the new Fusion role.
-        if (fusion && activeEngineNames.none { it == com.example.chess.FusionStockfishClient.ENGINE_NAME } &&
-            pvLines.any { !it.isFusionLine }) {
-            return FusionBlender.holdFusionObjective(this).copy(fusionObjectiveLines = emptyList())
-        }
+        val sanitized = FusionBlender.suppressForeignFusionLines(this, fusion)
+        if (sanitized !== this) return sanitized
         val cached = neuralMaiaPredictionCache ?: return this
         // Only merge into the exact board, model, mode, perspective, and (in reply mode)
         // leading engine move that this arrow was computed for.

@@ -82,6 +82,13 @@ class FusionAlphaBlendTest {
         assertEquals(100, held.scoreCpWhite)
         val noPolicy = blend(emptyMap(), listOf(FusionCandidate("e2e4", cp = 100)))
         assertTrue(FusionBlender.fusionPvLines(noPolicy, held.fusionObjectiveLines, fen).isEmpty())
+        val switched = FusionBlender.suppressForeignFusionLines(objective, fusionEnabled = true)
+        assertTrue(switched.pvLines.isEmpty())
+        assertTrue(switched.fusionObjectiveLines.isEmpty())
+        assertNull(switched.maiaPredictionUci)
+        assertEquals(objective, FusionBlender.suppressForeignFusionLines(objective, fusionEnabled = false))
+        val wasm = objective.copy(activeEngineNames = listOf(FusionStockfishClient.ENGINE_NAME))
+        assertEquals(wasm, FusionBlender.suppressForeignFusionLines(wasm, fusionEnabled = true))
     }
 
     @Test fun unsafePoolFallsBackToMaiaWithoutPenalty() {

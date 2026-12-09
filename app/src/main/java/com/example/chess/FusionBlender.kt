@@ -322,6 +322,13 @@ object FusionBlender {
             opponentThreatSpoken = ""
         )
 
+    /** Hide an old engine's suggestions when a role switch races an in-flight search. */
+    fun suppressForeignFusionLines(evaluation: EngineEvaluation, fusionEnabled: Boolean): EngineEvaluation {
+        if (!fusionEnabled || evaluation.activeEngineNames.any { it == FusionStockfishClient.ENGINE_NAME } ||
+            evaluation.pvLines.none { !it.isFusionLine }) return evaluation
+        return holdFusionObjective(evaluation).copy(fusionObjectiveLines = emptyList())
+    }
+
     /** The same search profile and movetime must be used for both WASM and Maia wait. */
     fun fusionBaseProfile(profiles: List<EngineProfile>): EngineProfile =
         profiles.firstOrNull { it.enabled && it.kind == EngineKind.NATIVE_STOCKFISH_UCI }
