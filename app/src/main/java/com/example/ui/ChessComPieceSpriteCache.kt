@@ -38,8 +38,11 @@ class ChessComPieceSpriteCache(context: Context) {
         .readTimeout(10, TimeUnit.SECONDS)
         .build()
 
-    // Up to 96 piece bitmaps (8 themes x 12 piece codes)
-    private val memoryCache = LruCache<String, ImageBitmap>(96)
+    // Sized for the full style catalogue (12 piece codes each) so scrolling the gallery in the
+    // Tools screen never evicts a set that is still on screen.
+    private val memoryCache = LruCache<String, ImageBitmap>(
+        (PieceVisualStyle.entries.size * 12).coerceAtLeast(96)
+    )
     private val inFlightKeys: MutableSet<String> = Collections.synchronizedSet(HashSet())
     private val failedUntilMs = Collections.synchronizedMap(HashMap<String, Long>())
 

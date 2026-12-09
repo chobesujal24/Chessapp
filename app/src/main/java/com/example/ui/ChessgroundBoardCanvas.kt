@@ -91,7 +91,6 @@ import com.example.ui.theme.AcasAppThemePalette
 import com.example.ui.theme.AcasArrowPalettes
 import com.example.ui.theme.AcasBoardThemes
 import com.example.ui.theme.ArrowShapeStyle
-import com.example.ui.theme.BoardSurfaceStyle
 import com.example.ui.theme.LocalAcasTheme
 import com.example.ui.theme.MotionSpeedPreset
 import com.example.ui.theme.PieceVisualStyle
@@ -714,53 +713,17 @@ fun ChessgroundBoardCanvas(
                         size = Size(sqSize, sqSize)
                     )
 
-                    when (theme.surfaceStyle) {
-                        BoardSurfaceStyle.WOOD_GRAIN -> {
-                            val grainColor = if (isLight) Color(0x0D4A2E14) else Color(0x14000000)
-                            drawLine(
-                                color = grainColor,
-                                start = Offset(topLeft.x, topLeft.y + sqSize * 0.28f),
-                                end = Offset(topLeft.x + sqSize, topLeft.y + sqSize * 0.24f),
-                                strokeWidth = 1.6f
-                            )
-                            drawLine(
-                                color = grainColor,
-                                start = Offset(topLeft.x, topLeft.y + sqSize * 0.68f),
-                                end = Offset(topLeft.x + sqSize, topLeft.y + sqSize * 0.72f),
-                                strokeWidth = 1.2f
-                            )
-                        }
-                        BoardSurfaceStyle.GLASS_BEVEL -> {
-                            drawRect(
-                                color = Color(0x10FFFFFF),
-                                topLeft = topLeft,
-                                size = Size(sqSize, sqSize * 0.42f)
-                            )
-                            drawRect(
-                                color = Color(0x18FFFFFF),
-                                topLeft = topLeft,
-                                size = Size(sqSize, sqSize),
-                                style = glassBevelStroke
-                            )
-                        }
-                        BoardSurfaceStyle.NEWSPRINT -> {
-                            if (!isLight) {
-                                drawLine(
-                                    color = Color(0x1F20201E),
-                                    start = Offset(topLeft.x, topLeft.y + sqSize * 0.5f),
-                                    end = Offset(topLeft.x + sqSize * 0.5f, topLeft.y),
-                                    strokeWidth = 1.2f
-                                )
-                                drawLine(
-                                    color = Color(0x1F20201E),
-                                    start = Offset(topLeft.x + sqSize * 0.5f, topLeft.y + sqSize),
-                                    end = Offset(topLeft.x + sqSize, topLeft.y + sqSize * 0.5f),
-                                    strokeWidth = 1.2f
-                                )
-                            }
-                        }
-                        BoardSurfaceStyle.FLAT -> Unit
-                    }
+                    drawBoardSquareSurface(
+                        style = theme.surfaceStyle,
+                        topLeft = topLeft,
+                        squareSize = sqSize,
+                        isLight = isLight,
+                        finish = theme.finish,
+                        bevelStroke = glassBevelStroke,
+                        // Row-major seed so the grain/vein/speckle jitter follows board squares, not
+                        // the on-screen position — flipping the board must not reshuffle textures.
+                        seed = rank * 8 + file
+                    )
 
                     if (!ghostMode && showHeatmap && isEvalFresh && evaluation != null) {
                         val heat = when (evaluation.squareControl[sq.index]) {

@@ -14,6 +14,8 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -73,6 +75,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.material3.Button
 import androidx.compose.ui.platform.LocalContext
@@ -114,6 +117,7 @@ import com.example.ui.theme.AcasBoardThemes
 import com.example.ui.theme.AcasFontChoice
 import com.example.ui.theme.AcasI18n
 import com.example.ui.theme.ArrowShapeStyle
+import com.example.ui.theme.BoardSurfaceStyle
 import com.example.ui.theme.BoardThemeColors
 import com.example.ui.theme.LocalAcasTheme
 import com.example.ui.theme.MotionSpeedPreset
@@ -302,6 +306,7 @@ private fun ToolsSegment(label: String, selected: Boolean, onClick: () -> Unit, 
 // =========================================================================
 // 1. FULL APP THEMES, CHESS.COM BOARDS, PRO ARROWS, MOTION & SOUND SETTINGS
 // =========================================================================
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ThemesAndCustomizationModule(viewModel: AcasMainViewModel) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -351,16 +356,21 @@ private fun ThemesAndCustomizationModule(viewModel: AcasMainViewModel) {
             Icon(Icons.Filled.GridOn, contentDescription = null, tint = theme.accentBright, modifier = Modifier.size(20.dp))
             Column {
                 Text("Board Themes", style = MaterialTheme.typography.titleMedium, color = theme.textPrimary)
-                Text("${AcasBoardThemes.size} textured & classic board finishes", style = MaterialTheme.typography.bodySmall, color = theme.textSecondary)
+                Text(
+                    "${AcasBoardThemes.size} finishes · " +
+                        "${AcasBoardThemes.count { it.surfaceStyle != BoardSurfaceStyle.FLAT }} real material textures",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = theme.textSecondary
+                )
             }
         }
 
-        Row(
+        FlowRow(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
                 .selectableGroup(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             AcasBoardThemes.forEach { bt ->
                 BoardThemeSwatchCard(
@@ -372,11 +382,15 @@ private fun ThemesAndCustomizationModule(viewModel: AcasMainViewModel) {
         }
 
         Text("Piece Sets (${PieceVisualStyle.entries.size})", style = MaterialTheme.typography.labelMedium, color = theme.textSecondary)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        Text(
+            "Marble, chrome, gold leaf, carbon, neon, resin, stone & HD online sets",
+            style = MaterialTheme.typography.bodySmall,
+            color = theme.textMuted
+        )
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             val activeBoard = remember(settings.selectedBoardThemeId) {
                 AcasBoardThemes.firstOrNull { it.id == settings.selectedBoardThemeId } ?: AcasBoardThemes.first()
@@ -707,18 +721,35 @@ private fun BoardThemeSwatchCard(
             .padding(8.dp)
             .testTag("board_theme_swatch_${boardTheme.id}")
     ) {
-        // Real 2x2 Mini Chessboard Preview
+        // Real textured 4x4 mini chessboard preview — same procedural material painter the board uses.
         Canvas(
             modifier = Modifier
                 .size(64.dp)
                 .clip(RoundedCornerShape(10.dp))
                 .border(0.8.dp, activeTheme.outline, RoundedCornerShape(10.dp))
         ) {
-            val half = size.width / 2f
-            drawRect(boardTheme.lightSquare, Offset(0f, 0f), Size(half, half))
-            drawRect(boardTheme.darkSquare, Offset(half, 0f), Size(half, half))
-            drawRect(boardTheme.darkSquare, Offset(0f, half), Size(half, half))
-            drawRect(boardTheme.lightSquare, Offset(half, half), Size(half, half))
+            val sq = size.width / 4f
+            val previewBevel = Stroke(width = 0.6f)
+            for (row in 0 until 4) {
+                for (col in 0 until 4) {
+                    val isLight = (row + col) % 2 == 0
+                    val topLeft = Offset(col * sq, row * sq)
+                    drawRect(
+                        color = if (isLight) boardTheme.lightSquare else boardTheme.darkSquare,
+                        topLeft = topLeft,
+                        size = Size(sq, sq)
+                    )
+                    drawBoardSquareSurface(
+                        style = boardTheme.surfaceStyle,
+                        topLeft = topLeft,
+                        squareSize = sq,
+                        isLight = isLight,
+                        finish = boardTheme.finish,
+                        bevelStroke = previewBevel,
+                        seed = col * 4 + row
+                    )
+                }
+            }
         }
         Text(
             text = boardTheme.displayName,
@@ -775,8 +806,27 @@ private fun PieceStyleSwatchCard(
             @Suppress("UNUSED_VARIABLE")
             val revTick = spriteRevision
             val sq = size.height
+            val previewBevel = Stroke(width = 0.6f)
             drawRect(boardTheme.lightSquare, Offset(0f, 0f), Size(sq, sq))
             drawRect(boardTheme.darkSquare, Offset(sq, 0f), Size(size.width - sq, sq))
+            drawBoardSquareSurface(
+                style = boardTheme.surfaceStyle,
+                topLeft = Offset(0f, 0f),
+                squareSize = sq,
+                isLight = true,
+                finish = boardTheme.finish,
+                bevelStroke = previewBevel,
+                seed = 7
+            )
+            drawBoardSquareSurface(
+                style = boardTheme.surfaceStyle,
+                topLeft = Offset(sq, 0f),
+                squareSize = sq,
+                isLight = false,
+                finish = boardTheme.finish,
+                bevelStroke = previewBevel,
+                seed = 9
+            )
 
             val whiteKnight = Piece(PieceColor.WHITE, PieceType.KNIGHT)
             val blackQueen = Piece(PieceColor.BLACK, PieceType.QUEEN)
