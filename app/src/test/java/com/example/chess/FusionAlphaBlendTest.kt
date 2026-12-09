@@ -32,7 +32,7 @@ class FusionAlphaBlendTest {
         assertEquals(0L, FusionBlender.maiaWaitAfterSearch(10000, 500, 600))
         assertEquals(0L, FusionBlender.maiaWaitAfterSearch(10000, null, 1, clockLimited = true))
         val fallback = FusionBlender.fusionBaseProfile(emptyList())
-        assertEquals(450, FusionBlender.fusionMoveTime(fallback))
+        assertEquals(450, FusionBlender.fusionMoveTime(fallback) ?: -1)
         assertEquals(0L, FusionBlender.maiaWaitAfterSearch(10000, FusionBlender.fusionMoveTime(fallback), 500))
         assertNull(FusionBlender.fusionMoveTime(fallback.copy(searchNodes = 1000, moveTimeMs = 0)))
     }
