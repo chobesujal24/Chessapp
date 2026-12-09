@@ -18,17 +18,17 @@ class CountAttackersTest {
 
     @Test fun initialPositionAttackers() {
         fun sq(s: String) = Square.fromAlgebraic(s) ?: error("bad square $s")
-        // c3: b2 pawn + b1 knight.
-        assertEquals(2, ChessBoardEngine.countAttackers(start, sq("c3"), PieceColor.WHITE))
-        // f3: e2 pawn + g1 knight.
-        assertEquals(2, ChessBoardEngine.countAttackers(start, sq("f3"), PieceColor.WHITE))
+        // c3: b2 and d2 pawns both cover it, plus the b1 knight.
+        assertEquals(3, ChessBoardEngine.countAttackers(start, sq("c3"), PieceColor.WHITE))
+        // f3: e2 and g2 pawns both cover it, plus the g1 knight.
+        assertEquals(3, ChessBoardEngine.countAttackers(start, sq("f3"), PieceColor.WHITE))
         // e4 is attacked by nobody at move 1.
         assertEquals(0, ChessBoardEngine.countAttackers(start, sq("e4"), PieceColor.WHITE))
-        // a3: b2 pawn + b1 knight for White; Black attacks nothing there.
+        // a3: only b2 pawn + b1 knight (no second flank); Black attacks nothing there.
         assertEquals(2, ChessBoardEngine.countAttackers(start, sq("a3"), PieceColor.WHITE))
         assertEquals(0, ChessBoardEngine.countAttackers(start, sq("a3"), PieceColor.BLACK))
-        // c6 mirror for Black: b7 pawn + b8 knight.
-        assertEquals(2, ChessBoardEngine.countAttackers(start, sq("c6"), PieceColor.BLACK))
+        // c6 mirror for Black: b7 and d7 pawns plus the b8 knight.
+        assertEquals(3, ChessBoardEngine.countAttackers(start, sq("c6"), PieceColor.BLACK))
     }
 
     @Test fun slidingAttackersOnClearLines() {
