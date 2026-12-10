@@ -8,6 +8,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import com.example.R
 import com.example.ui.theme.BoardSurfaceStyle
@@ -53,6 +55,25 @@ object BoardTextureAtlas {
     )
 
     private val cache = HashMap<BoardSurfaceStyle, ShaderBrush>()
+    private var fullBoardKey: String? = null
+    private var fullBoardBitmap: ImageBitmap? = null
+    private var icyBoard: ImageBitmap? = null
+
+    /** Complete board images must be drawn once at board size, without checker tints. */
+    @Synchronized
+    fun fullBoardImage(context: Context, themeId: String, customFile: String): ImageBitmap? {
+        if (themeId == "icy_sea") {
+            if (icyBoard == null) icyBoard = BitmapFactory.decodeResource(context.applicationContext.resources, R.drawable.board_icy_sea)?.asImageBitmap()
+            return icyBoard
+        }
+        if (themeId != "custom_image" || !customFile.matches(Regex("board_[a-zA-Z0-9_-]+\\.webp"))) return null
+        if (fullBoardKey != customFile) {
+            fullBoardKey = customFile
+            val file = java.io.File(java.io.File(context.applicationContext.filesDir, "custom_board"), customFile)
+            fullBoardBitmap = BitmapFactory.decodeFile(file.path)?.asImageBitmap()
+        }
+        return fullBoardBitmap
+    }
 
     /** True when this style ships a generated texture tile. */
     fun hasTexture(style: BoardSurfaceStyle): Boolean = style in styleToRes
@@ -80,6 +101,12 @@ object BoardTextureAtlas {
  * [BoardTextureAtlas.brushFor] in composition, re-decoding only when the style changes.
  * The underlying bitmaps live in the atlas cache for the process lifetime.
  */
+@Composable
+fun rememberFullBoardImage(themeId: String, customFile: String = ""): ImageBitmap? {
+    val context = LocalContext.current
+    return remember(themeId, customFile, context) { BoardTextureAtlas.fullBoardImage(context, themeId, customFile) }
+}
+
 @Composable
 fun rememberBoardTextureBrush(style: BoardSurfaceStyle): ShaderBrush? {
     val context = LocalContext.current

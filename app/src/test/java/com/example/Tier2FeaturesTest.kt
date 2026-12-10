@@ -328,7 +328,7 @@ class Tier2FeaturesTest {
 
     @Test
     fun uciSearchSettingsBuildsGoNodesAndSanitizesOptions() {
-        assertEquals("go nodes 250000 depth 20 movetime 5000", UciSearchSettings.goCommand(depth = 20, moveTimeMs = 5000, nodes = 250_000L))
+        assertEquals("go nodes 250000 movetime 5000", UciSearchSettings.goCommand(depth = 20, moveTimeMs = 5000, nodes = 250_000L))
         assertEquals("go movetime 2500 depth 18", UciSearchSettings.goCommand(depth = 18, moveTimeMs = 2500, nodes = 0L))
 
         assertEquals("Contempt" to "25", UciSearchSettings.sanitizeCustomOption(" Contempt ", " 25 "))

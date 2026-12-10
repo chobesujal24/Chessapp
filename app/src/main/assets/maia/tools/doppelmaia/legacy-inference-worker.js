@@ -81,7 +81,7 @@ self.onmessage = async ({data}) => {
                     id: data.request,
                     move: ranked[0].move,
                     confidence: ranked[0].confidence,
-                    moves: ranked.slice(0, 8),
+                    moves: ranked.slice(0, 256),
                     value: winProbWhite
                 });
             } finally { input.dispose(); if(output) Object.values(output).forEach(tensor => tensor.dispose()); }

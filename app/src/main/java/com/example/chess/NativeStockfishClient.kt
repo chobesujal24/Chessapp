@@ -118,19 +118,19 @@ internal class NativeStockfishClient(private val context: Context?) {
         internal const val SHUTDOWN_JOIN_MS = 3_000L
 
         /**
-         * Poll deadline for one search. `goCommand` clamps movetime to 150..15000 ms, so timed
+         * Poll deadline for one search. `goCommand` clamps positive movetime to 1..15000 ms, so timed
          * searches get that bound plus a margin; depth- or node-limited searches without a
          * movetime scale with depth and node count (at least 60 s, at most 5 min) so deep
          * review presets never falsely time out.
          */
         internal fun computeSearchTimeoutMs(moveTimeMs: Int, depth: Int, searchNodes: Long): Long = when {
-            moveTimeMs > 0 -> maxOf(SEARCH_TIMEOUT_MARGIN_MS, moveTimeMs.coerceIn(150, 15_000) + SEARCH_TIMEOUT_MARGIN_MS)
+            moveTimeMs > 0 -> maxOf(SEARCH_TIMEOUT_MARGIN_MS, moveTimeMs.coerceIn(1, 15_000) + SEARCH_TIMEOUT_MARGIN_MS)
             depth > 0 || searchNodes > 0L -> maxOf(
                 MIN_UNTIMED_SEARCH_TIMEOUT_MS,
                 depth.coerceAtLeast(0) * UNTIMED_MS_PER_DEPTH,
                 searchNodes.coerceAtLeast(0L) / WORST_CASE_NODES_PER_MS
             ).coerceAtMost(MAX_UNTIMED_SEARCH_TIMEOUT_MS)
-            else -> 150L + SEARCH_TIMEOUT_MARGIN_MS
+            else -> MAX_UNTIMED_SEARCH_TIMEOUT_MS // depth defaults to 100 when no limit is selected
         }
 
         /** After cancellation the loop only waits [drainMs] for the paired bestmove. */
@@ -385,7 +385,7 @@ internal class NativeStockfishClient(private val context: Context?) {
                     if (cancelled.get()) return@execute
                     active.set(engine)
                     engine.search.begin(searchId)
-                    engine.send(UciSearchSettings.goCommand(profile.depth, profile.moveTimeMs, profile.searchNodes))
+                    engine.send(UciSearchSettings.goCommand(profile.depth, profile.moveTimeMs, profile.searchNodes, profile.searchMoves))
                 }
                 val timeoutMs = computeSearchTimeoutMs(profile.moveTimeMs, profile.depth, profile.searchNodes)
                 val searchDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)

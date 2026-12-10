@@ -688,6 +688,12 @@ val AcasBoardThemes = listOf(
         finish = BoardFinishPalette(stroke = Color(0x23617F91), sheen = Color(0x35FFFFFF))
     ),
     BoardThemeColors(
+        id = "custom_image", displayName = "Custom Image", category = "Custom",
+        lightSquare = Color(0xFFDDEBEF), darkSquare = Color(0xFF5984A0),
+        highlightFrom = Color(0x7874A2FF), highlightTo = Color(0x9C4E82E6),
+        coordLight = Color(0xFF45677D), coordDark = Color(0xFFEAF0F6)
+    ),
+    BoardThemeColors(
         id = "club_green", displayName = "Club Green", category = "Classic",
         lightSquare = Color(0xFFEBECD0), darkSquare = Color(0xFF779556),
         highlightFrom = Color(0x78F6F669), highlightTo = Color(0xA6C9CE53),

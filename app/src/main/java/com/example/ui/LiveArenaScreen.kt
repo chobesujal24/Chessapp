@@ -183,8 +183,15 @@ private class AcasCommLinkJsBridge(
     private val onState: (fen: String, orientation: String, host: String) -> Unit,
     private val onStatus: (detected: Boolean, host: String, orientation: String) -> Unit,
     private val onFinished: (payloadJson: String) -> Unit,
-    private val onPlayerColorDetected: (color: String) -> Unit
+    private val onPlayerColorDetected: (color: String) -> Unit,
+    private val onPress: (square: String, fen: String) -> Unit
 ) {
+    @JavascriptInterface
+    fun onBoardPress(square: String, fen: String) {
+        if (square.length != 2 || fen.length > 256) return
+        mainHandler.post { if (isTrustedOrigin()) onPress(square, fen) }
+    }
+
     @JavascriptInterface
     fun onBoardState(fen: String, orientation: String, host: String) {
         if (fen.length > 256 || orientation.length > 8 || host.length > 256) return
@@ -229,21 +236,33 @@ fun LiveArenaScreen(
     val assistanceConcealed by viewModel.assistanceConcealed.collectAsStateWithLifecycle()
     val liveAnalysisPaused by viewModel.liveAnalysisPaused.collectAsStateWithLifecycle()
     val displayedPlayerWhite = (live.playerColorWhite ?: live.orientationWhite) != settings.reverseSideMode
-    val liveOwnTurnVisible = !settings.onlyCalculateOwnTurn ||
+    val liveOwnTurnVisible = settings.movesOnDemand || !settings.onlyCalculateOwnTurn ||
         live.detectedFen.split(' ').getOrNull(1) == if (displayedPlayerWhite) "w" else "b"
     // Stockfish/Maia start evaluating immediately; moveDisplayDelayMs holds visual reveal.
     // Initialize synchronously for each position: waiting until LaunchedEffect runs can
     // expose the previous position's hints for a frame on a newly detected board.
-    var liveDelayPending by remember(live.detectedFen, settings.moveDisplayDelayMs, live.boardDetected, liveAnalysisPaused) {
+    var liveDelayPending by remember(live.detectedFen, live.demandSequence, settings.moveDisplayDelayMs, live.boardDetected, liveAnalysisPaused) {
         mutableStateOf(!liveAnalysisPaused && live.boardDetected && live.detectedFen.isNotBlank() && settings.moveDisplayDelayMs > 0)
     }
-    LaunchedEffect(live.detectedFen, settings.moveDisplayDelayMs, live.boardDetected, liveAnalysisPaused) {
+    LaunchedEffect(live.detectedFen, live.demandSequence, settings.moveDisplayDelayMs, live.boardDetected, liveAnalysisPaused) {
         if (liveDelayPending) {
             delay(settings.moveDisplayDelayMs.toLong())
             liveDelayPending = false
         }
     }
     val liveHintsVisible = !liveAnalysisPaused && !assistanceConcealed && liveOwnTurnVisible && !settings.onlySuggestPiece && !liveDelayPending
+    var replayEvaluation by remember { mutableStateOf<com.example.chess.EngineEvaluation?>(null) }
+    LaunchedEffect(live.detectedFen, live.demandSequence, liveAnalysisPaused, assistanceConcealed, live.boardDetected) {
+        replayEvaluation = null
+    }
+    replayEvaluation?.let { snapshot ->
+        if (snapshot.fen == live.detectedFen && liveHintsVisible && live.boardDetected) {
+            FutureLineDialog(fen = live.detectedFen, evaluation = snapshot, futureCount = settings.liveFutureMoveCount,
+                orientationWhite = live.orientationWhite, boardThemeId = settings.selectedBoardThemeId,
+                customBoardFile = settings.customBoardFile, pieceStyleId = settings.selectedPieceStyleId,
+                onDismiss = { replayEvaluation = null })
+        }
+    }
     val cs = MaterialTheme.colorScheme
     val theme = LocalAcasTheme.current
     val persona = viewModel.currentPersona()
@@ -374,12 +393,17 @@ fun LiveArenaScreen(
         liveAnalysisPaused,
         liveDelayPending,
         settings.ghostMode,
+        settings.liveRenderExternal,
         settings.showSquareHeatmap,
         settings.showMaiaArrow,
         settings.showPremoveArrow,
         settings.showOpponentMoveGuess,
+        settings.liveFutureMoveCount,
+        settings.liveFutureMovesOnHover,
         settings.renderMoveAsSquare,
         settings.onlySuggestPiece,
+        settings.movesOnDemand,
+        live.demandSquare,
         settings.onlyCalculateOwnTurn,
         settings.reverseSideMode,
         settings.showHangingPieces,
@@ -408,14 +432,19 @@ fun LiveArenaScreen(
             com.example.chess.PieceColor.BLACK
         }
         val displayPlayerColor = if (settings.reverseSideMode) effectivePlayerColor.opposite() else effectivePlayerColor
-        val filteredEval = if (livePos != null) {
+        val predictionsOnly = livePos != null && settings.onlyCalculateOwnTurn && !settings.movesOnDemand &&
+            livePos.sideToMove != displayPlayerColor
+        val filteredEval = if (predictionsOnly) {
+            if (assistanceConcealed || liveAnalysisPaused || liveDelayPending) null
+            else com.example.live.offTurnPredictions(live.evaluation, settings.showPremoveArrow, settings.showOpponentMoveGuess)
+        } else if (livePos != null) {
             com.example.chess.HintFilters.filterForDisplay(
                 evaluation = live.evaluation,
                 sideToMove = livePos.sideToMove,
                 playerColor = displayPlayerColor,
-                onlyOwnTurn = settings.onlyCalculateOwnTurn,
-                movesOnDemand = false,
-                selectedSquare = null,
+                onlyOwnTurn = settings.onlyCalculateOwnTurn && !settings.movesOnDemand,
+                movesOnDemand = settings.movesOnDemand,
+                selectedSquare = live.demandSquare,
                 concealed = assistanceConcealed || liveAnalysisPaused,
                 delayPending = liveDelayPending
             )
@@ -426,11 +455,13 @@ fun LiveArenaScreen(
             evaluation = filteredEval,
             expectedFen = live.detectedFen,
             orientationWhite = live.orientationWhite,
-            ghostMode = settings.ghostMode || assistanceConcealed || liveAnalysisPaused,
+            ghostMode = settings.ghostMode || assistanceConcealed || liveAnalysisPaused || !settings.liveRenderExternal,
             showHeatmap = settings.showSquareHeatmap,
             showMaiaArrow = settings.showMaiaArrow,
             showPremoveArrow = settings.showPremoveArrow,
             showOpponentMoveGuess = settings.showOpponentMoveGuess,
+            futureMoveCount = settings.liveFutureMoveCount,
+            futureMovesOnHover = settings.liveFutureMovesOnHover,
             renderMoveAsSquare = settings.renderMoveAsSquare,
             showArrowEvalLabels = settings.showArrowEvalLabels,
             arrowPaletteId = settings.selectedArrowPaletteId,
@@ -689,6 +720,13 @@ fun LiveArenaScreen(
                                     modifier = Modifier.testTag("live_eval_bar_source_toggle")
                                 )
                             }
+                            DropdownMenuItem(
+                                text = { Text("Replay future moves") },
+                                enabled = liveHintsVisible && live.boardDetected && settings.liveFutureMoveCount > 0 &&
+                                    live.evaluation?.fen == live.detectedFen && live.evaluation?.pvLines?.any { it.movesUci.size > 1 } == true,
+                                onClick = { replayEvaluation = live.evaluation; showLiveMenu = false },
+                                modifier = Modifier.testTag("live_future_replay")
+                            )
                             DropdownMenuItem(
                                 text = { Text(if (liveAnalysisPaused) "Resume live analysis" else "Pause live analysis") },
                                 leadingIcon = { Icon(Icons.Filled.PowerSettingsNew, contentDescription = null) },
@@ -1027,6 +1065,11 @@ fun LiveArenaScreen(
                                                         viewModel.onWebViewGameFinished(payload)
                                                     }
                                                 }
+                                                "boardPress" -> {
+                                                    val square = obj.optString("square")
+                                                    val fen = obj.optString("fen")
+                                                    if (square.length == 2 && fen.length <= 256) viewModel.onWebViewBoardPress(square, fen)
+                                                }
                                                 "playerColor" -> {
                                                     val color = obj.optString("color")
                                                     if (color.length <= 8) {
@@ -1054,7 +1097,8 @@ fun LiveArenaScreen(
                                                 },
                                                 onPlayerColorDetected = { color ->
                                                     viewModel.onWebViewPlayerColor(color)
-                                                }
+                                                },
+                                                onPress = { square, fen -> viewModel.onWebViewBoardPress(square, fen) }
                                             ),
                                             "AcasCommLink"
                                         )
@@ -1659,7 +1703,6 @@ fun LiveArenaScreen(
                         live.evaluation?.maiaWinProbWhite
                     } else null
                     val drawerEval = live.barEvaluation?.takeIf { it.fen == live.detectedFen }
-                        ?: live.evaluation?.takeIf { it.fen == live.detectedFen && it.depth > 0 && !it.isMaiaPrimary }
                     val isFreshDrawerEval = if (drawerUseMaiaBar) drawerMaiaWin != null else drawerEval != null
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         HorizontalEvalBar(

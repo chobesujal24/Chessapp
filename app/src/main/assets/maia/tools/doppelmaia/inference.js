@@ -257,7 +257,7 @@ async function predict(item, request, id, elo, opponentElo, fen, history, fusion
         if (!entry || !Number.isFinite(entry[1])) throw new Error('Maia did not produce a legal prediction.');
         const topMoves = isLegacy(id)
             ? (Array.isArray(result.moves) && result.moves.length
-                ? result.moves.slice(0, 8)
+                ? result.moves.slice(0, 256)
                     .filter(item => item && typeof item.move === 'string' && Number.isFinite(item.confidence))
                     .map(item => ({ move: item.move, confidence: Math.min(1, Math.max(0, item.confidence)) }))
                 : [{ move: entry[0], confidence: Math.min(1, Math.max(0, entry[1])) }])
