@@ -130,6 +130,7 @@ import com.example.live.AcasWebBridgeScripts
 import com.example.live.LiveChessSite
 import com.example.live.LiveOriginPolicy
 import com.example.service.FloatingHudService
+import com.example.ui.components.FloatingDockReservedHeight
 import com.example.ui.components.GlassCard
 import com.example.ui.components.NeumorphicButton
 import com.example.ui.components.NeumorphicIconButton
@@ -1757,6 +1758,11 @@ fun LiveArenaScreen(
                     }
                 }
             }
+        }
+        // Keep the tactical HUD drawer clear of the floating dock — same
+        // reservation contract as the other screens (FloatingDockReservedHeight).
+        if (!isFullscreen && !isLiveMatchActive) {
+            Spacer(Modifier.height(FloatingDockReservedHeight))
         }
     }
 }
