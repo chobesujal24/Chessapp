@@ -366,8 +366,7 @@ private fun ThemesAndCustomizationModule(viewModel: AcasMainViewModel) {
             Column {
                 Text("Board Themes", style = MaterialTheme.typography.titleMedium, color = theme.textPrimary)
                 Text(
-                    "${AcasBoardThemes.size} finishes · " +
-                        "${AcasBoardThemes.count { it.surfaceStyle != BoardSurfaceStyle.FLAT }} real material textures",
+                    "${AcasBoardThemes.size} finishes · flat and textured styles",
                     style = MaterialTheme.typography.bodySmall,
                     color = theme.textSecondary
                 )
@@ -381,9 +380,7 @@ private fun ThemesAndCustomizationModule(viewModel: AcasMainViewModel) {
             PieceVisualStyle.fromId(settings.selectedPieceStyleId)
         }
 
-        // Target gallery layout: an exact five-column grid of textured swatches beside a
-        // large live preview on wide screens; the preview stacks above the gallery when
-        // the viewport is too narrow to hold both side by side.
+        // Keep a compact preview on phones and usable swatches at every width.
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             if (maxWidth >= 560.dp) {
                 Row(
@@ -407,14 +404,15 @@ private fun ThemesAndCustomizationModule(viewModel: AcasMainViewModel) {
             } else {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     BoardThemePreviewCard(
                         boardTheme = activeBoard,
                         pieceStyle = activePieceStyle,
                         spriteCache = viewModel.pieceSpriteCache,
                         onlineSpritesEnabled = settings.engineBoardTweaks.enableOnlineSprites,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.widthIn(max = 240.dp).fillMaxWidth()
                     )
                     BoardThemeGallery(
                         selectedId = settings.selectedBoardThemeId,
@@ -741,19 +739,17 @@ private fun AppThemeSwatchCard(
     }
 }
 
-/** Exact five-column gallery of textured board swatches (target layout). */
+/** Adaptive gallery with readable names and radio-button selection semantics. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun BoardThemeGallery(
+internal fun BoardThemeGallery(
     selectedId: String,
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val gap = 8.dp
-        val columns = 5
-        // Fixed cell width keeps every swatch on one line — exactly five per row at any
-        // container width, so the gallery never reflows into ragged rows.
+        val columns = boardThemeGalleryColumns(maxWidth.value)
         val cellWidth = (maxWidth - gap * (columns - 1)) / columns
         FlowRow(
             modifier = Modifier
@@ -762,8 +758,7 @@ private fun BoardThemeGallery(
             horizontalArrangement = Arrangement.spacedBy(gap),
             verticalArrangement = Arrangement.spacedBy(gap)
         ) {
-            // Category grouping for the 44 finishes: a full-width header line before each
-            // category's swatches (the grid stays label-less per the target design).
+            // Category headers span the row; each swatch shows its name.
             AcasBoardThemes.groupBy { it.category }.forEach { (category, themes) ->
                 Text(
                     text = category,
@@ -935,82 +930,94 @@ private fun BoardThemeSwatchCard(
     val activeTheme = LocalAcasTheme.current
     val shape = RoundedCornerShape(12.dp)
     val texBrush = rememberBoardTextureBrush(boardTheme.surfaceStyle)
-    Box(
+    Column(
         modifier = Modifier
             .width(width)
-            .aspectRatio(1f)
-            .clip(shape)
-            .background(if (selected) activeTheme.accentPrimary.copy(alpha = 0.16f) else activeTheme.neuWellFill)
-            .border(
-                width = if (selected) 2.dp else 0.8.dp,
-                color = if (selected) activeTheme.accentBright else activeTheme.outline,
-                shape = shape
-            )
             .selectable(selected = selected, onClick = onClick, role = Role.RadioButton)
             .semantics { contentDescription = boardTheme.displayName }
-            .padding(4.dp)
-            .testTag("board_theme_swatch_${boardTheme.id}")
+            .testTag("board_theme_swatch_${boardTheme.id}"),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        // Label-less textured mini board: the swatch carries the material, and the full
-        // name/category live in the preview header, so names are never truncated.
-        Canvas(
-            Modifier
-                .fillMaxSize()
-                .clip(RoundedCornerShape(8.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .clip(shape)
+                .background(if (selected) activeTheme.accentPrimary.copy(alpha = 0.16f) else activeTheme.neuWellFill)
+                .border(
+                    width = if (selected) 2.dp else 0.8.dp,
+                    color = if (selected) activeTheme.accentBright else activeTheme.outline,
+                    shape = shape
+                )
+                .padding(4.dp)
         ) {
-            if (texBrush != null) {
-                drawRect(brush = texBrush, topLeft = Offset.Zero, size = size)
-            }
-            val half = size.minDimension / 2f
-            for (row in 0 until 2) {
-                for (col in 0 until 2) {
-                    val isLight = (row + col) % 2 == 0
-                    val color = if (isLight) boardTheme.lightSquare else boardTheme.darkSquare
-                    val topLeft = Offset(col * half, row * half)
-                    drawRect(
-                        color = if (texBrush != null) {
-                            color.copy(
-                                alpha = if (isLight) {
-                                    BoardTextureAtlas.TEXTURE_LIGHT_TINT_ALPHA
-                                } else {
-                                    BoardTextureAtlas.TEXTURE_DARK_TINT_ALPHA
-                                }
-                            )
-                        } else {
-                            color
-                        },
-                        topLeft = topLeft,
-                        size = Size(half, half)
-                    )
-                    if (texBrush == null) {
-                        drawBoardSquareSurface(
-                            style = boardTheme.surfaceStyle,
+            // Preview uses the same texture and tint as the board.
+            Canvas(
+                Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(8.dp))
+            ) {
+                if (texBrush != null) {
+                    drawRect(brush = texBrush, topLeft = Offset.Zero, size = size)
+                }
+                val half = size.minDimension / 2f
+                for (row in 0 until 2) {
+                    for (col in 0 until 2) {
+                        val isLight = (row + col) % 2 == 0
+                        val color = if (isLight) boardTheme.lightSquare else boardTheme.darkSquare
+                        val topLeft = Offset(col * half, row * half)
+                        drawRect(
+                            color = if (texBrush != null) {
+                                color.copy(
+                                    alpha = if (isLight) {
+                                        BoardTextureAtlas.TEXTURE_LIGHT_TINT_ALPHA
+                                    } else {
+                                        BoardTextureAtlas.TEXTURE_DARK_TINT_ALPHA
+                                    }
+                                )
+                            } else {
+                                color
+                            },
                             topLeft = topLeft,
-                            squareSize = half,
-                            isLight = isLight,
-                            finish = boardTheme.finish,
-                            bevelStroke = Stroke(0.6f),
-                            seed = row * 2 + col
+                            size = Size(half, half)
                         )
+                        if (texBrush == null) {
+                            drawBoardSquareSurface(
+                                style = boardTheme.surfaceStyle,
+                                topLeft = topLeft,
+                                squareSize = half,
+                                isLight = isLight,
+                                finish = boardTheme.finish,
+                                bevelStroke = Stroke(0.6f),
+                                seed = row * 2 + col
+                            )
+                        }
                     }
                 }
             }
-        }
-        if (selected) {
-            // Green circular checkmark badge on the selected swatch (target design).
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(4.dp)
-                    .size(18.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFF22C55E))
-                    .border(1.5.dp, Color.White.copy(alpha = 0.9f), CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Filled.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
+            if (selected) {
+                // Green circular checkmark badge on the selected swatch (target design).
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(4.dp)
+                        .size(18.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF22C55E))
+                        .border(1.5.dp, Color.White.copy(alpha = 0.9f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Filled.Check, contentDescription = null, tint = Color.White, modifier = Modifier.size(12.dp))
+                }
             }
         }
+        Text(
+            text = boardTheme.displayName,
+            style = MaterialTheme.typography.labelSmall,
+            color = activeTheme.textPrimary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
