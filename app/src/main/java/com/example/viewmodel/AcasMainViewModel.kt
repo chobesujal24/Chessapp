@@ -1664,6 +1664,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             val s = settings.value
             val observed = ChessBoardEngine.fromFen(fen, ChessVariant.STANDARD)
             val demandSelection = _liveState.value.demandSquare
+            val demandSequence = _liveState.value.demandSequence
             val basePerspective = if (_liveState.value.playerColorWhite ?: orientationWhite) PieceColor.WHITE else PieceColor.BLACK
             val perspective = if (s.reverseSideMode) basePerspective.opposite() else basePerspective
             if (!s.movesOnDemand && !com.example.live.shouldSearchLiveTurn(s.onlyCalculateOwnTurn, observed.sideToMove == perspective)) {
@@ -1748,7 +1749,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 neuralLiveRequestedAnchor = null
                 val rawPrediction = neuralPrediction(pos, evaluation = null, perspective,
                     if (hypothetical) emptyList() else historySnapshot, forceCurrent = true)
-                if (_liveState.value.detectedFen != fen || (s.movesOnDemand && _liveState.value.demandSquare != demandSelection)) return@launch
+                if (_liveState.value.detectedFen != fen || (s.movesOnDemand &&
+                        (_liveState.value.demandSquare != demandSelection || _liveState.value.demandSequence != demandSequence))) return@launch
                 val predicted = if (s.movesOnDemand) rawPrediction?.let { raw ->
                     val matching = raw.topMoves.filter { it.move.uci in demandMoves }
                     if (matching.isEmpty()) null else raw.copy(topMoves = matching)
@@ -1869,7 +1871,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 restrictedMoves = demandMoves
             ).collect { update ->
                 if (_liveAnalysisPaused.value || _liveState.value.detectedFen != fen ||
-                    (s.movesOnDemand && _liveState.value.demandSquare != demandSelection)) return@collect
+                    (s.movesOnDemand && (_liveState.value.demandSquare != demandSelection ||
+                        _liveState.value.demandSequence != demandSequence))) return@collect
                 // Keep overlay identity tied to the observed board while the engine searches
                 // a hypothetical side-to-move; never treat that score as the real-position bar.
                 val blended = if (specialFusionPrediction != null) update.evaluation.withNeuralMerged(

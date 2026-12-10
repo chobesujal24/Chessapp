@@ -35,6 +35,7 @@ class LiveAndBoardPipelineTest(unittest.TestCase):
         self.assertIn('restrictedMoves = demandMoves', vm)
         self.assertIn('allowedMoves = if (s.movesOnDemand) demandMoves.toSet() else null', vm)
         self.assertIn('raw.topMoves.filter { it.move.uci in demandMoves }', vm)
+        self.assertGreaterEqual(vm.count('_liveState.value.demandSequence != demandSequence'), 2)
 
     def test_remote_uci_respects_zero_and_sub_150ms_caps(self):
         coordinator = Path('app/src/main/java/com/example/chess/MultiEngineCoordinator.kt').read_text()
