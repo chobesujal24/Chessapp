@@ -301,19 +301,27 @@ fun LiveArenaScreen(
         isLiveSessionConnected = false
     }
 
-    // Pause/resume WebView cleanly with Activity lifecycle (never pauseTimers globally)
-    DisposableEffect(lifecycleOwner, webViewRef) {
+    // Suspend live searches when the host is backgrounded or this tab leaves composition.
+    // Manual pause is tracked separately so returning never overrides the user's choice.
+    DisposableEffect(lifecycleOwner) {
+        viewModel.setLiveHostActive(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED))
         val observer = LifecycleEventObserver { _, event ->
-            val wv = webViewRef ?: return@LifecycleEventObserver
             when (event) {
-                Lifecycle.Event.ON_PAUSE -> runCatching { wv.onPause() }
-                Lifecycle.Event.ON_RESUME -> runCatching { wv.onResume() }
+                Lifecycle.Event.ON_PAUSE -> {
+                    viewModel.setLiveHostActive(false)
+                    webViewRef?.let { wv -> runCatching { wv.onPause() } }
+                }
+                Lifecycle.Event.ON_RESUME -> {
+                    webViewRef?.let { wv -> runCatching { wv.onResume() } }
+                    viewModel.setLiveHostActive(true)
+                }
                 else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+            viewModel.setLiveHostActive(false)
         }
     }
 

@@ -1651,7 +1651,7 @@ object AcasWebBridgeScripts {
             window.__ACAS_DEBOUNCE__ = setTimeout(() => {
               window.__ACAS_DEBOUNCE__ = null;
               scanBoard();
-            }, 80);
+            }, 16);
           }
 
           function deriveEnPassantSquare(prevG, newG, prevBoardPart, newBoardPart, prevFen) {
@@ -1739,7 +1739,7 @@ object AcasWebBridgeScripts {
             if (boardPart !== lastBoardPart && boardPart !== pendingBoardPart) {
               pendingBoardPart = boardPart;
               clearTimeout(window.__ACAS_SETTLE__);
-              window.__ACAS_SETTLE__ = setTimeout(scanBoard, 100);
+              window.__ACAS_SETTLE__ = setTimeout(scanBoard, 25);
               return;
             }
             pendingBoardPart = '';

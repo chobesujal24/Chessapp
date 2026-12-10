@@ -15,6 +15,14 @@ class LivePauseIntegrationTest(unittest.TestCase):
         self.assertLess(evaluate.index('if (_liveAnalysisPaused.value)'), evaluate.index('liveEvalJob = viewModelScope.launch'))
         self.assertIn('detectedFen = fen', evaluate[:evaluate.index('val prevState')])
 
+    def test_host_and_finished_game_pause_independently_of_manual_choice(self):
+        source = Path('app/src/main/java/com/example/viewmodel/AcasMainViewModel.kt').read_text()
+        screen = Path('app/src/main/java/com/example/ui/LiveArenaScreen.kt').read_text()
+        self.assertIn('shouldPauseLive(liveManuallyPaused, liveHostActive, liveGameFinished)', source)
+        self.assertIn('liveGameFinished = true\n        updateLiveAnalysisPause()', source)
+        self.assertIn('viewModel.setLiveHostActive(false)', screen)
+        self.assertIn('viewModel.setLiveHostActive(true)', screen)
+
     def test_pause_hides_bridge_output_and_has_resume_control(self):
         source = Path('app/src/main/java/com/example/ui/LiveArenaScreen.kt').read_text()
         self.assertIn('live_analysis_pause_toggle', source)

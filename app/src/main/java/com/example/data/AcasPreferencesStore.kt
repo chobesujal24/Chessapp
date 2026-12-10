@@ -291,6 +291,8 @@ data class AcasSettings(
     val onlySuggestPiece: Boolean = false,
     val movesOnDemand: Boolean = false,
     val onlyCalculateOwnTurn: Boolean = false,
+    val liveOnlyTopMoves: Boolean = false,
+    val liveShareEvalBar: Boolean = false,
     val moveDisplayDelayMs: Int = 0,
     val concealTrigger: com.example.chess.ConcealTrigger = com.example.chess.ConcealTrigger.DOUBLE_TAP,
     val ttsAnnouncePremove: Boolean = false,
@@ -473,6 +475,8 @@ class AcasPreferencesStore(private val context: Context) {
         val ONLY_SUGGEST_PIECE = booleanPreferencesKey("only_suggest_piece")
         val MOVES_ON_DEMAND = booleanPreferencesKey("moves_on_demand")
         val ONLY_OWN_TURN = booleanPreferencesKey("only_calculate_own_turn")
+        val LIVE_ONLY_TOP_MOVES = booleanPreferencesKey("live_only_top_moves")
+        val LIVE_SHARE_EVAL_BAR = booleanPreferencesKey("live_share_eval_bar")
         val MOVE_DISPLAY_DELAY = intPreferencesKey("move_display_delay_ms")
         val CONCEAL_TRIGGER = stringPreferencesKey("conceal_trigger")
         val TTS_PREMOVE = booleanPreferencesKey("tts_announce_premove")
@@ -552,6 +556,8 @@ class AcasPreferencesStore(private val context: Context) {
             onlySuggestPiece = p[Keys.ONLY_SUGGEST_PIECE] ?: false,
             movesOnDemand = p[Keys.MOVES_ON_DEMAND] ?: false,
             onlyCalculateOwnTurn = p[Keys.ONLY_OWN_TURN] ?: false,
+            liveOnlyTopMoves = p[Keys.LIVE_ONLY_TOP_MOVES] ?: false,
+            liveShareEvalBar = p[Keys.LIVE_SHARE_EVAL_BAR] ?: false,
             moveDisplayDelayMs = (p[Keys.MOVE_DISPLAY_DELAY] ?: 0).coerceIn(0, 3000),
             concealTrigger = com.example.chess.ConcealTrigger.fromId(p[Keys.CONCEAL_TRIGGER]),
             ttsAnnouncePremove = p[Keys.TTS_PREMOVE] ?: false,
@@ -642,6 +648,23 @@ class AcasPreferencesStore(private val context: Context) {
     suspend fun setOnlySuggestPiece(enabled: Boolean) { context.acasDataStore.edit { it[Keys.ONLY_SUGGEST_PIECE] = enabled } }
     suspend fun setMovesOnDemand(enabled: Boolean) { context.acasDataStore.edit { it[Keys.MOVES_ON_DEMAND] = enabled } }
     suspend fun setOnlyCalculateOwnTurn(enabled: Boolean) { context.acasDataStore.edit { it[Keys.ONLY_OWN_TURN] = enabled } }
+    suspend fun setLiveOnlyTopMoves(enabled: Boolean) { context.acasDataStore.edit { it[Keys.LIVE_ONLY_TOP_MOVES] = enabled } }
+    suspend fun setLiveShareEvalBar(enabled: Boolean) { context.acasDataStore.edit { it[Keys.LIVE_SHARE_EVAL_BAR] = enabled } }
+
+    /** Applies explicitly requested defaults in one transaction; profile edits also affect Studio. */
+    suspend fun applyLowLatencyPreset() {
+        context.acasDataStore.edit { prefs ->
+            val profiles = parseEngineProfiles(prefs[Keys.ENGINE_PROFILES_JSON])
+            prefs[Keys.ENGINE_PROFILES_JSON] = serializeEngineProfiles(profiles.map { com.example.live.lowLatencyNativeProfile(it) })
+            prefs[Keys.MOVE_DISPLAY_DELAY] = 0
+            prefs[Keys.MAX_PV_ARROWS] = 1
+            prefs[Keys.ONLY_OWN_TURN] = true
+            prefs[Keys.SHOW_PREMOVE] = false
+            prefs[Keys.SHOW_OPP_GUESS] = false
+            prefs[Keys.LIVE_ONLY_TOP_MOVES] = false
+            prefs[Keys.LIVE_SHARE_EVAL_BAR] = true
+        }
+    }
     suspend fun setMoveDisplayDelayMs(delayMs: Int) { context.acasDataStore.edit { it[Keys.MOVE_DISPLAY_DELAY] = delayMs.coerceIn(0, 3000) } }
     suspend fun setConcealTrigger(trigger: com.example.chess.ConcealTrigger) { context.acasDataStore.edit { it[Keys.CONCEAL_TRIGGER] = trigger.id } }
     suspend fun setShowHangingPieces(enabled: Boolean) { context.acasDataStore.edit { it[Keys.SHOW_HANGING_PIECES] = enabled } }
@@ -767,6 +790,8 @@ class AcasPreferencesStore(private val context: Context) {
         obj.put("onlySuggestPiece", s.onlySuggestPiece)
         obj.put("movesOnDemand", s.movesOnDemand)
         obj.put("onlyCalculateOwnTurn", s.onlyCalculateOwnTurn)
+        obj.put("liveOnlyTopMoves", s.liveOnlyTopMoves)
+        obj.put("liveShareEvalBar", s.liveShareEvalBar)
         obj.put("moveDisplayDelayMs", s.moveDisplayDelayMs)
         obj.put("concealTrigger", s.concealTrigger.id)
         obj.put("showHangingPieces", s.showHangingPieces)
@@ -836,6 +861,8 @@ class AcasPreferencesStore(private val context: Context) {
                 if (obj.has("onlySuggestPiece")) prefs[Keys.ONLY_SUGGEST_PIECE] = obj.optBoolean("onlySuggestPiece", false)
                 if (obj.has("movesOnDemand")) prefs[Keys.MOVES_ON_DEMAND] = obj.optBoolean("movesOnDemand", false)
                 if (obj.has("onlyCalculateOwnTurn")) prefs[Keys.ONLY_OWN_TURN] = obj.optBoolean("onlyCalculateOwnTurn", false)
+                if (obj.has("liveOnlyTopMoves")) prefs[Keys.LIVE_ONLY_TOP_MOVES] = obj.optBoolean("liveOnlyTopMoves", false)
+                if (obj.has("liveShareEvalBar")) prefs[Keys.LIVE_SHARE_EVAL_BAR] = obj.optBoolean("liveShareEvalBar", false)
                 if (obj.has("moveDisplayDelayMs")) prefs[Keys.MOVE_DISPLAY_DELAY] = obj.optInt("moveDisplayDelayMs", 0).coerceIn(0, 3000)
                 if (obj.has("concealTrigger")) prefs[Keys.CONCEAL_TRIGGER] = com.example.chess.ConcealTrigger.fromId(obj.optString("concealTrigger")).id
                 if (obj.has("showHangingPieces")) prefs[Keys.SHOW_HANGING_PIECES] = obj.optBoolean("showHangingPieces", false)

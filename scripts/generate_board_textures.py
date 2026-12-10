@@ -104,12 +104,10 @@ def wood(n: int = SIZE) -> np.ndarray:
 
 
 def frost(n: int = SIZE) -> np.ndarray:
-    """Tinted, softened ambientCG Snow004 (CC0); see THIRD_PARTY_NOTICES.md."""
-    source = Path(__file__).resolve().parents[1] / "assets/board_snow004_cc0.jpg"
-    image = Image.open(source).convert("L").resize((n, n), Image.Resampling.LANCZOS)
-    luminance = np.asarray(image, dtype=np.float64) / 255.0
-    value = (luminance - luminance.mean()) * 2.0
-    rgb = np.array([0.87, 0.90, 0.93]) + value[..., None]
+    """AI-generated frosted glass, edge-blended for an exactly seamless tile."""
+    source = Path(__file__).resolve().parents[1] / "assets/board_frost_generated.png"
+    image = Image.open(source).convert("RGB").resize((n, n), Image.Resampling.LANCZOS)
+    rgb = np.asarray(image, dtype=np.float64).copy() / 255.0
     # Gradually remove mismatch at the edges before forcing exact lossless seams.
     band = max(1, n // 8)
     for axis in (1, 0):

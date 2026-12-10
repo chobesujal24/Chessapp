@@ -20,12 +20,18 @@ test('board mutation bursts coalesce without starving scans', () => {
   for (let i = 0; i < 20; i++) schedule();
   assert.equal(timers.size, 1, 'repeated mutations must not defer the first scan');
   const [id, timer] = [...timers][0];
-  assert.equal(timer.delay, 80);
+  assert.equal(timer.delay, 16);
   timers.delete(id);
   timer.callback();
   assert.equal(calls, 1);
   schedule();
   assert.equal(timers.size, 1, 'a later burst must schedule another scan');
+});
+
+test('board changes retain a short settling pass for transient animation frames', () => {
+  const kotlin = readFileSync('app/src/main/java/com/example/live/AcasWebBridgeScripts.kt', 'utf8');
+  assert.match(kotlin, /boardPart !== lastBoardPart && boardPart !== pendingBoardPart/);
+  assert.match(kotlin, /window\.__ACAS_SETTLE__ = setTimeout\(scanBoard, 25\)/);
 });
 
 test('losing the board clears the FEN deduplication key so reconnection is reported', () => {
