@@ -543,6 +543,13 @@ private fun ThemesAndCustomizationModule(viewModel: AcasMainViewModel) {
             onValueChange = { viewModel.setArrowThickness(it) }
         )
 
+        NeumorphicButton(onClick = { viewModel.applyLowLatencyPreset() }, modifier = Modifier.fillMaxWidth()) {
+            Text("Apply low-latency preset")
+        }
+        Text(
+            "Sets 0 ms reveal delay, one arrow, own-turn only and native eval-bar sharing; disables premove and opponent guess. Enabled native Stockfish profiles change to 1 thread, 32 MB, depth 8, 50k nodes and 300 ms. Profile changes also affect Studio and may limit Fusion's Stockfish search; Maia and other engines keep their own settings. Edit engine profiles to customize.",
+            style = MaterialTheme.typography.bodySmall, color = theme.textMuted
+        )
         Text("Hint reveal delay", style = MaterialTheme.typography.labelMedium, color = theme.textSecondary)
         Text(
             "The delay starts when a position is detected; analysis runs during the wait. 0 ms adds no display delay, but detection, engine and network time still apply. Engine assistance during online games may violate the site's fair-play rules.",
@@ -566,6 +573,9 @@ private fun ThemesAndCustomizationModule(viewModel: AcasMainViewModel) {
             onValueChange = { viewModel.setMoveDisplayDelayMs((it / 50f).roundToInt() * 50) }
         )
 
+        SettingToggleRow("Share native search with eval bar", "Use the active native engine's evaluation instead of a second Full search when supported; the bar may be less accurate. Fusion, Maia and remote engines retain their normal behavior.", settings.liveShareEvalBar) {
+            viewModel.setLiveShareEvalBar(!settings.liveShareEvalBar)
+        }
         SettingToggleRow("Only final live moves", "Wait for the engine's final result instead of showing progressive updates; book and Maia behavior can differ.", settings.liveOnlyTopMoves) {
             viewModel.setLiveOnlyTopMoves(!settings.liveOnlyTopMoves)
         }

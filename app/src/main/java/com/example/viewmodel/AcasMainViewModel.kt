@@ -1719,7 +1719,9 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
 
             val useMaiaPrimary = isMaiaPrimaryFor(ChessVariant.STANDARD, s)
             val useMaiaBar = usesMaiaEvalBarFor(ChessVariant.STANDARD, s)
-            val liveBarSharesMain = NativeStockfishClient.mainSearchProvidesFullBar(
+            val liveSharesNativeBar = com.example.live.mayShareNativeBar(s.liveShareEvalBar, s.engineProfiles,
+                useMaiaPrimary, useMaiaBar, isMaiaFusionFor(ChessVariant.STANDARD, s))
+            val liveBarSharesMain = liveSharesNativeBar || NativeStockfishClient.mainSearchProvidesFullBar(
                 s.engineProfiles, ChessVariant.STANDARD, useMaiaPrimary, useMaiaBar, isMaiaFusionFor(ChessVariant.STANDARD, s)
             )
             if (liveBarSharesMain) shareLiveBarWithMainSearch(fen) else evaluateLiveBar(pos, historySnapshot)
@@ -1850,7 +1852,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                         evaluation = if (com.example.live.shouldPublishLiveEngineUpdate(s.liveOnlyTopMoves, update.isFinal))
                             eval.withCachedNeuralArrow(pos, perspective, sampleFusion = update.isFinal) else null,
                         isEvaluating = !update.isFinal,
-                        barEvaluation = if (liveBarSharesMain && NativeStockfishClient.isFullBarSnapshot(eval)) eval else it.barEvaluation
+                        barEvaluation = if (liveBarSharesMain && (NativeStockfishClient.isFullBarSnapshot(eval) ||
+                                (liveSharesNativeBar && eval.depth > 0))) eval else it.barEvaluation
                     )
                 }
                 if (update.isFinal) {
@@ -1876,7 +1879,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 }
             }
 
-            if (liveBarSharesMain && finalEval?.let { NativeStockfishClient.isFullBarSnapshot(it) } != true &&
+            if (liveBarSharesMain && !liveSharesNativeBar && finalEval?.let { NativeStockfishClient.isFullBarSnapshot(it) } != true &&
                 _liveState.value.detectedFen == fen
             ) {
                 // The shared search ended without a Stockfish 19 Full result: settle the bar independently.
@@ -1926,7 +1929,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 liveBarJob?.join()
                 if (_liveState.value.detectedFen != fen) return@launch
                 _liveState.value.barEvaluation?.takeIf { it.fen == fen }
-                    ?: engineCoordinator.evaluatePosition(pos = pos, profiles = listOf(barProfileFor(conserveMemory = true)),
+                    ?: if (liveSharesNativeBar) eval else engineCoordinator.evaluatePosition(
+                        pos = pos, profiles = listOf(barProfileFor(conserveMemory = true)),
                         bookHitUci = bookHit, perspective = perspective, positionHistory = historySnapshot)
             }
             if (_liveState.value.detectedFen != fen) return@launch
@@ -4286,6 +4290,33 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
 
     fun setMoveDisplayDelayMs(delayMs: Int) {
         viewModelScope.launch { prefsStore.setMoveDisplayDelayMs(delayMs) }
+    }
+
+    fun applyLowLatencyPreset() {
+        viewModelScope.launch {
+            prefsStore.applyLowLatencyPreset()
+            kotlinx.coroutines.withTimeoutOrNull(1_000) {
+                settings.first { it.moveDisplayDelayMs == 0 && it.onlyCalculateOwnTurn &&
+                    !it.showPremoveArrow && !it.showOpponentMoveGuess && !it.liveOnlyTopMoves && it.liveShareEvalBar }
+            }
+            val live = _liveState.value
+            if (live.boardDetected && live.detectedFen.isNotBlank() && !_liveAnalysisPaused.value) {
+                _liveState.update { it.copy(evaluation = null) }
+                evaluateLiveFen(live.detectedFen, live.orientationWhite, live.detectedHost, speakAlert = false)
+            }
+        }
+    }
+
+    fun setLiveShareEvalBar(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsStore.setLiveShareEvalBar(enabled)
+            val applied = kotlinx.coroutines.withTimeoutOrNull(1_000) { settings.first { it.liveShareEvalBar == enabled } }
+                ?: return@launch
+            val live = _liveState.value
+            if (applied.liveShareEvalBar == enabled && live.boardDetected && live.detectedFen.isNotBlank() && !_liveAnalysisPaused.value) {
+                evaluateLiveFen(live.detectedFen, live.orientationWhite, live.detectedHost, speakAlert = false)
+            }
+        }
     }
 
     fun setLiveOnlyTopMoves(enabled: Boolean) {
