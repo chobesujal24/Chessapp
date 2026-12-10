@@ -69,6 +69,7 @@ import com.example.chess.EngineProfile
 import com.example.chess.EvalBarSource
 import com.example.chess.NeuralMaiaRole
 import com.example.chess.UciWsWireFormat
+import com.example.coach.ModelAssetManager
 import com.example.coach.ModelCategory
 import com.example.maia.MaiaAvailability
 import com.example.maia.NeuralMaia
@@ -468,11 +469,15 @@ fun EnginesModelsScreen(
                                     color = cs.onSurfaceVariant
                                 )
                             }
-                            NeumorphicPill(
-                                label = if (isActive) "Selected" else "Select file",
-                                selected = isActive,
-                                onClick = { viewModel.selectActiveLocalLlm(item.localPath, item.displayName) }
-                            )
+                            if (ModelAssetManager.isSupportedLocalLlm(item.fileName)) {
+                                NeumorphicPill(
+                                    label = if (isActive) "Selected" else "Select file",
+                                    selected = isActive,
+                                    onClick = { viewModel.selectActiveLocalLlm(item.localPath, item.displayName) }
+                                )
+                            } else {
+                                Text("Unsupported", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                            }
                             NeumorphicIconButton(
                                 icon = Icons.Filled.Delete,
                                 contentDescription = "Delete Custom LLM",

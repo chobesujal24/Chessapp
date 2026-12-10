@@ -98,8 +98,8 @@ private val OPENAI_API_PRESETS = listOf(
 )
 
 /**
- * Universal "Import Any LLM" Material 3 Expressive bottom sheet supporting:
- * 1. Local file import (any format: .gguf, .litertlm, .task, .bin, .onnx, .tflite, .pte, etc.)
+ * Model and API connection sheet supporting:
+ * 1. Local GGUF file import
  * 2. Direct HuggingFace / HTTP(S) model weight URL download
  * 3. Any OpenAI-compatible external or local API server (Ollama, LM Studio, OpenRouter, DeepSeek, Groq, vLLM)
  */
@@ -162,7 +162,7 @@ fun ImportCustomLlmSheet(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Import Any LLM",
+                        text = "Import Model or API",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = cs.onSurface
@@ -224,7 +224,7 @@ fun ImportCustomLlmSheet(
                                 color = cs.onSurface
                             )
                             Text(
-                                text = "Supported GGUF models can run on 64-bit devices. Other file formats are stored but cannot run locally.",
+                                text = "Supported GGUF models can run on 64-bit devices.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = cs.onSurfaceVariant
                             )

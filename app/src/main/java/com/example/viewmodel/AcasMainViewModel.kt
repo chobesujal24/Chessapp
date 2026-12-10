@@ -3824,9 +3824,13 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun selectActiveLocalLlm(localPath: String, displayName: String) {
+        if (!ModelAssetManager.isSupportedLocalLlm(localPath)) {
+            _statusBanner.value = "Only GGUF models can run locally."
+            return
+        }
         viewModelScope.launch {
             prefsStore.setLfm3ModelPath(localPath)
-            _statusBanner.value = if (localPath.endsWith(".gguf", true)) "Selected $displayName. Choose on-device GGUF in settings." else "Selected $displayName. Only GGUF runs locally."
+            _statusBanner.value = "Selected $displayName. Choose on-device GGUF in settings."
         }
     }
 

@@ -26,9 +26,8 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 enum class ModelCategory(val folderName: String, val label: String) {
-    LLM_LITERT("llm", "LiteRT-LM (.litertlm)"),
     LLM_GGUF("llm", "llama.cpp (.gguf)"),
-    LLM_CUSTOM("llm", "Any Local LLM (.gguf/.task/.bin/.onnx)"),
+    LLM_CUSTOM("llm", "Local GGUF (.gguf)"),
     TTS_SHERPA("tts", "Sherpa voice pack (.tar.bz2)")
 }
 
@@ -78,16 +77,6 @@ class ModelAssetManager(
         .build()
 
     val catalog: List<ManagedModelSpec> = listOf(
-        ManagedModelSpec(
-            id = "lfm3_litertlm",
-            title = "LiquidAI LFM3-1.7B (LiteRT-LM)",
-            subtitle = "Model file only; this app does not run LiteRT-LM",
-            category = ModelCategory.LLM_LITERT,
-            fileName = "LFM3-1.7B-Q4.litertlm",
-            downloadUrl = "https://huggingface.co/LiquidAI/LFM3-1.7B/resolve/main/LFM3-1.7B-Q4.litertlm",
-            approxSizeMb = 1020,
-            license = "LFM Open License v1.0"
-        ),
         ManagedModelSpec(
             id = "lfm3_gguf_q4km",
             title = "LiquidAI LFM3-1.7B (GGUF Q4_K_M)",
@@ -238,8 +227,7 @@ class ModelAssetManager(
                         check(actual.equals(expected, ignoreCase = true)) { "Model checksum mismatch" }
                     }
                     currentCoroutineContext().ensureActive()
-                    if (outFile.exists()) check(outFile.delete()) { "Could not replace model" }
-                    check(partFile.renameTo(outFile)) { "Could not save model" }
+                    replaceDownloadedModel(partFile, outFile)
                     updateState(modelId) {
                         it.copy(
                             isDownloading = false,
@@ -300,13 +288,18 @@ class ModelAssetManager(
                 defaultExt = "",
                 fallbackBase = "imported_llm_${System.currentTimeMillis()}"
             )
+            require(targetCategory == ModelCategory.TTS_SHERPA || isSupportedLocalLlm(cleanName)) {
+                "Only GGUF files can run as local language models."
+            }
             val dir = File(context.filesDir, "models/${targetCategory.folderName}")
             dir.mkdirs()
             val dest = resolveContainedFile(dir, cleanName)
             val maxBytes = if (targetCategory == ModelCategory.TTS_SHERPA) MAX_VOICE_ARCHIVE_BYTES else MAX_MODEL_DOWNLOAD_BYTES
+            // Never truncate an existing model if import fails or is cancelled.
+            val partFile = File.createTempFile("model-import-", ".part", dir)
             try {
                 context.contentResolver.openInputStream(uri)?.use { input ->
-                    FileOutputStream(dest).use { output ->
+                    FileOutputStream(partFile).use { output ->
                         val buffer = ByteArray(64 * 1024)
                         var copied = 0L
                         while (true) {
@@ -321,13 +314,11 @@ class ModelAssetManager(
                         }
                     }
                 } ?: throw IllegalStateException("Unable to open selected file")
-            } catch (t: Throwable) {
-                dest.delete()
-                throw t
-            }
-            if (dest.length() == 0L) {
-                dest.delete()
-                throw IllegalStateException("Selected file is empty")
+                if (partFile.length() == 0L) throw IllegalStateException("Selected file is empty")
+                currentCoroutineContext().ensureActive()
+                replaceDownloadedModel(partFile, dest)
+            } finally {
+                partFile.delete()
             }
             refreshInstalledStates()
             Result.success(dest.absolutePath)
@@ -362,6 +353,13 @@ class ModelAssetManager(
             fallbackBase = "custom_llm_${System.currentTimeMillis()}"
         )
 
+        if (!isSupportedLocalLlm(finalFileName)) {
+            _customDownloadState.value = ModelDownloadState(
+                modelId = CUSTOM_URL_JOB_KEY,
+                errorMessage = "Only GGUF files can run as local language models."
+            )
+            return null
+        }
         val job = scope.launch(Dispatchers.IO) {
             val dir = File(context.filesDir, "models/llm").apply { mkdirs() }
             val outFile = resolveContainedFile(dir, finalFileName)
@@ -423,8 +421,7 @@ class ModelAssetManager(
                     }
 
                     currentCoroutineContext().ensureActive()
-                    if (outFile.exists()) check(outFile.delete()) { "Could not replace model" }
-                    check(partFile.renameTo(outFile)) { "Could not save model" }
+                    replaceDownloadedModel(partFile, outFile)
                     _customDownloadState.value = null
                     refreshInstalledStates()
                     onCompleted(outFile.absolutePath)
@@ -472,7 +469,7 @@ class ModelAssetManager(
             val preferred = File(preferredPath)
             return if (valid(preferred)) preferred.absolutePath else null
         }
-        val gguf = targetFileFor(catalog[1])
+        val gguf = targetFileFor(catalog.first { it.id == "lfm3_gguf_q4km" })
         if (valid(gguf)) return gguf.absolutePath
         return File(context.filesDir, "models/llm").listFiles()
             ?.filter { valid(it) }
@@ -501,7 +498,6 @@ class ModelAssetManager(
     private fun formatBadgeForFile(fileName: String): String {
         return when (fileName.substringAfterLast('.', "").lowercase()) {
             "gguf" -> "GGUF"
-            "litertlm" -> "LiteRT"
             "task" -> "MediaPipe"
             "onnx" -> "ONNX"
             "tflite" -> "TFLite"
@@ -517,6 +513,14 @@ class ModelAssetManager(
     }
 
     companion object {
+        /** Android's same-directory rename atomically replaces the old file on success. */
+        internal fun replaceDownloadedModel(partFile: File, destination: File) {
+            check(partFile.renameTo(destination)) { "Could not save model" }
+        }
+
+        internal fun isSupportedLocalLlm(fileName: String): Boolean =
+            fileName.substringAfterLast('.', "").equals("gguf", ignoreCase = true)
+
         private const val CUSTOM_URL_JOB_KEY = "__custom_llm_url__"
         private const val MAX_MODEL_DOWNLOAD_BYTES = 12L * 1024 * 1024 * 1024 // 12 GB
         private const val MAX_VOICE_ARCHIVE_BYTES = 2L * 1024 * 1024 * 1024 // 2 GB
