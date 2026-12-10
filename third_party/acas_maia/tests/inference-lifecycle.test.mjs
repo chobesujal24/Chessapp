@@ -28,6 +28,7 @@ class FakeWorker {
         this.messages = [];
         workers.push(this);
     }
+    addEventListener() { /* worker-tree's child-worker listener */ }
     postMessage(msg) {
         this.messages.push(msg);
     }
@@ -44,6 +45,7 @@ class FakeWorker {
 
 globalThis.Worker = FakeWorker;
 globalThis.window = globalThis;
+globalThis.document = { baseURI: 'https://appassets.androidplatform.net/maia/tools/doppelmaia/inference.html' };
 globalThis.MaiaAndroid = {
     ready() {},
     status(phase, detail) { statuses.push([phase, detail]); },
