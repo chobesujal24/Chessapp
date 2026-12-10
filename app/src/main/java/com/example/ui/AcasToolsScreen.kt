@@ -14,6 +14,9 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -393,19 +396,19 @@ private fun ThemesAndCustomizationModule(viewModel: AcasMainViewModel) {
                     horizontalArrangement = Arrangement.spacedBy(14.dp),
                     verticalAlignment = Alignment.Top
                 ) {
-                    BoardThemeGallery(
-                        selectedId = settings.selectedBoardThemeId,
-                        customBoardFile = settings.customBoardFile,
-                        onSelect = { if (it == "custom_image" && settings.customBoardFile.isBlank()) pickBoardImage() else viewModel.selectBoardTheme(it) },
-                        modifier = Modifier.weight(1f)
-                    )
                     BoardThemePreviewCard(
                         boardTheme = activeBoard,
                         customBoardFile = settings.customBoardFile,
                         pieceStyle = activePieceStyle,
                         spriteCache = viewModel.pieceSpriteCache,
                         onlineSpritesEnabled = settings.engineBoardTweaks.enableOnlineSprites,
-                        modifier = Modifier.width(240.dp)
+                        modifier = Modifier.width(260.dp)
+                    )
+                    BoardThemeGallery(
+                        selectedId = settings.selectedBoardThemeId,
+                        customBoardFile = settings.customBoardFile,
+                        onSelect = { if (it == "custom_image" && settings.customBoardFile.isBlank()) pickBoardImage() else viewModel.selectBoardTheme(it) },
+                        modifier = Modifier.weight(1f)
                     )
                 }
             } else {
@@ -447,12 +450,12 @@ private fun ThemesAndCustomizationModule(viewModel: AcasMainViewModel) {
             style = MaterialTheme.typography.bodySmall,
             color = theme.textMuted
         )
-        FlowRow(
-            modifier = Modifier.fillMaxWidth(),
+        LazyRow(
+            modifier = Modifier.fillMaxWidth().testTag("piece_style_carousel"),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            contentPadding = PaddingValues(horizontal = 2.dp)
         ) {
-            PieceVisualStyle.entries.forEach { ps ->
+            items(PieceVisualStyle.entries.toList(), key = { it.id }) { ps ->
                 PieceStyleSwatchCard(
                     pieceStyle = ps,
                     boardTheme = activeBoard,
@@ -466,7 +469,7 @@ private fun ThemesAndCustomizationModule(viewModel: AcasMainViewModel) {
 
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null, tint = theme.secondary, modifier = Modifier.size(16.dp))
-            Text("Move Sound Effects (original synthesized packs)", style = MaterialTheme.typography.labelMedium, color = theme.textSecondary)
+            Text("Move Sound Effects", style = MaterialTheme.typography.labelMedium, color = theme.textSecondary)
         }
         Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             SoundPackPreset.entries.forEach { sp ->
@@ -820,6 +823,14 @@ internal fun BoardThemeGallery(
 ) {
     var category by rememberSaveable { mutableStateOf("All") }
     val categories = remember { listOf("All") + AcasBoardThemes.map { it.category }.distinct() }
+    val filtered = remember(category) { AcasBoardThemes.filter { category == "All" || it.category == category } }
+    val listState = rememberLazyListState()
+    // Keep the active theme in view: centre the carousel on it whenever the
+    // selection or the category filter changes.
+    LaunchedEffect(selectedId, category) {
+        val idx = filtered.indexOfFirst { it.id == selectedId }
+        if (idx >= 0) listState.animateScrollToItem(idx)
+    }
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup(),
@@ -829,25 +840,23 @@ internal fun BoardThemeGallery(
                 NeumorphicPill(label = item, selected = category == item, accent = LocalAcasTheme.current.accentBright,
                     onClick = { category = item })
             }
+            NeumorphicPill(label = "Surprise me", selected = false, accent = LocalAcasTheme.current.accentBright,
+                onClick = { onSelect(AcasBoardThemes.filter { category == "All" || it.category == category }.random().id) })
         }
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val gap = 8.dp
-            val columns = boardThemeGalleryColumns(maxWidth.value)
-            val cellWidth = (maxWidth - gap * (columns - 1)) / columns
-            FlowRow(
-                modifier = Modifier.fillMaxWidth().selectableGroup(),
-                horizontalArrangement = Arrangement.spacedBy(gap),
-                verticalArrangement = Arrangement.spacedBy(gap)
-            ) {
-                AcasBoardThemes.filter { category == "All" || it.category == category }.forEach { bt ->
-                    BoardThemeSwatchCard(
-                        boardTheme = bt,
-                        customBoardFile = customBoardFile,
-                        selected = selectedId == bt.id,
-                        onClick = { onSelect(bt.id) },
-                        width = cellWidth
-                    )
-                }
+        LazyRow(
+            modifier = Modifier.fillMaxWidth().selectableGroup(),
+            state = listState,
+            contentPadding = PaddingValues(horizontal = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(filtered, key = { it.id }) { bt ->
+                BoardThemeSwatchCard(
+                    boardTheme = bt,
+                    customBoardFile = customBoardFile,
+                    selected = selectedId == bt.id,
+                    onClick = { onSelect(bt.id) },
+                    width = 104.dp
+                )
             }
         }
     }
@@ -1038,12 +1047,12 @@ private fun BoardThemeSwatchCard(
                 } else if (texBrush != null) {
                     drawRect(brush = texBrush, topLeft = Offset.Zero, size = size)
                 }
-                val half = size.minDimension / 2f
-                for (row in 0 until 2) {
-                    for (col in 0 until 2) {
+                val cell = size.minDimension / 8f
+                for (row in 0 until 8) {
+                    for (col in 0 until 8) {
                         val isLight = (row + col) % 2 == 0
                         val color = if (isLight) boardTheme.lightSquare else boardTheme.darkSquare
-                        val topLeft = Offset(col * half, row * half)
+                        val topLeft = Offset(col * cell, row * cell)
                         if (fullBoardImage == null) drawRect(
                             color = if (texBrush != null) {
                                 color.copy(
@@ -1057,17 +1066,17 @@ private fun BoardThemeSwatchCard(
                                 color
                             },
                             topLeft = topLeft,
-                            size = Size(half, half)
+                            size = Size(cell, cell)
                         )
                         if (fullBoardImage == null && texBrush == null) {
                             drawBoardSquareSurface(
                                 style = boardTheme.surfaceStyle,
                                 topLeft = topLeft,
-                                squareSize = half,
+                                squareSize = cell,
                                 isLight = isLight,
                                 finish = boardTheme.finish,
-                                bevelStroke = Stroke(0.6f),
-                                seed = row * 2 + col
+                                bevelStroke = Stroke(0.4f),
+                                seed = row * 8 + col
                             )
                         }
                     }
