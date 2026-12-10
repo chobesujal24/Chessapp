@@ -1716,7 +1716,6 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             // launch Maia immediately in parallel instead of waiting for Stockfish's first PV line.
             val useLiveFusion = isMaiaFusionFor(ChessVariant.STANDARD, s)
             if (useLiveFusion && !neuralMaia.selected()) onNeuralMaiaUnavailable("Fusion α requires a selected Maia 3 model.")
-            val fusionLiveStartedNanos = System.nanoTime()
             if (neuralMaia.selected() && (useLiveFusion || neuralMaia.predictsCurrentPosition() || pos.sideToMove != perspective)) {
                 neuralLivePredictionFen = fen
                 neuralLiveRequestedAnchor = null
@@ -1791,9 +1790,9 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                     finalEval = eval
                     if (useLiveFusion) {
                         val pending = neuralLiveJob
-                        val moveTime = FusionBlender.fusionMoveTime(FusionBlender.fusionBaseProfile(liveProfiles))
-                        val wait = FusionBlender.maiaWaitAfterSearch(s.fusionAlpha.maiaWaitMs, moveTime,
-                            (System.nanoTime() - fusionLiveStartedNanos) / 1_000_000)
+                        // This is an untimed analysis request. The Stockfish profile's
+                        // movetime is its internal search budget, not a Fusion go deadline.
+                        val wait = FusionBlender.maiaWaitForAnalysis(s.fusionAlpha.maiaWaitMs)
                         if (pending?.isActive == true) {
                             if (wait == 0L) {
                                 pending.cancel()
@@ -3041,7 +3040,6 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 )
             } else null
 
-            val fusionStudioStartedNanos = System.nanoTime()
             // In companion overlay or Fusion mode, launch Maia immediately alongside Stockfish when
             // predicting the current board (Fusion, explicit current mode, or opponent's turn).
             if (pos.variant == ChessVariant.STANDARD && neuralMaia.selected() &&
@@ -3097,9 +3095,9 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                     finalEval = update.evaluation
                     if (useStudioFusion) {
                         val pending = neuralStudioJob
-                        val moveTime = FusionBlender.fusionMoveTime(FusionBlender.fusionBaseProfile(profiles))
-                        val wait = FusionBlender.maiaWaitAfterSearch(s.fusionAlpha.maiaWaitMs, moveTime,
-                            (System.nanoTime() - fusionStudioStartedNanos) / 1_000_000)
+                        // Studio analysis is untimed even when the internal Stockfish
+                        // profile uses movetime to bound its own search.
+                        val wait = FusionBlender.maiaWaitForAnalysis(s.fusionAlpha.maiaWaitMs)
                         if (pending?.isActive == true) {
                             if (wait == 0L) {
                                 pending.cancel()

@@ -310,6 +310,9 @@ object FusionBlender {
         return if (moveTimeMs == null) wait else minOf(wait, (moveTimeMs.toLong() - elapsedMs.coerceAtLeast(0)).coerceAtLeast(0))
     }
 
+    /** App analysis has no outer UCI go deadline; the internal SF budget is not one. */
+    fun maiaWaitForAnalysis(maiaWaitMs: Int): Long = maiaWaitAfterSearch(maiaWaitMs, null, 0)
+
     /** Preserve Stockfish's objective evaluation, but never expose its raw PV as a Fusion move. */
     fun holdFusionObjective(evaluation: EngineEvaluation): EngineEvaluation =
         evaluation.copy(
@@ -338,7 +341,7 @@ object FusionBlender {
         return holdFusionObjective(evaluation).copy(fusionObjectiveLines = emptyList())
     }
 
-    /** The same search profile and movetime must be used for both WASM and Maia wait. */
+    /** Select the internal Stockfish search profile, independent of the outer request deadline. */
     fun fusionBaseProfile(profiles: List<EngineProfile>): EngineProfile =
         profiles.firstOrNull { it.enabled && it.kind == EngineKind.NATIVE_STOCKFISH_UCI }
             ?: EngineProfile(id = "fusion_wasm", name = FUSION_ALPHA_LABEL,

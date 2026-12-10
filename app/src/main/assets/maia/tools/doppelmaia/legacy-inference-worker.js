@@ -2,6 +2,8 @@ import { getPersonalModel } from '../../app/assets/engines/Maia3/personal-models
 import { unpackWeights, readPolicy } from './weights.js';
 import { encodePlanes, sampleIndices } from './encoding.js';
 import { Chess } from '../../app/assets/engines/libraries/chessjs/chess.js';
+import { installWorkerProxy } from '../../app/assets/engines/lc0/worker-tree.js';
+installWorkerProxy();
 let session, ort;
 async function convert(bytes) {
     const converter = new Worker(new URL('../../app/assets/engines/lc0/converter-worker.js', import.meta.url), {type:'module'});

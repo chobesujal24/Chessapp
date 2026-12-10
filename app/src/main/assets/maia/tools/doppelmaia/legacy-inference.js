@@ -1,7 +1,11 @@
 // Original Maia is converted by the vendored Lc0 WASM and run as a single-node policy.
+import { createWorkerTree } from '../../app/assets/engines/lc0/worker-tree.js';
+
 export class LegacyMaia {
     constructor(id) {
-        this.worker = new Worker(new URL('./legacy-inference-worker.js', import.meta.url), {type:'module'});
+        // Own the converter and its pthread workers on the page instead of relying
+        // on deeply nested native workers, which fail on some Android WebViews.
+        this.worker = createWorkerTree(new URL('./legacy-inference-worker.js', import.meta.url), {type:'module'});
         this.pending = new Map(); this.next = 0; this.ready = false;
         this.initialization = new Promise((resolve, reject) => { this.resolveInit=resolve; this.rejectInit=reject; });
         this.initialization.catch(() => {});
