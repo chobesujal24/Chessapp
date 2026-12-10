@@ -33,7 +33,10 @@ class FusionAlphaBlendTest {
         assertEquals(0L, FusionBlender.maiaWaitAfterSearch(10000, null, 1, clockLimited = true))
         val fallback = FusionBlender.fusionBaseProfile(emptyList())
         assertEquals(450, FusionBlender.fusionMoveTime(fallback) ?: -1)
-        assertEquals(0L, FusionBlender.maiaWaitAfterSearch(10000, FusionBlender.fusionMoveTime(fallback), 500))
+        // A 450 ms internal SF budget must not erase the outer untimed analysis wait.
+        assertEquals(10000L, FusionBlender.maiaWaitForAnalysis(10000))
+        assertEquals(1000L, FusionBlender.maiaWaitForAnalysis(1))
+        assertEquals(30000L, FusionBlender.maiaWaitForAnalysis(99999))
         assertNull(FusionBlender.fusionMoveTime(fallback.copy(searchNodes = 1000, moveTimeMs = 0)))
     }
 

@@ -11,7 +11,7 @@ function transfers(data, result = new Set(), seen = new Set()) {
 
 function ownedUrl(url, base) {
     const result = new URL(url, base);
-    if(/\/(?:worker|converter-worker)\.js$/.test(result.pathname))
+    if(/\/(?:worker|converter-worker|legacy-inference-worker)\.js$/.test(result.pathname))
         result.searchParams.set('workerTree', '1');
     return result;
 }
