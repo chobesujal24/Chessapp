@@ -18,6 +18,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -64,5 +65,23 @@ class BoardThemeGalleryTest {
         compose.onNodeWithContentDescription(first.displayName).assertExists()
         compose.onNodeWithTag("board_theme_swatch_${second.id}").performScrollTo().assertIsNotSelected().performClick()
         compose.onNodeWithTag("board_theme_swatch_${second.id}").assertIsSelected()
+    }
+
+    @Test fun categoryFilterDoesNotChangeSelectedTheme() {
+        val first = AcasBoardThemes.first()
+        val stone = AcasBoardThemes.first { it.category == "Stone" }
+        var selected by mutableStateOf(first.id)
+        compose.setContent {
+            AcasMobileTheme(appThemeId = "deep_tide") {
+                Column(Modifier.width(300.dp).verticalScroll(rememberScrollState())) {
+                    BoardThemeGallery(selectedId = selected, onSelect = { selected = it })
+                }
+            }
+        }
+        compose.onNodeWithText("Stone").performScrollTo().performClick()
+        compose.onNodeWithTag("board_theme_swatch_${first.id}").assertDoesNotExist()
+        compose.onNodeWithTag("board_theme_swatch_${stone.id}").assertExists().performClick()
+        compose.onNodeWithText("All").performClick()
+        compose.onNodeWithTag("board_theme_swatch_${stone.id}").performScrollTo().assertIsSelected()
     }
 }

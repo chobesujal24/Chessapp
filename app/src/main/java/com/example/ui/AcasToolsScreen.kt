@@ -543,8 +543,23 @@ private fun ThemesAndCustomizationModule(viewModel: AcasMainViewModel) {
             onValueChange = { viewModel.setArrowThickness(it) }
         )
 
+        Text("Hint reveal delay", style = MaterialTheme.typography.labelMedium, color = theme.textSecondary)
+        Text(
+            "The delay starts when a position is detected; analysis runs during the wait. 0 ms adds no display delay, but detection, engine and network time still apply. Engine assistance during online games may violate the site's fair-play rules.",
+            style = MaterialTheme.typography.bodySmall, color = theme.textMuted
+        )
+        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(0, 250, 1000, 3000).forEach { ms ->
+                NeumorphicPill(
+                    label = if (ms == 0) "No added delay" else "$ms ms",
+                    selected = settings.moveDisplayDelayMs == ms,
+                    accent = theme.tertiary,
+                    onClick = { viewModel.setMoveDisplayDelayMs(ms) }
+                )
+            }
+        }
         NeumorphicSliderRow(
-            label = "A.C.A.S Move Display Delay",
+            label = "Custom reveal delay",
             valueText = "${settings.moveDisplayDelayMs} ms",
             value = settings.moveDisplayDelayMs.toFloat().coerceIn(0f, 3000f),
             range = 0f..3000f,
@@ -747,24 +762,35 @@ internal fun BoardThemeGallery(
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    BoxWithConstraints(modifier.fillMaxWidth()) {
-        val gap = 8.dp
-        val columns = boardThemeGalleryColumns(maxWidth.value)
-        val cellWidth = (maxWidth - gap * (columns - 1)) / columns
-        FlowRow(
-            modifier = Modifier
-                .fillMaxWidth()
-                .selectableGroup(),
-            horizontalArrangement = Arrangement.spacedBy(gap),
-            verticalArrangement = Arrangement.spacedBy(gap)
+    var category by rememberSaveable { mutableStateOf("All") }
+    val categories = remember { listOf("All") + AcasBoardThemes.map { it.category }.distinct() }
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            AcasBoardThemes.forEach { bt ->
-                BoardThemeSwatchCard(
-                    boardTheme = bt,
-                    selected = selectedId == bt.id,
-                    onClick = { onSelect(bt.id) },
-                    width = cellWidth
-                )
+            categories.forEach { item ->
+                NeumorphicPill(label = item, selected = category == item, accent = LocalAcasTheme.current.accentBright,
+                    onClick = { category = item })
+            }
+        }
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val gap = 8.dp
+            val columns = boardThemeGalleryColumns(maxWidth.value)
+            val cellWidth = (maxWidth - gap * (columns - 1)) / columns
+            FlowRow(
+                modifier = Modifier.fillMaxWidth().selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(gap),
+                verticalArrangement = Arrangement.spacedBy(gap)
+            ) {
+                AcasBoardThemes.filter { category == "All" || it.category == category }.forEach { bt ->
+                    BoardThemeSwatchCard(
+                        boardTheme = bt,
+                        selected = selectedId == bt.id,
+                        onClick = { onSelect(bt.id) },
+                        width = cellWidth
+                    )
+                }
             }
         }
     }
@@ -998,7 +1024,13 @@ private fun BoardThemeSwatchCard(
                 }
             }
         }
-
+        Text(
+            text = boardTheme.displayName,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (selected) activeTheme.accentBright else activeTheme.textSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 

@@ -104,13 +104,23 @@ def wood(n: int = SIZE) -> np.ndarray:
 
 
 def frost(n: int = SIZE) -> np.ndarray:
-    """Original soft cloudy frost, designed for the Icy Sea board, not copied from a reference."""
-    cloud = fbm(n, 3.0, 6, seed=712, gain=0.65)
-    fine = band_noise(n, 35, 140, seed=713)
-    value = 0.23 * cloud + 0.09 * fine
-    rgb = np.array([0.785, 0.835, 0.860]) + value[..., None] * np.array([1.0, 0.85, 0.72])
+    """Tinted, softened ambientCG Snow004 (CC0); see THIRD_PARTY_NOTICES.md."""
+    source = Path(__file__).resolve().parents[1] / "assets/board_snow004_cc0.jpg"
+    image = Image.open(source).convert("L").resize((n, n), Image.Resampling.LANCZOS)
+    luminance = np.asarray(image, dtype=np.float64) / 255.0
+    value = (luminance - luminance.mean()) * 2.0
+    rgb = np.array([0.87, 0.90, 0.93]) + value[..., None]
+    # Gradually remove mismatch at the edges before forcing exact lossless seams.
+    band = max(1, n // 8)
+    for axis in (1, 0):
+        rgb = np.swapaxes(rgb, 0, axis)
+        delta = rgb[-1].copy() - rgb[0].copy()
+        for i in range(band):
+            correction = delta * (0.5 * (1.0 - i / band))
+            rgb[i] += correction
+            rgb[-1 - i] -= correction
+        rgb = np.swapaxes(rgb, 0, axis)
     rgb = np.clip(rgb, 0, 1)
-    # Exact edge match keeps the lossless shader tile seamless at every scale.
     rgb[-1, :, :] = rgb[0, :, :]
     rgb[:, -1, :] = rgb[:, 0, :]
     return rgb
