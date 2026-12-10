@@ -2,6 +2,7 @@ package com.example.live
 
 import com.example.chess.EngineKind
 import com.example.chess.EngineProfile
+import com.example.chess.EngineEvaluation
 import com.example.chess.ChessPosition
 import com.example.chess.HintFilters
 import com.example.chess.PieceColor
@@ -35,8 +36,22 @@ internal fun liveSearchPosition(observed: ChessPosition, selected: Square?, alwa
 }
 
 /** Whether automatic live search is useful for the currently observed turn. */
-internal fun shouldSearchLiveTurn(onlyOwnTurn: Boolean, isOwnTurn: Boolean): Boolean =
-    !onlyOwnTurn || isOwnTurn
+internal fun shouldSearchLiveTurn(onlyOwnTurn: Boolean, isOwnTurn: Boolean, showPremove: Boolean, showOpponentGuess: Boolean): Boolean =
+    !onlyOwnTurn || isOwnTurn || showPremove || showOpponentGuess
+
+/** Keep just the explicitly enabled off-turn predictions; never display the opponent PV as our move. */
+internal fun offTurnPredictions(evaluation: EngineEvaluation?, showPremove: Boolean, showOpponentGuess: Boolean): EngineEvaluation? {
+    if (evaluation == null || (!showPremove && !showOpponentGuess)) return null
+    return evaluation.copy(
+        pvLines = emptyList(), fusionObjectiveLines = emptyList(),
+        maiaPredictionUci = null, maiaPredictionSan = null, maiaPredictionSpoken = null,
+        opponentReplyUci = if (showOpponentGuess) evaluation.opponentReplyUci else null,
+        opponentReplySan = if (showOpponentGuess) evaluation.opponentReplySan else null,
+        premoveUci = if (showPremove) evaluation.premoveUci else null,
+        premoveSan = if (showPremove) evaluation.premoveSan else null,
+        premoveSpoken = if (showPremove) evaluation.premoveSpoken else null
+    )
+}
 
 /** Automatic suspension must never override a user's manual pause on return. */
 internal fun shouldPauseLive(manual: Boolean, hostActive: Boolean, gameFinished: Boolean): Boolean =

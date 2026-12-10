@@ -31,6 +31,45 @@ import org.junit.Test
 class BoardThemeGalleryTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun pickerImagesIncludingRotatedJpegAreSavedAsPrivateWebp() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val directory = java.io.File(context.filesDir, "test_custom_board_${java.util.UUID.randomUUID()}").apply { mkdirs() }
+        try {
+            @Suppress("DEPRECATION")
+            val formats = listOf(android.graphics.Bitmap.CompressFormat.JPEG, android.graphics.Bitmap.CompressFormat.PNG,
+                android.graphics.Bitmap.CompressFormat.WEBP)
+            for ((index, format) in formats.withIndex()) {
+                val source = java.io.File(context.cacheDir, "board_source_${java.util.UUID.randomUUID()}")
+                val image = android.graphics.Bitmap.createBitmap(12, 8, android.graphics.Bitmap.Config.ARGB_8888)
+                image.eraseColor(android.graphics.Color.BLUE)
+                source.outputStream().use { assertTrue(image.compress(format, 100, it)) }
+                image.recycle()
+                try {
+                    if (index == 0) android.media.ExifInterface(source.path).apply {
+                        setAttribute(android.media.ExifInterface.TAG_ORIENTATION, android.media.ExifInterface.ORIENTATION_ROTATE_90.toString())
+                        saveAttributes()
+                    }
+                    val name = com.example.viewmodel.CustomBoardImageImporter.copyToPrivateWebp(context, android.net.Uri.fromFile(source), directory)
+                    assertTrue(name.matches(Regex("board_[a-zA-Z0-9_-]+\\.webp")))
+                    val saved = java.io.File(directory, name)
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeFile(saved.path, bounds)
+                    assertEquals("image/webp", bounds.outMimeType)
+                    assertEquals(if (index == 0) 8 else 12, bounds.outWidth)
+                    assertEquals(if (index == 0) 12 else 8, bounds.outHeight)
+                } finally { source.delete() }
+            }
+            val invalid = java.io.File(context.cacheDir, "board_invalid_${java.util.UUID.randomUUID()}")
+            invalid.writeText("not an image")
+            try {
+                val before = directory.listFiles()!!.map { it.name }.toSet()
+                assertTrue(runCatching { com.example.viewmodel.CustomBoardImageImporter.copyToPrivateWebp(context, android.net.Uri.fromFile(invalid), directory) }.isFailure)
+                assertEquals(before, directory.listFiles()!!.map { it.name }.toSet())
+            } finally { invalid.delete() }
+            assertTrue(directory.listFiles()!!.none { it.name.startsWith("import_") })
+        } finally { directory.deleteRecursively() }
+    }
+
     @Test fun customBoardLoadsOnlyAppPrivateApprovedFiles() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val directory = java.io.File(context.filesDir, "custom_board").apply { mkdirs() }

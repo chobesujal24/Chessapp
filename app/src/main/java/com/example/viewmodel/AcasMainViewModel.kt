@@ -1381,6 +1381,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 currentUrl = targetUrl,
                 boardDetected = false,
                 playerColorWhite = null,
+                demandSquare = null,
                 detectedHost = site.displayName,
                 evaluation = null,
                 barEvaluation = null,
@@ -1423,6 +1424,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 boardDetected = false,
                 detectedFen = "",
                 playerColorWhite = null,
+                demandSquare = null,
                 evaluation = null,
                 barEvaluation = null,
                 bookMoves = emptyList(),
@@ -1667,7 +1669,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             val demandSequence = _liveState.value.demandSequence
             val basePerspective = if (_liveState.value.playerColorWhite ?: orientationWhite) PieceColor.WHITE else PieceColor.BLACK
             val perspective = if (s.reverseSideMode) basePerspective.opposite() else basePerspective
-            if (!s.movesOnDemand && !com.example.live.shouldSearchLiveTurn(s.onlyCalculateOwnTurn, observed.sideToMove == perspective)) {
+            if (!s.movesOnDemand && !com.example.live.shouldSearchLiveTurn(
+                    s.onlyCalculateOwnTurn, observed.sideToMove == perspective, s.showPremoveArrow, s.showOpponentMoveGuess)) {
                 if (livePositionHistory.lastOrNull()?.toFen() != fen) {
                     livePositionHistory.addLast(observed)
                     while (livePositionHistory.size > 80) livePositionHistory.removeFirst()
@@ -4056,41 +4059,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 val app = getApplication<Application>()
                 val directory = java.io.File(app.filesDir, "custom_board")
                 val result = withContext(Dispatchers.IO) {
-                    runCatching {
-                        check(directory.exists() || directory.mkdirs()) { "Cannot create image directory" }
-                        val temp = java.io.File.createTempFile("import_", ".tmp", directory)
-                        try {
-                            val input = app.contentResolver.openInputStream(uri) ?: error("Cannot open image")
-                            input.use { source -> temp.outputStream().use { dest ->
-                                val buffer = ByteArray(16 * 1024)
-                                var total = 0L
-                                while (true) {
-                                    val read = source.read(buffer)
-                                    if (read < 0) break
-                                    total += read
-                                    require(total <= 20L * 1024 * 1024) { "Image exceeds 20 MB" }
-                                    dest.write(buffer, 0, read)
-                                }
-                            } }
-                            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                            android.graphics.BitmapFactory.decodeFile(temp.path, bounds)
-                            require(bounds.outMimeType == "image/png" || bounds.outMimeType == "image/webp") { "Select a PNG or WebP image" }
-                            require(bounds.outWidth in 1..16384 && bounds.outHeight in 1..16384) { "Invalid image dimensions" }
-                            var sample = 1
-                            while (maxOf(bounds.outWidth / sample, bounds.outHeight / sample) > 2048) sample *= 2
-                            val bitmap = android.graphics.BitmapFactory.decodeFile(temp.path, android.graphics.BitmapFactory.Options().apply { inSampleSize = sample })
-                                ?: error("Could not decode image")
-                            val target = java.io.File(directory, "board_${java.util.UUID.randomUUID()}.webp")
-                            try {
-                                target.outputStream().use { output ->
-                                    @Suppress("DEPRECATION")
-                                    val format = if (android.os.Build.VERSION.SDK_INT >= 30) android.graphics.Bitmap.CompressFormat.WEBP_LOSSLESS else android.graphics.Bitmap.CompressFormat.WEBP
-                                    check(bitmap.compress(format, 100, output)) { "Could not save image" }
-                                }
-                            } catch (e: Exception) { target.delete(); throw e } finally { bitmap.recycle() }
-                            target.name
-                        } finally { temp.delete() }
-                    }
+                    runCatching { CustomBoardImageImporter.copyToPrivateWebp(app, uri, directory) }
                 }
                 result.fold(onSuccess = { name ->
                     prefsStore.setCustomBoardFile(name)
@@ -4471,6 +4440,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun setLiveOnlyTopMoves(enabled: Boolean) {
+        liveEvalJob?.cancel()
+        _liveState.update { it.copy(evaluation = null, barEvaluation = null, isEvaluating = false) }
         viewModelScope.launch {
             prefsStore.setLiveOnlyTopMoves(enabled)
             val applied = kotlinx.coroutines.withTimeoutOrNull(1_000) { settings.first { it.liveOnlyTopMoves == enabled } }

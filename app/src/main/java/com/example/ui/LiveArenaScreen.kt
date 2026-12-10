@@ -432,7 +432,12 @@ fun LiveArenaScreen(
             com.example.chess.PieceColor.BLACK
         }
         val displayPlayerColor = if (settings.reverseSideMode) effectivePlayerColor.opposite() else effectivePlayerColor
-        val filteredEval = if (livePos != null) {
+        val predictionsOnly = livePos != null && settings.onlyCalculateOwnTurn && !settings.movesOnDemand &&
+            livePos.sideToMove != displayPlayerColor
+        val filteredEval = if (predictionsOnly) {
+            if (assistanceConcealed || liveAnalysisPaused || liveDelayPending) null
+            else com.example.live.offTurnPredictions(live.evaluation, settings.showPremoveArrow, settings.showOpponentMoveGuess)
+        } else if (livePos != null) {
             com.example.chess.HintFilters.filterForDisplay(
                 evaluation = live.evaluation,
                 sideToMove = livePos.sideToMove,

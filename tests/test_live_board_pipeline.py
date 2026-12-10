@@ -3,6 +3,28 @@ from pathlib import Path
 
 
 class LiveAndBoardPipelineTest(unittest.TestCase):
+    def test_site_and_url_resets_clear_demand_selection(self):
+        source = Path('app/src/main/java/com/example/viewmodel/AcasMainViewModel.kt').read_text()
+        site = source.split('fun selectLiveSite(', 1)[1].split('fun onWebViewUrlChanged(', 1)[0]
+        url = source.split('fun onWebViewUrlChanged(', 1)[1].split('fun setLiveHudExpanded(', 1)[0]
+        for reset in (site, url):
+            self.assertIn('liveEvalJob?.cancel()', reset)
+            self.assertIn('demandSquare = null', reset)
+
+    def test_only_top_moves_cancels_before_waiting_and_restarting(self):
+        source = Path('app/src/main/java/com/example/viewmodel/AcasMainViewModel.kt').read_text()
+        setter = source.split('fun setLiveOnlyTopMoves(', 1)[1].split('fun setTtsAnnouncePremove(', 1)[0]
+        self.assertLess(setter.index('liveEvalJob?.cancel()'), setter.index('prefsStore.setLiveOnlyTopMoves(enabled)'))
+        self.assertLess(setter.index('liveEvalJob?.cancel()'), setter.index('evaluateLiveFen('))
+
+    def test_live_turn_guard_passes_both_prediction_settings(self):
+        source = Path('app/src/main/java/com/example/viewmodel/AcasMainViewModel.kt').read_text()
+        self.assertIn('s.onlyCalculateOwnTurn, observed.sideToMove == perspective, s.showPremoveArrow, s.showOpponentMoveGuess', source)
+        screen = Path('app/src/main/java/com/example/ui/LiveArenaScreen.kt').read_text()
+        renderer = Path('app/src/main/java/com/example/live/AcasWebBridgeScripts.kt').read_text()
+        self.assertIn('offTurnPredictions(live.evaluation, settings.showPremoveArrow, settings.showOpponentMoveGuess)', screen)
+        self.assertIn('futureMoveCount == 0 || pvList.isEmpty()', renderer)
+
     def test_live_path_never_starts_independent_bar_search(self):
         source = Path('app/src/main/java/com/example/viewmodel/AcasMainViewModel.kt').read_text()
         self.assertNotIn('fun evaluateLiveBar(', source)

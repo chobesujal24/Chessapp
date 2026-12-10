@@ -2,6 +2,8 @@ package com.example.live
 
 import com.example.chess.EngineKind
 import com.example.chess.EngineProfile
+import com.example.chess.EngineEvaluation
+import com.example.chess.PvLine
 import com.example.chess.ChessBoardEngine
 import com.example.chess.ChessVariant
 import com.example.chess.PieceColor
@@ -73,9 +75,34 @@ class LiveSearchPolicyTest {
         assertTrue(shouldPauseLive(true, true, true))
     }
 
-    @Test fun ownTurnPolicySkipsOpponentRegardlessOfPredictionSettings() {
-        assertTrue(shouldSearchLiveTurn(false, false))
-        assertTrue(shouldSearchLiveTurn(true, true))
-        assertFalse(shouldSearchLiveTurn(true, false))
+    @Test fun offTurnDisplayKeepsEnabledPredictionsButHidesEngineLines() {
+        val line = PvLine(rank = 1, scoreCp = 0, movesUci = listOf("e7e5"), movesSan = listOf("e5"),
+            bestMoveSpoken = "e5", pvSpoken = listOf("e5"))
+        val eval = EngineEvaluation(fen = ChessBoardEngine.STANDARD_START_FEN, variant = ChessVariant.STANDARD,
+            depth = 4, nodesEvaluated = 1, scoreCpWhite = 0, pvLines = listOf(line), fusionObjectiveLines = listOf(line),
+            opponentReplyUci = "e7e5", opponentReplySan = "e5", premoveUci = "g1f3", premoveSan = "Nf3",
+            maiaPredictionUci = "e7e5")
+        assertNull(offTurnPredictions(eval, false, false))
+        val premove = offTurnPredictions(eval, true, false)!!
+        assertTrue(premove.pvLines.isEmpty())
+        assertTrue(premove.fusionObjectiveLines.isEmpty())
+        assertEquals("g1f3", premove.premoveUci)
+        assertNull(premove.opponentReplyUci)
+        assertNull(premove.maiaPredictionUci)
+        val opponent = offTurnPredictions(eval, false, true)!!
+        assertEquals("e7e5", opponent.opponentReplyUci)
+        assertNull(opponent.premoveUci)
+        val both = offTurnPredictions(eval, true, true)!!
+        assertEquals("e7e5", both.opponentReplyUci)
+        assertEquals("g1f3", both.premoveUci)
+    }
+
+    @Test fun ownTurnPolicyPreservesPremoveAndOpponentGuessSearches() {
+        assertTrue(shouldSearchLiveTurn(false, false, false, false))
+        assertTrue(shouldSearchLiveTurn(true, true, false, false))
+        assertFalse(shouldSearchLiveTurn(true, false, false, false))
+        assertTrue(shouldSearchLiveTurn(true, false, true, false))
+        assertTrue(shouldSearchLiveTurn(true, false, false, true))
+        assertTrue(shouldSearchLiveTurn(true, false, true, true))
     }
 }

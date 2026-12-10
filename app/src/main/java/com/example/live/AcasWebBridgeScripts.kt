@@ -2028,7 +2028,7 @@ object AcasWebBridgeScripts {
                     }
                 }
             }
-            val predictions = predictionArrows(evaluation, showOpponentMoveGuess && futureMoveCount == 0, showMaiaArrow)
+            val predictions = predictionArrows(evaluation, showOpponentMoveGuess && (futureMoveCount == 0 || pvList.isEmpty()), showMaiaArrow)
             val oppUci = predictions.opponent
             if (!oppUci.isNullOrBlank() && oppUci.length >= 4 && oppUci[1] != '@') {
                 val col = palette.maiaPrediction.copy(alpha = (palette.maiaPrediction.alpha * arrowOpacity).coerceIn(0.32f, 0.94f))

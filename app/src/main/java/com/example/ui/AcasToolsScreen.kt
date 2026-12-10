@@ -438,7 +438,7 @@ private fun ThemesAndCustomizationModule(viewModel: AcasMainViewModel) {
                 NeumorphicButton(onClick = { viewModel.resetCustomBoardImage() }) { Text("Reset") }
             }
         }
-        Text("PNG or WebP, up to 20 MB. The image is copied into private app storage and stretched to the board.",
+        Text("PNG, JPEG or WebP, up to 20 MB. The image is copied into private app storage and stretched to the board.",
             style = MaterialTheme.typography.bodySmall, color = theme.textMuted)
 
         Text("Piece Sets (${PieceVisualStyle.entries.size})", style = MaterialTheme.typography.labelMedium, color = theme.textSecondary)
