@@ -1460,6 +1460,10 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             liveEvalJob?.cancel()
             liveBarJob?.cancel()
             neuralLiveJob?.cancel()
+            coachStreamJob?.cancel()
+            voiceEngine.stop()
+            _latestPayload.value = null
+            _latestCoachAlert.value = "Live analysis paused."
             liveBarTarget = null
             neuralLivePredictionFen = null
             neuralLiveRequestedAnchor = null
