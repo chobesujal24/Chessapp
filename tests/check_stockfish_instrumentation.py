@@ -23,6 +23,8 @@ REQUIRED_METHODS = {
         "cancelledSearchesNeverLeakIntoNextPosition",
     ),
     "com.example.chess.FusionStockfishDeviceTest": ("wasmSearchAndCancellationProduceOnlyCurrentLegalMoves",),
+    "com.example.ui.BoardThemeGalleryTest": ("namesAndSelectionRemainAccessibleOnNarrowGallery",),
+    "com.example.ui.QueuedPremoveControlTest": ("premoveCanBeCancelledFromTheBoardToolbar",),
     "com.example.live.LiveBoardViewportTest": (
         "chessComWithoutViewportUsesMobileWidthAndClickableSquareBoard",
         "otherSitesKeepTheirOwnViewportAndBoardSizing",

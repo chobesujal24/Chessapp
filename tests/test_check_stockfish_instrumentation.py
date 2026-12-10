@@ -36,6 +36,13 @@ class InstrumentationReportTests(unittest.TestCase):
                 with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
                     check_results(root)
 
+    def test_missing_premove_control_test_rejected(self):
+        with tempfile.TemporaryDirectory() as path:
+            root = Path(path)
+            self.make_report(root, omit=("com.example.ui.QueuedPremoveControlTest", "premoveCanBeCancelledFromTheBoardToolbar"))
+            with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
+                check_results(root)
+
     def test_missing_fusion_class_rejected(self):
         with tempfile.TemporaryDirectory() as path:
             root = Path(path)
