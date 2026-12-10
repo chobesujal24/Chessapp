@@ -227,6 +227,7 @@ class ModelAssetManager(
                         check(actual.equals(expected, ignoreCase = true)) { "Model checksum mismatch" }
                     }
                     currentCoroutineContext().ensureActive()
+                    if (spec.category == ModelCategory.LLM_GGUF) validateGgufFile(partFile)
                     replaceDownloadedModel(partFile, outFile)
                     updateState(modelId) {
                         it.copy(
@@ -316,6 +317,7 @@ class ModelAssetManager(
                 } ?: throw IllegalStateException("Unable to open selected file")
                 if (partFile.length() == 0L) throw IllegalStateException("Selected file is empty")
                 currentCoroutineContext().ensureActive()
+                if (targetCategory != ModelCategory.TTS_SHERPA) validateGgufFile(partFile)
                 replaceDownloadedModel(partFile, dest)
             } finally {
                 partFile.delete()
@@ -421,6 +423,7 @@ class ModelAssetManager(
                     }
 
                     currentCoroutineContext().ensureActive()
+                    validateGgufFile(partFile)
                     replaceDownloadedModel(partFile, outFile)
                     _customDownloadState.value = null
                     refreshInstalledStates()
@@ -513,8 +516,18 @@ class ModelAssetManager(
     }
 
     companion object {
+        /** Reject mislabeled files and error pages before they can replace an installed model. */
+        internal fun validateGgufFile(file: File) {
+            val header = ByteArray(4)
+            val read = file.inputStream().use { it.read(header) }
+            require(read == header.size && header.contentEquals(byteArrayOf(0x47, 0x47, 0x55, 0x46))) {
+                "Invalid GGUF model file. Check the selected file or direct download URL."
+            }
+        }
+
         /** Android's same-directory rename atomically replaces the old file on success. */
         internal fun replaceDownloadedModel(partFile: File, destination: File) {
+            check(partFile.isFile && partFile.length() > 0L) { "Downloaded file is empty" }
             check(partFile.renameTo(destination)) { "Could not save model" }
         }
 
