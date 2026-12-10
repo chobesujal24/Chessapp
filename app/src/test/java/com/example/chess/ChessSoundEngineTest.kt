@@ -10,6 +10,16 @@ import kotlin.math.abs
 class ChessSoundEngineTest {
 
     @Test
+    fun playbackRateAndVolumeAreStableBetweenMoves() {
+        for (event in ChessSoundEvent.entries) {
+            assertEquals(1f, soundPlaybackRate(event), 0f)
+            val volume = soundPlaybackVolume(event)
+            assertTrue(volume in 0f..1f)
+            repeat(10) { assertEquals(volume, soundPlaybackVolume(event), 0f) }
+        }
+    }
+
+    @Test
     fun allWoodenPacksSynthesizeValid44100HzWavBuffers() {
         val engine = ChessSoundEngine(context = null)
         try {

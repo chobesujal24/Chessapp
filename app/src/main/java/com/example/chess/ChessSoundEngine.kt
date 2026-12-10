@@ -48,8 +48,8 @@ enum class ChessSoundEvent {
 /**
  * High-definition 44.1kHz physically-modeled Staunton wooden chess acoustic engine.
  * Synthesizes damped multi-mode hardwood impact transients + hollow board cavity resonance
- * into cached WAV files and plays them via low-latency polyphonic SoundPool with subtle
- * organic per-move pitch/velocity micro-variation.
+ * into cached WAV files and plays them via low-latency polyphonic SoundPool.
+ * Shipped samples play at a fixed rate so their pitch does not vary between moves.
  */
 class ChessSoundEngine(private val context: Context? = null) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -112,8 +112,8 @@ class ChessSoundEngine(private val context: Context? = null) {
         val pool = soundPool
         val existingId = soundIdMap[event to pack]
         if (pool != null && existingId != null && loadedSoundIds.contains(existingId)) {
-            val rate = organicRateFor(event)
-            val vol = organicVolumeFor(event)
+            val rate = soundPlaybackRate(event)
+            val vol = soundPlaybackVolume(event)
             pool.play(existingId, vol, vol, 1, 0, rate)
             return
         }
@@ -189,22 +189,6 @@ class ChessSoundEngine(private val context: Context? = null) {
         return runCatching {
             ctx.resources.openRawResource(id).use { decodeChessPcmWav(it.readBytes(), sampleRate) }
         }.getOrNull()
-    }
-
-    private fun organicRateFor(event: ChessSoundEvent): Float {
-        return when (event) {
-            ChessSoundEvent.BRILLIANT -> 0.992f + Random.nextFloat() * 0.016f
-            ChessSoundEvent.ILLEGAL -> 0.985f + Random.nextFloat() * 0.03f
-            else -> 0.972f + Random.nextFloat() * 0.056f
-        }
-    }
-
-    private fun organicVolumeFor(event: ChessSoundEvent): Float {
-        return when (event) {
-            ChessSoundEvent.CAPTURE -> 0.96f + Random.nextFloat() * 0.04f
-            ChessSoundEvent.ILLEGAL -> 0.80f + Random.nextFloat() * 0.08f
-            else -> 0.90f + Random.nextFloat() * 0.09f
-        }
     }
 
     internal fun buildWavBytes(event: ChessSoundEvent, pack: SoundPackPreset): ByteArray {
@@ -696,4 +680,13 @@ class ChessSoundEngine(private val context: Context? = null) {
             return out.toByteArray()
         }
     }
+}
+
+/** Fixed playback keeps the same sound on the first and subsequent moves. */
+internal fun soundPlaybackRate(@Suppress("UNUSED_PARAMETER") event: ChessSoundEvent): Float = 1f
+
+internal fun soundPlaybackVolume(event: ChessSoundEvent): Float = when (event) {
+    ChessSoundEvent.CAPTURE -> 0.98f
+    ChessSoundEvent.ILLEGAL -> 0.84f
+    else -> 0.95f
 }
