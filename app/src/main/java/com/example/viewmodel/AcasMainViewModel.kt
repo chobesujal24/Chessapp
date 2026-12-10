@@ -1477,7 +1477,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun updateLiveAnalysisPause() {
-        val paused = liveManuallyPaused || !liveHostActive || liveGameFinished
+        val paused = com.example.live.shouldPauseLive(liveManuallyPaused, liveHostActive, liveGameFinished)
         if (_liveAnalysisPaused.value == paused) return
         _liveAnalysisPaused.value = paused
         if (paused) {

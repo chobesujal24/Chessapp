@@ -18,7 +18,7 @@ class LivePauseIntegrationTest(unittest.TestCase):
     def test_host_and_finished_game_pause_independently_of_manual_choice(self):
         source = Path('app/src/main/java/com/example/viewmodel/AcasMainViewModel.kt').read_text()
         screen = Path('app/src/main/java/com/example/ui/LiveArenaScreen.kt').read_text()
-        self.assertIn('liveManuallyPaused || !liveHostActive || liveGameFinished', source)
+        self.assertIn('shouldPauseLive(liveManuallyPaused, liveHostActive, liveGameFinished)', source)
         self.assertIn('liveGameFinished = true\n        updateLiveAnalysisPause()', source)
         self.assertIn('viewModel.setLiveHostActive(false)', screen)
         self.assertIn('viewModel.setLiveHostActive(true)', screen)
