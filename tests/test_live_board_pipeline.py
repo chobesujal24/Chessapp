@@ -17,6 +17,13 @@ class LiveAndBoardPipelineTest(unittest.TestCase):
         self.assertIn('|| !settings.liveRenderExternal', screen)
         self.assertIn('liveRenderExternal = p[Keys.LIVE_RENDER_EXTERNAL] ?: true', store)
 
+    def test_demand_press_reconciles_observed_fen_and_never_searches_stale_board(self):
+        source = Path('app/src/main/java/com/example/viewmodel/AcasMainViewModel.kt').read_text()
+        press = source.split('fun onWebViewBoardPress(', 1)[1].split('fun evaluateLiveFen(', 1)[0]
+        self.assertIn('FenValidation.reconcileObservedPosition(parsed)', press)
+        self.assertIn('observed.toFen() != live.detectedFen', press)
+        self.assertIn('evaluateLiveFen(live.detectedFen,', press)
+
     def test_remote_uci_respects_zero_and_sub_150ms_caps(self):
         coordinator = Path('app/src/main/java/com/example/chess/MultiEngineCoordinator.kt').read_text()
         ws = Path('app/src/main/java/com/example/chess/PersistentUciWsClient.kt').read_text()
