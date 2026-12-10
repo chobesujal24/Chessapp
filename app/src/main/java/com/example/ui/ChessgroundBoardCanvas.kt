@@ -4,9 +4,7 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -32,6 +30,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -128,9 +127,11 @@ fun HorizontalEvalBar(
         mateIn != null -> if (GameReviewAnalyzer.mateIsWhiteWin(scoreCpWhite, mateIn)) 0.96f else 0.04f
         else -> (0.5 + 0.46 * tanh(scoreCpWhite / scaleCp)).toFloat().coerceIn(0.04f, 0.96f)
     }
+    val heldTarget = remember { EvalBarTarget() }
+    SideEffect { heldTarget.commit(isEvalFresh, targetFraction) }
     val whiteFraction by animateFloatAsState(
-        targetValue = targetFraction,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessLow),
+        targetValue = heldTarget.target(isEvalFresh, targetFraction),
+        animationSpec = tween(durationMillis = 180),
         label = "eval_bar_anim"
     )
     val label = when {
@@ -216,13 +217,15 @@ fun VerticalEvalBar(
         mateIn != null -> if (GameReviewAnalyzer.mateIsWhiteWin(scoreCpWhite, mateIn)) 0.96f else 0.04f
         else -> (0.5 + 0.46 * tanh(scoreCpWhite / scaleCp)).toFloat().coerceIn(0.04f, 0.96f)
     }
+    val heldTarget = remember { EvalBarTarget() }
+    SideEffect { heldTarget.commit(isLiveActive, targetWhiteFraction) }
     val whiteFraction by animateFloatAsState(
-        targetValue = targetWhiteFraction,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessLow),
+        targetValue = heldTarget.target(isLiveActive, targetWhiteFraction),
+        animationSpec = tween(durationMillis = 180),
         label = "vertical_eval_bar_anim"
     )
     val shortLabel = when {
-        !isLiveActive -> "0.0"
+        !isLiveActive -> "…"
         clampedWinProb != null -> formatMaiaWinProb(clampedWinProb, short = true)
         mateIn != null -> "M${abs(mateIn)}"
         abs(scoreCpWhite) >= 1000 -> String.format(Locale.US, "%.0f", abs(scoreCpWhite) / 100.0)
@@ -382,7 +385,7 @@ fun ChessgroundBoardCanvas(
     var lastDraggedPair by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var prevMoveCount by remember { mutableIntStateOf(moveHistoryCount) }
 
-    // Smooth piece slide animation with synchronous key check to eliminate 1-frame destination flash
+    // Bounded piece slide animation with synchronous key check to eliminate 1-frame destination flash
     val pieceSlideProgress = remember { Animatable(1f) }
     val animatedMoveKey = remember(lastMove, posFen, moveHistoryCount) {
         "${lastMove?.uci.orEmpty()}@$posFen#$moveHistoryCount"
@@ -429,10 +432,7 @@ fun ChessgroundBoardCanvas(
             pieceSlideProgress.snapTo(0f)
             pieceSlideProgress.animateTo(
                 targetValue = 1f,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = motionPreset.pieceStiffness
-                )
+                animationSpec = tween(durationMillis = motionPreset.pieceDurationMs, easing = FastOutSlowInEasing)
             )
         } else {
             pieceSlideProgress.snapTo(1f)
@@ -470,7 +470,7 @@ fun ChessgroundBoardCanvas(
         }
     }
 
-    // Interactive Drag-and-Drop + Smooth Spring Snapback State
+    // Interactive drag-and-drop and bounded snapback state
     val snapbackScope = rememberCoroutineScope()
     var draggingFrom by remember { mutableStateOf<Square?>(null) }
     var dragFingerOffset by remember { mutableStateOf(Offset.Zero) }
@@ -502,10 +502,7 @@ fun ChessgroundBoardCanvas(
             snapbackProgress.snapTo(0f)
             snapbackProgress.animateTo(
                 targetValue = 1f,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = preset.pieceStiffness
-                )
+                animationSpec = tween(durationMillis = preset.pieceDurationMs, easing = FastOutSlowInEasing)
             )
             if (snapbackSquare == fromSq) {
                 snapbackSquare = null
@@ -725,7 +722,7 @@ fun ChessgroundBoardCanvas(
                     }
             } else emptyList()
 
-            // Photographic material runs continuously across the whole board; the per-square
+            // Generated material runs continuously across the whole board; the per-square
             // theme tints below repaint the checkerboard on top of the grain.
             if (boardTextureBrush != null) {
                 drawRect(brush = boardTextureBrush, topLeft = Offset.Zero, size = size)

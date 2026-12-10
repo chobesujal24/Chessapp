@@ -23,6 +23,12 @@ class UciPvTrackerTest {
         assertEquals(listOf("g1f3", "e2e4"), tracker.snapshot()!!.pvLines.map { it.movesUci.first() })
     }
 
+    @Test fun parsesFusionCandidateRankBeyondTen() {
+        val parsed = PersistentUciWsClient.parseUciInfoLine(line(8, 16, "e2e4"), pos, "test")
+        assertEquals(16, parsed!!.rank)
+        assertEquals(16, parsed.pvLine.rank)
+    }
+
     @Test fun completedSnapshotRequiresMatchingBestMove() {
         val tracker = UciPvTracker(1)
         add(tracker, line(12, 1, "e2e4"))

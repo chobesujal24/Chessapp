@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate seamless photographic board-material tiles for the app.
+"""Generate seamless material-inspired board tiles for the app.
 
 Produces one WebP tile per BoardSurfaceStyle into app/src/main/res/drawable-nodpi/
 (btex_*.webp) plus, with --preview, a contact sheet that mocks the runtime
@@ -76,7 +76,7 @@ def to_u8(rgb: np.ndarray) -> np.ndarray:
 def save_webp(arr: np.ndarray, name: str) -> Path:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     path = OUT_DIR / f"btex_{name}.webp"
-    Image.fromarray(to_u8(arr), "RGB").save(path, "WEBP", quality=82, method=6)
+    Image.fromarray(to_u8(arr), "RGB").save(path, "WEBP", lossless=(name == "wood"), quality=82, method=6)
     return path
 
 
@@ -84,24 +84,23 @@ def save_webp(arr: np.ndarray, name: str) -> Path:
 # Materials
 # ---------------------------------------------------------------------------
 def wood(n: int = SIZE) -> np.ndarray:
-    x, y = coords(n)
-    # Mostly straight plank grain with a gentle bend: low warp keeps the lines linear.
-    warp = fbm(n, 1.5, 3, seed=11) * 0.035
-    fiber = fbm(n, 9.0, 3, seed=23)
-    fine = fbm(n, 26.0, 2, seed=24)
-    phase = (x + warp) * 30.0 + fiber * 0.7 + fine * 0.15
-    rings = 0.5 + 0.5 * np.sin(phase * math.pi)
-    rings = rings ** 1.25
-    # A slow board-scale lightness drift keeps the tile from looking like wallpaper.
-    drift = 0.5 + 0.5 * fbm(n, 1.0, 2, seed=31)
-    lum = 0.44 + 0.28 * rings + 0.10 * drift + 0.07 * fiber + 0.04 * fine
-    dark = np.array([0.42, 0.27, 0.15])
-    light = np.array([0.80, 0.62, 0.40])
-    rgb = dark + (light - dark) * lum[..., None]
-    # Occasional tighter dark grain lines.
-    line = np.clip(1.0 - np.abs(np.sin(phase * math.pi * 2.0)) * 6.0, 0.0, 1.0)
-    rgb *= (1.0 - 0.24 * line * (0.4 + 0.6 * rings))[..., None]
-    return rgb
+    """AI-generated wood surface, edge-blended to avoid seams when tiled."""
+    source = Path(__file__).resolve().parents[1] / "assets/board_wood_reference.png"
+    image = Image.open(source).convert("RGB").resize((n, n), Image.Resampling.LANCZOS)
+    rgb = np.asarray(image, dtype=np.float64) / 255.0
+    band = max(1, n // 8)
+    # Fade half the edge mismatch into each side without mirroring the wood grain.
+    delta = rgb[:, -1, :].copy() - rgb[:, 0, :].copy()
+    for i in range(band):
+        weight = 0.5 * (1.0 - i / band)
+        rgb[:, i, :] += delta * weight
+        rgb[:, -1 - i, :] -= delta * weight
+    delta = rgb[-1, :, :].copy() - rgb[0, :, :].copy()
+    for i in range(band):
+        weight = 0.5 * (1.0 - i / band)
+        rgb[i, :, :] += delta * weight
+        rgb[-1 - i, :, :] -= delta * weight
+    return np.clip(rgb, 0, 1)
 
 
 def marble(n: int = SIZE) -> np.ndarray:

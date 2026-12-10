@@ -143,7 +143,9 @@ object AcasWebBridgeScripts {
                   ensureBodyObserver();
                   const innerW = window.innerWidth || 0;
                   const clientW = root.clientWidth || innerW;
-                  const width = Math.floor(Math.min(innerW > 0 ? innerW : clientW, clientW > 0 ? clientW : innerW));
+                  // Before the mobile viewport settles, root.clientWidth can reflect the
+                  // body's default margins; using it leaves the board permanently undersized.
+                  const width = Math.floor(innerW > 0 ? innerW : clientW);
                   const height = Math.floor(window.innerHeight || root.clientHeight || 0);
                   const fit = width > 0 && width <= 760 && height > width;
                   root.classList.toggle('acas-portrait-board-fit', fit);
@@ -254,7 +256,9 @@ object AcasWebBridgeScripts {
                   if (!root) return;
                   const innerW = window.innerWidth || 0;
                   const clientW = root.clientWidth || innerW;
-                  const width = Math.floor(Math.min(innerW > 0 ? innerW : clientW, clientW > 0 ? clientW : innerW));
+                  // Before the mobile viewport settles, root.clientWidth can reflect the
+                  // body's default margins; using it leaves the board permanently undersized.
+                  const width = Math.floor(innerW > 0 ? innerW : clientW);
                   const height = Math.floor(window.innerHeight || root.clientHeight || 0);
                   // Lichess mq-is-col1 requires (orientation: portrait); when app chrome / HUD / IME
                   // makes innerHeight <= innerWidth or < 440px on narrow phones, Lichess falls into
@@ -344,6 +348,8 @@ object AcasWebBridgeScripts {
                       --gutterBoardToNav: 0px !important;
                       padding-left: 0 !important;
                       padding-right: 0 !important;
+                      margin-left: 0 !important;
+                      margin-right: 0 !important;
                     }
                     html.acas-portrait-board-fit body:not(.with-visible-evaluation) {
                       --evalWidth: 0px !important;
@@ -1584,6 +1590,9 @@ object AcasWebBridgeScripts {
               boardResizeObserver = null;
             }
             activeBoardEl = boardEl;
+            // A new DOM board must report its FEN even when it matches the previous one.
+            lastFenSent = '';
+            lastReportedPlayerColor = '';
             const target = queryRoot(boardEl);
             boardObserver = new MutationObserver((mutations) => {
               let hasExternal = false;
@@ -1614,9 +1623,13 @@ object AcasWebBridgeScripts {
           }
 
           function scheduleScan() {
-            clearTimeout(window.__ACAS_DEBOUNCE__);
-            // ~120ms responsive debounce window
-            window.__ACAS_DEBOUNCE__ = setTimeout(scanBoard, 120);
+            // Coalesce bursts without restarting the timer on every animation mutation.
+            // A trailing-only debounce can starve the scan while a clock or animation updates.
+            if (window.__ACAS_DEBOUNCE__) return;
+            window.__ACAS_DEBOUNCE__ = setTimeout(() => {
+              window.__ACAS_DEBOUNCE__ = null;
+              scanBoard();
+            }, 80);
           }
 
           function deriveEnPassantSquare(prevG, newG, prevBoardPart, newBoardPart, prevFen) {
@@ -1654,6 +1667,9 @@ object AcasWebBridgeScripts {
             const boardEl = activeVisible ? activeBoardEl : findBoardElement();
             if (!boardEl) {
               activeBoardEl = null;
+              lastFenSent = '';
+              lastReportedPlayerColor = '';
+              pendingBoardPart = '';
               ensureSvgOverlay(null);
               postBridge('boardStatus', { detected: false, host: location.hostname || '', orientation: '' },
                 l => l.onBoardStatus(false, location.hostname || '', ''));
@@ -1813,7 +1829,9 @@ object AcasWebBridgeScripts {
             }
           }
 
-          window.__ACAS_SCAN_NOW__ = scanBoard;
+          // An explicit native rescan follows navigation/reconnection. Re-emit even if
+          // the new game happens to show the same position as the previous page.
+          window.__ACAS_SCAN_NOW__ = () => { lastFenSent = ''; scanBoard(); };
           window.__ACAS_SYNC_OVERLAY__ = scheduleOverlaySync;
           // Capturing scroll listener catches scrolling inside nested containers too (rAF-throttled)
           document.addEventListener('scroll', scheduleOverlaySync, { passive: true, capture: true });

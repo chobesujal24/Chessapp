@@ -31,3 +31,19 @@ The Android assets under `app/src/main/assets/maia` include modified DoppelMaia 
 - Bundled original Maia 1100–1900 weights: CSSLab/maia-chess, GPL-3.0, https://github.com/CSSLab/maia-chess . Maia 2200 is by CallOn84/LeelaNets, GPL-3.0, https://github.com/CallOn84/LeelaNets . Exact weights are from A.C.A.S at the pinned revision.
 
 The Maia 3 base weights are not packaged; the user may import them or explicitly download the pinned A.C.A.S ONNX. Its use and redistribution terms are independent of the runtime. The original Maia 3 code and models are published by CSSLab under AGPL-3.0: https://github.com/CSSLab/maia3 . Review all applicable licenses and corresponding-source obligations before distribution.
+
+## Fusion α port (work in progress)
+
+The Fusion α Kotlin blend and personality feature code is derived from
+[Psyyke/A.C.A.S](https://github.com/Psyyke/A.C.A.S) and
+[Hakorr/Fusion](https://github.com/Hakorr/Fusion), licensed under GPL-3.0.
+The modified code is in `app/src/main/java/com/example/chess/FusionBlender.kt`
+and `FusionMoveFeatures.kt`. The GPL-3.0 license text is packaged as
+`maia/ACAS-GPL-3.0.txt`. Distributors must comply with applicable license,
+notice, and corresponding-source requirements.
+
+The bundled Stockfish 18 Lite Single WebAssembly engine is Stockfish.js v18.0.0,
+GPL-3.0-or-later. Its binary hashes, exact upstream source, build files and Lite
+network provenance are documented in `third_party/stockfish18-wasm/PROVENANCE.md`;
+the GPL text is in `third_party/stockfish18-wasm/Copying.txt`. Fusion uses these
+assets through a dedicated WebView worker; Android device validation is pending.

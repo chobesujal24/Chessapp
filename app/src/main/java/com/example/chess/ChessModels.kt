@@ -198,8 +198,8 @@ enum class NeuralMaiaRole(val label: String, val summary: String) {
         summary = "Maia draws solid ranked arrows (#1–#3) with move probability badges immediately, without running Stockfish for arrows."
     ),
     FUSION(
-        label = "Fusion (Maia + SF)",
-        summary = "Ranks local Stockfish candidates within your tolerance by Maia probability. Other engine sources do not blend; safety depends on completed search."
+        label = "Fusion α",
+        summary = "Maia 3 policy blended with Stockfish 18 Lite WASM, personality and seeded variation. Without Maia policy no Fusion suggestion is produced. Standard chess only."
     ),
     OVERLAY(
         label = "Companion overlay",
@@ -240,7 +240,13 @@ data class PvLine(
     val pvSpoken: List<String>,
     val sourceEngine: String = "Stockfish-UCI",
     val policyProbability: Float? = null,
-    val isFusionLine: Boolean = false
+    val isFusionLine: Boolean = false,
+    /**
+     * False for an unsearched Fusion α fallback line: the centipawn/mate fields are
+     * placeholders and must never be displayed as an evaluation (upstream keeps
+     * missing candidate scores missing rather than showing 0 cp).
+     */
+    val scoreAvailable: Boolean = true
 ) {
     private val formattedEngineScore: String
         get() = when {
@@ -251,6 +257,8 @@ data class PvLine(
 
     val formattedScore: String
         get() = when {
+            policyProbability != null && isFusionLine && !scoreAvailable ->
+                "${(policyProbability.coerceIn(0f, 1f) * 100f).roundToInt()}%"
             policyProbability != null && isFusionLine ->
                 "${(policyProbability.coerceIn(0f, 1f) * 100f).roundToInt()}% · $formattedEngineScore"
             policyProbability != null ->
@@ -348,7 +356,9 @@ data class EngineEvaluation(
     val tacticalMotifs: List<String> = emptyList(),
     val opponentThreatSpoken: String = "",
     val activeEngineNames: List<String> = emptyList(),
-    val bookHitMoveUci: String? = null
+    val bookHitMoveUci: String? = null,
+    /** Objective Fusion search lines are held privately from arrow consumers until Maia ranks them. */
+    val fusionObjectiveLines: List<PvLine> = emptyList()
 ) {
     /** True when the solid ranked [pvLines] come directly from Neural Maia policy probabilities. */
     val isMaiaPrimary: Boolean

@@ -34,6 +34,8 @@ class StreamingVoiceEngine(context: Context) {
     // other threads; without @Volatile a reader may never observe the successful init.
     @Volatile
     private var isReady = false
+    @Volatile
+    private var isShutdown = false
     private var sherpaPackFileName: String? = null
     private var sherpaPackPath: String? = null
     private val neuralVoice = EmbeddedNeuralVoice(appContext)
@@ -59,6 +61,7 @@ class StreamingVoiceEngine(context: Context) {
 
     init {
         tts = TextToSpeech(appContext) { status ->
+            if (isShutdown) return@TextToSpeech
             isReady = status == TextToSpeech.SUCCESS
             if (isReady) {
                 tts?.setAudioAttributes(AudioAttributes.Builder()
@@ -208,6 +211,7 @@ class StreamingVoiceEngine(context: Context) {
         speakerId: Int,
         allowWhenMuted: Boolean = false
     ) {
+        if (isShutdown) return
         val pack = sherpaPackPath
         if (flushPrevious) {
             voiceEpoch++
@@ -250,7 +254,10 @@ class StreamingVoiceEngine(context: Context) {
         val engine = tts
         if (engine == null || !isReady) {
             _activeVoiceBackend.value = listOfNotNull(failurePrefix, "Android TTS is not ready · check device speech settings and media volume").joinToString(" · ")
-            _isSpeaking.value = false
+            if (voiceQueueIsIdle(systemUtterances.size, neuralPending)) {
+                _isSpeaking.value = false
+                abandonDuckFocus()
+            }
             return
         }
         if (currentConfig.audioFocusDucking) requestDuckFocus()
@@ -264,8 +271,10 @@ class StreamingVoiceEngine(context: Context) {
         if (engine.speak(sentence, mode, params, utteranceId) == TextToSpeech.ERROR) {
             systemUtterances.remove(utteranceId)
             _activeVoiceBackend.value = listOfNotNull(failurePrefix, "Android TTS could not play · check device speech settings").joinToString(" · ")
-            _isSpeaking.value = false
-            abandonDuckFocus()
+            if (voiceQueueIsIdle(systemUtterances.size, neuralPending)) {
+                _isSpeaking.value = false
+                abandonDuckFocus()
+            }
         }
     }
 
@@ -317,6 +326,9 @@ class StreamingVoiceEngine(context: Context) {
     }
 
     fun shutdown() {
+        isShutdown = true
+        isReady = false
+        _isSpeaking.value = false
         voiceEpoch++
         neuralPending = 0
         systemUtterances.clear()
@@ -327,3 +339,7 @@ class StreamingVoiceEngine(context: Context) {
         tts = null
     }
 }
+
+/** Failed queued utterances must not clear focus while other speech is still active. */
+internal fun voiceQueueIsIdle(systemUtterances: Int, neuralPending: Int): Boolean =
+    systemUtterances <= 0 && neuralPending <= 0

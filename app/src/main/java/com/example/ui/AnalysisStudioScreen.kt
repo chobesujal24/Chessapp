@@ -511,29 +511,6 @@ fun AnalysisStudioScreen(
                                     .padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                // Play vs Bot / Coach Match Header (only shown in Play mode)
-                                if (activeWorkspace == BoardWorkspaceMode.PLAY) {
-                            PlayMatchControlCard(
-                                studio = studio,
-                                persona = persona,
-                                neuralMaiaLabel = if (neuralMaiaSelection.isSelected) neuralMaiaSelection.label else "Neural Maia",
-                                neuralMaiaSelected = neuralMaiaSelection.isSelected,
-                                onSelectPlayMode = { viewModel.setStudioPlayMode(it) },
-                                onSelectBot = { viewModel.selectStudioBot(it) },
-                                onSelectColorWhite = { viewModel.setStudioPlayerColor(it) },
-                                onSelectTimeControl = { viewModel.setBotTimeControl(it) },
-                                onSelectMaiaVariety = { temp, topP -> viewModel.setMaiaBotVariety(temp, topP) },
-                                onToggleMaiaOpeningVariety = { viewModel.setMaiaOpeningVariety(!studio.maiaOpeningVariety) },
-                                onToggleMaiaHumanPauses = { viewModel.setMaiaHumanPauses(!studio.maiaHumanPauses) },
-                                onRequestHint = { viewModel.requestCoachHint() },
-                                onCancelPremove = { viewModel.clearQueuedPremove() },
-                                onDismissRetry = { viewModel.dismissCoachRetryAndContinue() },
-                                onRetryBlunder = { viewModel.retryLastBlunder() },
-                                onRematch = { viewModel.resetStudioBoard() },
-                                onReviewMatch = { viewModel.reviewCurrentStudioGame() }
-                            )
-                        }
-
                         // Clean Material 3 Eval Bar + Compact Status
                         val useMaiaBar = neuralMaiaSelection.isSelected &&
                             studio.position.variant == ChessVariant.STANDARD &&
@@ -844,6 +821,34 @@ fun AnalysisStudioScreen(
                                     Text("Review", maxLines = 1)
                                 }
                             }
+                        }
+
+                        if (activeWorkspace == BoardWorkspaceMode.PLAY) {
+                            studio.queuedPremove?.let { premove ->
+                                QueuedPremoveControl(premove.uci) { viewModel.clearQueuedPremove() }
+                            }
+                        }
+
+                        // Match controls follow the board so transient premove/thinking rows cannot move it.
+                        if (activeWorkspace == BoardWorkspaceMode.PLAY) {
+                            PlayMatchControlCard(
+                                studio = studio,
+                                persona = persona,
+                                neuralMaiaLabel = if (neuralMaiaSelection.isSelected) neuralMaiaSelection.label else "Neural Maia",
+                                neuralMaiaSelected = neuralMaiaSelection.isSelected,
+                                onSelectPlayMode = { viewModel.setStudioPlayMode(it) },
+                                onSelectBot = { viewModel.selectStudioBot(it) },
+                                onSelectColorWhite = { viewModel.setStudioPlayerColor(it) },
+                                onSelectTimeControl = { viewModel.setBotTimeControl(it) },
+                                onSelectMaiaVariety = { temp, topP -> viewModel.setMaiaBotVariety(temp, topP) },
+                                onToggleMaiaOpeningVariety = { viewModel.setMaiaOpeningVariety(!studio.maiaOpeningVariety) },
+                                onToggleMaiaHumanPauses = { viewModel.setMaiaHumanPauses(!studio.maiaHumanPauses) },
+                                onRequestHint = { viewModel.requestCoachHint() },
+                                onDismissRetry = { viewModel.dismissCoachRetryAndContinue() },
+                                onRetryBlunder = { viewModel.retryLastBlunder() },
+                                onRematch = { viewModel.resetStudioBoard() },
+                                onReviewMatch = { viewModel.reviewCurrentStudioGame() }
+                            )
                         }
 
                         // Premove Intelligence Strip (only when active)
@@ -1518,6 +1523,33 @@ fun AnalysisStudioScreen(
     )
 }
 
+/** Kept below the board so queuing or cancelling a premove cannot shift its position. */
+@Composable
+internal fun QueuedPremoveControl(uci: String, onCancel: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = cs.tertiaryContainer,
+        modifier = Modifier.fillMaxWidth().testTag("queued_premove_control")
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "Premove Armed: ${uci.uppercase()}",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = cs.onTertiaryContainer
+            )
+            IconButton(onClick = onCancel) {
+                Icon(Icons.Filled.Close, contentDescription = "Cancel Premove", tint = cs.onTertiaryContainer)
+            }
+        }
+    }
+}
+
 @Composable
 private fun PlayMatchControlCard(
     studio: com.example.viewmodel.StudioUiState,
@@ -1532,7 +1564,6 @@ private fun PlayMatchControlCard(
     onToggleMaiaOpeningVariety: () -> Unit,
     onToggleMaiaHumanPauses: () -> Unit,
     onRequestHint: () -> Unit,
-    onCancelPremove: () -> Unit,
     onDismissRetry: () -> Unit,
     onRetryBlunder: () -> Unit,
     onRematch: () -> Unit,
@@ -1843,32 +1874,6 @@ private fun PlayMatchControlCard(
                         color = cs.onSurface,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
                     )
-                }
-            }
-
-            if (studio.queuedPremove != null) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = cs.tertiaryContainer,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "Premove Armed: ${studio.queuedPremove.uci.uppercase()}",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = cs.onTertiaryContainer
-                        )
-                        IconButton(onClick = onCancelPremove) {
-                            Icon(Icons.Filled.Close, contentDescription = "Cancel Premove", tint = cs.onTertiaryContainer)
-                        }
-                    }
                 }
             }
 

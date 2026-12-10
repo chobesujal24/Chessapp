@@ -46,10 +46,9 @@ enum class ChessSoundEvent {
 }
 
 /**
- * High-definition 44.1kHz physically-modeled Staunton wooden chess acoustic engine.
- * Synthesizes damped multi-mode hardwood impact transients + hollow board cavity resonance
- * into cached WAV files and plays them via low-latency polyphonic SoundPool with subtle
- * organic per-move pitch/velocity micro-variation.
+ * Plays shipped 44.1 kHz recorded chess cues through low-latency SoundPool.
+ * Physical-model synthesis remains a fallback if a resource is unavailable.
+ * Shipped samples play at a fixed rate so their pitch does not vary between moves.
  */
 class ChessSoundEngine(private val context: Context? = null) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -112,8 +111,8 @@ class ChessSoundEngine(private val context: Context? = null) {
         val pool = soundPool
         val existingId = soundIdMap[event to pack]
         if (pool != null && existingId != null && loadedSoundIds.contains(existingId)) {
-            val rate = organicRateFor(event)
-            val vol = organicVolumeFor(event)
+            val rate = soundPlaybackRate(event)
+            val vol = soundPlaybackVolume(event)
             pool.play(existingId, vol, vol, 1, 0, rate)
             return
         }
@@ -123,9 +122,11 @@ class ChessSoundEngine(private val context: Context? = null) {
         scope.launch {
             runCatching {
                 preloadPack(pack.id)
-                val samples = pcmCache.getOrPut(event to pack) { synthesize(event, pack) }
+                val samples = pcmCache.getOrPut(event to pack) {
+                    loadShippedSamples(event, pack) ?: synthesize(event, pack)
+                }
                 ensureSoundPoolLoaded(event, pack)
-                playPcmFallback(samples)
+                playPcmFallback(samples, soundPlaybackVolume(event))
             }
         }
     }
@@ -148,7 +149,7 @@ class ChessSoundEngine(private val context: Context? = null) {
         val key = event to pack
         if (soundIdMap.containsKey(key)) return
 
-        // Shipped Chess.com-style WAV (scripts/generate_move_sounds.py) wins over the
+        // Shipped recorded WAV (scripts/generate_move_sounds.py) wins over the
         // on-device physical-model synthesis; the synthesized file below stays as the
         // fallback for packs/events without a pre-rendered resource.
         val resourceName = "${pack.id}_${event.name.lowercase()}"
@@ -179,20 +180,14 @@ class ChessSoundEngine(private val context: Context? = null) {
         }
     }
 
-    private fun organicRateFor(event: ChessSoundEvent): Float {
-        return when (event) {
-            ChessSoundEvent.BRILLIANT -> 0.992f + Random.nextFloat() * 0.016f
-            ChessSoundEvent.ILLEGAL -> 0.985f + Random.nextFloat() * 0.03f
-            else -> 0.972f + Random.nextFloat() * 0.056f
-        }
-    }
-
-    private fun organicVolumeFor(event: ChessSoundEvent): Float {
-        return when (event) {
-            ChessSoundEvent.CAPTURE -> 0.96f + Random.nextFloat() * 0.04f
-            ChessSoundEvent.ILLEGAL -> 0.80f + Random.nextFloat() * 0.08f
-            else -> 0.90f + Random.nextFloat() * 0.09f
-        }
+    private fun loadShippedSamples(event: ChessSoundEvent, pack: SoundPackPreset): ShortArray? {
+        val ctx = context ?: return null
+        val name = "${pack.id}_${event.name.lowercase()}"
+        val id = ctx.resources.getIdentifier(name, "raw", ctx.packageName)
+        if (id == 0) return null
+        return runCatching {
+            ctx.resources.openRawResource(id).use { decodeChessPcmWav(it.readBytes(), sampleRate) }
+        }.getOrNull()
     }
 
     internal fun buildWavBytes(event: ChessSoundEvent, pack: SoundPackPreset): ByteArray {
@@ -482,7 +477,7 @@ class ChessSoundEngine(private val context: Context? = null) {
         return out
     }
 
-    private suspend fun playPcmFallback(samples: ShortArray) {
+    private suspend fun playPcmFallback(samples: ShortArray, volume: Float) {
         val minBuf = AudioTrack.getMinBufferSize(
             sampleRate,
             AudioFormat.CHANNEL_OUT_MONO,
@@ -508,6 +503,7 @@ class ChessSoundEngine(private val context: Context? = null) {
             .build()
 
         try {
+            track.setVolume(volume)
             track.write(samples, 0, samples.size)
             track.play()
             val sleepMs = ((samples.size.toLong() * 1000L) / sampleRate) + 35L
@@ -684,4 +680,13 @@ class ChessSoundEngine(private val context: Context? = null) {
             return out.toByteArray()
         }
     }
+}
+
+/** Fixed playback keeps the same sound on the first and subsequent moves. */
+internal fun soundPlaybackRate(@Suppress("UNUSED_PARAMETER") event: ChessSoundEvent): Float = 1f
+
+internal fun soundPlaybackVolume(event: ChessSoundEvent): Float = when (event) {
+    ChessSoundEvent.CAPTURE -> 0.98f
+    ChessSoundEvent.ILLEGAL -> 0.84f
+    else -> 0.95f
 }

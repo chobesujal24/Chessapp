@@ -45,8 +45,16 @@ sealed interface MaiaPrediction {
         val uci: String,
         val confidence: Float,
         val topMoves: List<MaiaPolicyMove> = listOf(MaiaPolicyMove(uci, confidence)),
-        val winProbWhite: Float? = null
-    ) : MaiaPrediction
+        val winProbWhite: Float? = null,
+        /** True only when the detailed inference response contained real policy entries. */
+        val hasPolicy: Boolean = false
+    ) : MaiaPrediction {
+        /** Fusion cannot use the legacy single-move display fallback as policy. */
+        fun fusionPolicy(legalMoves: Set<String>): List<MaiaPolicyMove> =
+            if (!hasPolicy) emptyList() else topMoves.filter {
+                it.uci in legalMoves && it.confidence.isFinite() && it.confidence > 0f
+            }.distinctBy { it.uci }
+    }
     data class Unavailable(val reason: String) : MaiaPrediction
     data object Cancelled : MaiaPrediction
 }
@@ -194,7 +202,7 @@ class NeuralMaia(private val context: Context) {
                 @JavascriptInterface fun resultDetail(id: Int, payloadJson: String) {
                     handler.post {
                         val waiter = pending.remove(id) ?: return@post
-                        if (payloadJson.length !in 2..16_384) {
+                        if (payloadJson.length !in 2..65_536) {
                             waiter.complete(MaiaPrediction.Unavailable("Maia returned an invalid payload."))
                             return@post
                         }
@@ -215,7 +223,7 @@ class NeuralMaia(private val context: Context) {
                                 val rawMoves = parsed.optJSONArray("moves")
                                 val topMoves = buildList {
                                     if (rawMoves != null) {
-                                        for (i in 0 until minOf(rawMoves.length(), 8)) {
+                                        for (i in 0 until minOf(rawMoves.length(), 256)) {
                                             val item = rawMoves.optJSONObject(i) ?: continue
                                             val uci = item.optString("move", "").trim()
                                             val prob = item.optDouble("confidence", Double.NaN)
@@ -224,15 +232,16 @@ class NeuralMaia(private val context: Context) {
                                             }
                                         }
                                     }
-                                    if (isEmpty()) add(MaiaPolicyMove(move, topConf))
                                 }
+                                val hasPolicy = topMoves.isNotEmpty()
+                                val displayMoves = topMoves.ifEmpty { listOf(MaiaPolicyMove(move, topConf)) }
                                 val winProb = if (parsed.has("value") && !parsed.isNull("value")) {
                                     parsed.optDouble("value", Double.NaN)
                                         .takeIf { it.isFinite() }
                                         ?.toFloat()
                                         ?.coerceIn(0f, 1f)
                                 } else null
-                                waiter.complete(MaiaPrediction.Ready(move, topConf, topMoves, winProb))
+                                waiter.complete(MaiaPrediction.Ready(move, topConf, displayMoves, winProb, hasPolicy))
                             }
                         }
                     }
@@ -317,13 +326,13 @@ class NeuralMaia(private val context: Context) {
 
     /**
      * Sends one prediction. The page serializes inference and drops stale requests, and
-     * each caller (Board, Live) cancels its own previous job, so a new position never
-     * waits behind an old one — and the two screens cannot starve each other.
+     * each caller (Board, Live) cancels its own previous job. Explicitly cancelling
+     * an inference restarts its worker so subsequent positions are not stuck behind it.
      */
-    suspend fun predict(fen: String, history: List<String>): MaiaPrediction {
+    suspend fun predict(fen: String, history: List<String>, selfElo: Int? = null, enemyElo: Int? = null, fusion: Boolean = false): MaiaPrediction {
         val model = selectedModel() ?: return MaiaPrediction.Unavailable("No neural Maia model is selected.")
-        val elo = prefs.getInt("elo", 1500)
-        val opponentElo = prefs.getInt("opponent_elo", elo)
+        val elo = selfElo?.coerceIn(600, 3200) ?: prefs.getInt("elo", 1500)
+        val opponentElo = enemyElo?.coerceIn(600, 3200) ?: prefs.getInt("opponent_elo", elo)
         val id = next.incrementAndGet()
         val result = CompletableDeferred<MaiaPrediction>()
         pending[id] = result
@@ -336,7 +345,7 @@ class NeuralMaia(private val context: Context) {
                         error("Maia page did not start.")
                     }
                 val frames = JSONArray(history).toString()
-                val args = "$id,${JSONObject.quote(model)},$elo,$opponentElo,${JSONObject.quote(fen)},$frames"
+                val args = "$id,${JSONObject.quote(model)},$elo,$opponentElo,${JSONObject.quote(fen)},$frames,$fusion"
                 val view = web
                 if (view == null) {
                     result.complete(MaiaPrediction.Unavailable("Maia WebView is not available."))

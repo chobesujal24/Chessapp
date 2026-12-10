@@ -348,7 +348,7 @@ internal class NativeStockfishClient(private val context: Context?) {
                 val engine = current
                 val threads = clampThreadsForRuntime(profile.threads)
                 val hashMb = clampHashMbForRuntime(profile.hashMb)
-                val multiPv = minOf(profile.multiPv.coerceIn(1, 5), legal.size).coerceAtLeast(1)
+                val multiPv = minOf(profile.multiPv.coerceIn(1, 256), legal.size).coerceAtLeast(1)
                 val skill = profile.skillLevel.coerceIn(0, 20)
                 val limitStrength = profile.limitStrength
                 val uciElo = profile.uciElo.coerceIn(1320, 3190)

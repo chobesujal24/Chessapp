@@ -1,5 +1,6 @@
 package com.example.chess
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -41,11 +42,17 @@ class MultiEngineCoordinator(
     private val uciWsClient = PersistentUciWsClient(okHttpClient)
     private val lichessCloudClient = LichessCloudEvalClient()
     private val nativeStockfishClient = NativeStockfishClient(context)
+    // JVM rules/search callers have no Android context or Looper.
+    private val fusionStockfishClient = context?.let { FusionStockfishClient(it) }
 
     fun close() {
         uciWsClient.close()
         nativeStockfishClient.close()
+        fusionStockfishClient?.close()
     }
+
+    /** Recreating the isolated Fusion engine clears its transposition hash. */
+    fun clearFusionHash() { fusionStockfishClient?.close() }
 
     /** Releases the in-process native Stockfish session under system memory pressure; lazily restarts on next search. */
     fun releaseNativeEngine() {
@@ -348,7 +355,8 @@ class MultiEngineCoordinator(
         globalContemptCp: Int = 0,
         moveOverheadMs: Int = 40,
         premoveSafetyThresholdCp: Int = 80,
-        positionHistory: List<ChessPosition> = emptyList()
+        positionHistory: List<ChessPosition> = emptyList(),
+        fusionStockfish: FusionAlphaOptions? = null
     ): Flow<StreamingEvalUpdate> = flow {
         // A disabled Stockfish profile must not silently become enabled again.
         // The Kotlin rules/search fallback remains available even with all profiles off.
@@ -408,6 +416,42 @@ class MultiEngineCoordinator(
         val bookMove = bookHitUci?.let { uci -> legal.firstOrNull { it.uci == uci } }
         val clampedContempt = globalContemptCp.coerceIn(-100, 100)
         val clampedPremoveThreshold = premoveSafetyThresholdCp.coerceIn(10, 300)
+
+        // Fusion is a distinct engine: it must use upstream Stockfish 18 Lite WASM,
+        // never silently substitute native Stockfish or cloud/heuristic search.
+        if (fusionStockfish != null && pos.variant == ChessVariant.STANDARD) {
+            var completed = false
+            try {
+                val searchProfile = FusionBlender.fusionSearchProfile(
+                    FusionBlender.fusionBaseProfile(profiles),
+                    fusionStockfish, legal.size
+                )
+                val client = fusionStockfishClient ?: error("Fusion Stockfish requires an Android context.")
+                client.searchStream(pos, searchProfile, fusionStockfish).collect { snap ->
+                        val evaluation = buildEvaluationSnapshot(
+                            ctx = SearchContext(contemptCp = clampedContempt), pos = pos, legal = legal,
+                            pvLines = snap.pvLines, depth = snap.depth, nodes = snap.nodes,
+                            bookMove = bookMove, maiaProfile = null, maiaConfig = maiaConfig,
+                            perspective = perspective, clampedPremoveThreshold = clampedPremoveThreshold,
+                            heatmap = heatmap, activeNames = listOf(FusionStockfishClient.ENGINE_NAME),
+                            // Raw-objective premoves/motifs are not Fusion suggestions and
+                            // would waste a synchronous heuristic search before being hidden.
+                            includeFullIntelligence = false
+                        )
+                        emit(StreamingEvalUpdate(FusionBlender.holdFusionObjective(evaluation), snap.isFinal))
+                        if (snap.isFinal) completed = true
+                    }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // No raw Stockfish substitution: report an unavailable Fusion search below.
+            }
+            if (!completed) emit(StreamingEvalUpdate(EngineEvaluation(
+                fen = pos.toFen(), variant = pos.variant, depth = 0, nodesEvaluated = 0,
+                scoreCpWhite = 0, activeEngineNames = listOf("Fusion α unavailable")
+            ), isFinal = true))
+            return@flow
+        }
 
         // 1. Prefer Persistent Streaming External UCI WebSocket when enabled & reachable
         if (wsProfile != null && (wsProfile.wsUrl.startsWith("ws://") || wsProfile.wsUrl.startsWith("wss://"))) {

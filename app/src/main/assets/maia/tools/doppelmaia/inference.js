@@ -173,17 +173,80 @@ async function warmUp(id, force = false) {
     }
 }
 
-async function predict(request, id, elo, opponentElo, fen, history) {
+// Fusion requires a genuine policy. Its recovery budget survives position changes
+// so a broken model cannot spin forever. Explicit retry/unload starts a new budget.
+let fusionRecoveryId = null;
+let fusionFailures = 0;
+let fusionRecoveryError = null;
+async function fusionInference(item, id, elo, opponentElo, fen, history) {
+    if (fusionRecoveryId !== id) {
+        fusionRecoveryId = id;
+        fusionFailures = 0;
+        fusionRecoveryError = null;
+    }
+    if (fusionFailures >= 3) throw fusionRecoveryError || new Error('Maia recovery budget exhausted');
+    let lastError;
+    for (let attempt = 0; attempt < 3; attempt++) {
+        if (item.cancelled) return null;
+        let active = null;
+        try {
+            await withTimeout(load(id, attempt > 0), 45_000, 'Maia 3 loading timed out');
+            if (item.cancelled) return null;
+            active = model;
+            if (loadedId !== id || state !== 'ready' || !isModelAlive(active)) throw new Error('Maia is not ready.');
+            item.inferenceStarted = true;
+            item.instance = active;
+            const result = await withTimeout(active.evaluateMaia3(fen, elo, opponentElo, history),
+                10_000, 'Maia 3 inference timed out');
+            const values = Object.values(result?.policy || {});
+            if (!values.length || values.some(p => !Number.isFinite(p) || p < 0) ||
+                values.reduce((sum, p) => sum + p, 0) <= 0) throw new Error('Maia returned an invalid move policy');
+            return result;
+        } catch (error) {
+            if (item.cancelled) return null;
+            if (isAbortError(error)) throw error;
+            lastError = error;
+            fusionRecoveryError = error;
+            fusionFailures++;
+            // Do not tear down a newer model selected while this request was running.
+            if ((active && model === active) || (!active && loadedId === id && state === 'loading')) {
+                ++loadGeneration;
+                const stale = model;
+                model = null;
+                loadedId = null;
+                loadPromise = null;
+                state = 'idle';
+                disposeInstance(stale);
+            }
+            item.inferenceStarted = false;
+            if (fusionFailures >= 3) break;
+            if (attempt < 2) await new Promise(resolve => setTimeout(resolve, 250 * (attempt + 1)));
+        }
+    }
+    throw lastError || new Error('Maia recovery exhausted');
+}
+
+async function predict(item, request, id, elo, opponentElo, fen, history, fusion = false) {
     let active = null;
     try {
-        await load(id);
-        active = model;
-        if (loadedId !== id || state !== 'ready' || !isModelAlive(active)) {
-            throw new Error(lastError || 'Maia is not ready.');
+        let result;
+        if (fusion && !isLegacy(id)) {
+            result = await fusionInference(item, id, elo, opponentElo, fen, history);
+            if (!result || item.cancelled) return;
+        } else {
+            await load(id);
+            if (item.cancelled) return;
+            active = model;
+            if (loadedId !== id || state !== 'ready' || !isModelAlive(active)) {
+                throw new Error(lastError || 'Maia is not ready.');
+            }
+            item.inferenceStarted = true;
+            item.instance = active;
+            result = isLegacy(id)
+                ? await active.predict(fen, history)
+                : await active.evaluateMaia3(fen, elo, opponentElo, history);
         }
-        const result = isLegacy(id)
-            ? await active.predict(fen, history)
-            : await active.evaluateMaia3(fen, elo, opponentElo, history);
+        if (item.cancelled) return;
         const policyEntries = isLegacy(id) ? null : Object.entries(result.policy);
         if (policyEntries && policyEntries.length === 0) {
             // Terminal position (checkmate/stalemate) — keep model status healthy.
@@ -198,7 +261,7 @@ async function predict(request, id, elo, opponentElo, fen, history) {
                     .filter(item => item && typeof item.move === 'string' && Number.isFinite(item.confidence))
                     .map(item => ({ move: item.move, confidence: Math.min(1, Math.max(0, item.confidence)) }))
                 : [{ move: entry[0], confidence: Math.min(1, Math.max(0, entry[1])) }])
-            : policyEntries.slice(0, 8)
+            : policyEntries.slice(0, 256)
                 .filter(([, prob]) => Number.isFinite(prob))
                 .map(([move, prob]) => ({ move, confidence: Math.min(1, Math.max(0, prob)) }));
         const winProbWhite = typeof result.value === 'number' && Number.isFinite(result.value)
@@ -207,6 +270,7 @@ async function predict(request, id, elo, opponentElo, fen, history) {
         report('ready', id);
         sendResult(request, entry[0], entry[1], '', topMoves, winProbWhite);
     } catch (e) {
+        if (item.cancelled) return;
         if (isAbortError(e)) {
             sendResult(request, '', 0, SUPERSEDED_ERROR);
             return;
@@ -221,10 +285,11 @@ async function predict(request, id, elo, opponentElo, fen, history) {
     }
 }
 
-// Dropped requests never enter the expensive ONNX worker. A running inference
-// cannot be interrupted, but cancellation does not build an unbounded queue.
+// Running inference is interrupted by terminating its worker on explicit cancellation.
+// A replacement worker is loaded on demand, without treating cancellation as failure.
 const queue = [];
 let running = false;
+let activeItem = null;
 async function drain() {
     if (running) return;
     running = true;
@@ -232,7 +297,11 @@ async function drain() {
         while (queue.length) {
             while (queue.length && queue[0].cancelled) queue.shift();
             const item = queue.shift();
-            if (item) await predict(...item.args);
+            if (item) {
+                activeItem = item;
+                try { await predict(item, ...item.args); }
+                finally { if (activeItem === item) activeItem = null; }
+            }
         }
     } finally {
         running = false;
@@ -255,10 +324,37 @@ window.predict = (...args) => {
 window.cancelPrediction = id => {
     const entry = queue.find(item => item.args[0] === id);
     if (entry) entry.cancelled = true;
+    if (activeItem?.args[0] === id && !activeItem.cancelled) {
+        activeItem.cancelled = true;
+        if (activeItem.inferenceStarted && model === activeItem.instance) {
+            ++loadGeneration;
+            const previous = model;
+            model = null;
+            loadedId = null;
+            loadPromise = null;
+            state = 'idle';
+            failedId = null;
+            lastError = '';
+            disposeInstance(previous);
+            report('idle', '');
+        }
+    }
 };
-window.warmUp = (id, force) => warmUp(id, force);
-window.retryModel = id => warmUp(id, true);
+function resetFusionRecovery() {
+    fusionRecoveryId = null;
+    fusionFailures = 0;
+    fusionRecoveryError = null;
+}
+window.warmUp = (id, force) => {
+    if (force) resetFusionRecovery();
+    return warmUp(id, force);
+};
+window.retryModel = id => {
+    resetFusionRecovery();
+    return warmUp(id, true);
+};
 window.unloadModel = () => {
+    resetFusionRecovery();
     // Bump generation first so any in-flight load treats termination as an abort,
     // not as a model failure with a 60 s cooldown.
     loadGeneration++;

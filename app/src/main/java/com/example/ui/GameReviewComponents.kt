@@ -55,6 +55,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -140,9 +141,11 @@ fun MaterialEvalBar(
         mateIn != null -> if (GameReviewAnalyzer.mateIsWhiteWin(scoreCpWhite, mateIn)) 0.96f else 0.04f
         else -> (0.5 + 0.46 * tanh(scoreCpWhite / scaleCp)).toFloat().coerceIn(0.04f, 0.96f)
     }
+    val heldTarget = remember { EvalBarTarget() }
+    SideEffect { heldTarget.commit(isEvalFresh, targetFraction) }
     val whiteFraction by animateFloatAsState(
-        targetValue = targetFraction,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessLow),
+        targetValue = heldTarget.target(isEvalFresh, targetFraction),
+        animationSpec = tween(durationMillis = 180),
         label = "m3_eval_bar"
     )
     val label = when {

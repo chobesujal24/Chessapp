@@ -228,7 +228,7 @@ class PersistentUciWsClient(
             val firstLegal = rootLegal.firstOrNull { it.uci.equals(rawMoves[0], ignoreCase = true) }
                 ?: return null
 
-            val pvIdx = MULTIPV_REGEX.find(line)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(1, 10) ?: 1
+            val pvIdx = MULTIPV_REGEX.find(line)?.groupValues?.get(1)?.toIntOrNull()?.coerceIn(1, 256) ?: 1
             val depth = DEPTH_REGEX.find(line)?.groupValues?.get(1)?.toIntOrNull()?.coerceAtLeast(1) ?: 1
             val nodes = NODES_REGEX.find(line)?.groupValues?.get(1)?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
             val rawCp = SCORE_CP_REGEX.find(line)?.groupValues?.get(1)?.toIntOrNull()

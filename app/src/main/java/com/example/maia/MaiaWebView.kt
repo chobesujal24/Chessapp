@@ -22,6 +22,7 @@ object MaiaWebView {
     const val ORIGIN = "https://appassets.androidplatform.net"
     const val TRAINER = "$ORIGIN/maia/tools/doppelmaia/android.html"
     const val INFERENCE = "$ORIGIN/maia/tools/doppelmaia/inference.html"
+    const val FUSION_STOCKFISH = "$ORIGIN/maia/tools/doppelmaia/fusion-stockfish.html"
 
     @SuppressLint("SetJavaScriptEnabled")
     fun create(context: Context, onRendererGone: () -> Unit = {}, onPageLoaded: (WebView) -> Unit = {}): WebView = WebView(context).apply {
@@ -56,7 +57,7 @@ object MaiaWebView {
                 return true
             }
             override fun onPageFinished(view: WebView, url: String) {
-                if (url == TRAINER || url == INFERENCE) onPageLoaded(view)
+                if (url == TRAINER || url == INFERENCE || url == FUSION_STOCKFISH) onPageLoaded(view)
             }
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean = true
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse {

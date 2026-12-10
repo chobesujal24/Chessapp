@@ -58,7 +58,7 @@ class LiveBoardViewportTest {
         val result = CountDownLatch(1)
         var json = ""
         compose.runOnUiThread {
-            web.evaluateJavascript("""(function(){let b=document.querySelector('chess-board').getBoundingClientRect(); return JSON.stringify({viewport:innerWidth, height:innerHeight, board:b.width, boardHeight:b.height, meta:document.querySelector('meta[name=viewport]')?.content || '', host:location.hostname, media:matchMedia('(orientation: portrait) and (max-width: 760px)').matches, variable:getComputedStyle(document.documentElement).getPropertyValue('--acas-board-size'), style:document.querySelector('#acas-lite-css')?.textContent || '', hit:document.elementFromPoint(b.left+b.width/2,b.top+b.height/2)?.tagName});})()""") {
+            web.evaluateJavascript("""(function(){let b=document.querySelector('chess-board').getBoundingClientRect(); return JSON.stringify({viewport:innerWidth, clientWidth:document.documentElement.clientWidth, bodyWidth:document.body.getBoundingClientRect().width, bodyMargin:getComputedStyle(document.body).margin, boardLeft:b.left, boardRight:b.right, height:innerHeight, board:b.width, boardHeight:b.height, meta:document.querySelector('meta[name=viewport]')?.content || '', host:location.hostname, media:matchMedia('(orientation: portrait) and (max-width: 760px)').matches, variable:getComputedStyle(document.documentElement).getPropertyValue('--acas-board-size'), style:document.querySelector('#acas-lite-css')?.textContent || '', hit:document.elementFromPoint(b.left+b.width/2,b.top+b.height/2)?.tagName});})()""") {
                 json = it
                 result.countDown()
             }
@@ -71,6 +71,8 @@ class LiveBoardViewportTest {
         val data = inspectPage("www.chess.com")
         assertTrue(data.toString(), data.getInt("viewport") <= 400)
         assertTrue(data.toString(), data.getDouble("board") >= data.getDouble("viewport") - 2)
+        assertTrue(data.toString(), data.getDouble("boardLeft") >= -1.0)
+        assertTrue(data.toString(), data.getDouble("boardRight") <= data.getDouble("viewport") + 1.0)
         assertEquals(data.getDouble("board"), data.getDouble("boardHeight"), 1.0)
         assertEquals("CHESS-BOARD", data.getString("hit"))
         assertTrue(data.getString("meta").contains("width=device-width"))

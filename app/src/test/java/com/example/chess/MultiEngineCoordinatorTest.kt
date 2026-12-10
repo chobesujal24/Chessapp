@@ -11,6 +11,18 @@ import org.junit.Test
 
 class MultiEngineCoordinatorTest {
 
+    @Test fun fusionWithoutAndroidContextNeverFallsBackToRawStockfish() = kotlinx.coroutines.runBlocking {
+        val coordinator = MultiEngineCoordinator()
+        try {
+            val position = ChessBoardEngine.initialPosition(ChessVariant.STANDARD)
+            val result = coordinator.evaluatePositionStream(position, emptyList(),
+                fusionStockfish = FusionAlphaOptions()).toList().last()
+            assertTrue(result.isFinal)
+            assertTrue(result.evaluation.pvLines.isEmpty())
+            assertEquals(listOf("Fusion α unavailable"), result.evaluation.activeEngineNames)
+        } finally { coordinator.close() }
+    }
+
     @Test
     fun humanPredictionIsOptInAndLegalOnOpponentsTurn() = kotlinx.coroutines.runBlocking {
         val coordinator = MultiEngineCoordinator()

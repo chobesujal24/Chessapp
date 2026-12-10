@@ -1,0 +1,56 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import vm from 'node:vm';
+
+test('board mutation bursts coalesce without starving scans', () => {
+  const kotlin = readFileSync('app/src/main/java/com/example/live/AcasWebBridgeScripts.kt', 'utf8');
+  const body = kotlin.match(/function scheduleScan\(\) \{([\s\S]*?)\n          \}/)?.[1];
+  assert.ok(body, 'scheduleScan must be present in the shipped injection script');
+  let calls = 0;
+  let nextId = 1;
+  const timers = new Map();
+  const context = { window: {}, scanBoard: () => { calls++; }, setTimeout: (callback, delay) => {
+    const id = nextId++;
+    timers.set(id, { callback, delay });
+    return id;
+  } };
+  const schedule = vm.runInNewContext(`(function scheduleScan() {${body}\n})`, context);
+  schedule();
+  for (let i = 0; i < 20; i++) schedule();
+  assert.equal(timers.size, 1, 'repeated mutations must not defer the first scan');
+  const [id, timer] = [...timers][0];
+  assert.equal(timer.delay, 80);
+  timers.delete(id);
+  timer.callback();
+  assert.equal(calls, 1);
+  schedule();
+  assert.equal(timers.size, 1, 'a later burst must schedule another scan');
+});
+
+test('losing the board clears the FEN deduplication key so reconnection is reported', () => {
+  const kotlin = readFileSync('app/src/main/java/com/example/live/AcasWebBridgeScripts.kt', 'utf8');
+  const body = kotlin.match(/function scanBoard\(\) \{([\s\S]*?)\n          \}\n\n          function extractLiveSanMoves/)?.[1];
+  assert.ok(body, 'scanBoard must be present in the shipped injection script');
+  const context = {
+    activeBoardEl: null, lastFenSent: 'old fen', lastReportedPlayerColor: 'w', pendingBoardPart: 'pending',
+    document: {}, findBoardElement: () => null, ensureSvgOverlay: () => {},
+    postBridge: () => {}, location: { hostname: 'www.chess.com' },
+  };
+  vm.runInNewContext(`(function scanBoard() {${body}\n})()`, context);
+  assert.equal(context.lastFenSent, '');
+  assert.equal(context.pendingBoardPart, '');
+  assert.equal(context.lastReportedPlayerColor, '');
+});
+
+test('an explicit rescan re-emits an unchanged board after navigation', () => {
+  const kotlin = readFileSync('app/src/main/java/com/example/live/AcasWebBridgeScripts.kt', 'utf8');
+  const assignment = kotlin.match(/window\.__ACAS_SCAN_NOW__ = \(\) => \{[^\n]+\};/)?.[0];
+  assert.ok(assignment, 'explicit rescan handler must be present');
+  let scans = 0;
+  const context = { window: {}, lastFenSent: 'same fen', scanBoard: () => { scans++; } };
+  vm.runInNewContext(assignment, context);
+  context.window.__ACAS_SCAN_NOW__();
+  assert.equal(context.lastFenSent, '');
+  assert.equal(scans, 1);
+});

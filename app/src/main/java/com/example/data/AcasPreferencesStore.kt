@@ -10,6 +10,8 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.chess.FusionAlphaOptions
+import com.example.chess.FusionIdentity
 import com.example.chess.EngineKind
 import com.example.chess.EngineProfile
 import com.example.chess.EvalBarSource
@@ -266,7 +268,8 @@ data class AcasSettings(
     val showSquareHeatmap: Boolean = false,
     val showMaiaArrow: Boolean = true,
     val neuralMaiaRole: NeuralMaiaRole = NeuralMaiaRole.PRIMARY,
-    val fusionMaxCpLoss: Int = com.example.chess.FusionBlender.DEFAULT_MAX_CP_LOSS,
+    val fusionAlpha: FusionAlphaOptions = FusionAlphaOptions(),
+    val fusionIdentitySeed: Int = 0,
     val evalBarSource: EvalBarSource = EvalBarSource.STOCKFISH,
     val gameReviewSpeedPreset: com.example.chess.GameReviewSpeedPreset = com.example.chess.GameReviewSpeedPreset.BALANCED,
     val selectedPersonaId: String = "coach_danny",
@@ -331,6 +334,8 @@ data class AcasSettings(
     val puzzleRating: Int = 1400,
     val puzzleBestStreak: Int = 0
 ) {
+    val fusionMaxCpLoss: Int get() = fusionAlpha.maxCentipawnLoss
+
     companion object {
         /**
          * CPU-only fallback used where no Context is available (tests, pure defaults).
@@ -445,6 +450,8 @@ class AcasPreferencesStore(private val context: Context) {
         val SHOW_MAIA = booleanPreferencesKey("show_maia_arrow")
         val NEURAL_MAIA_ROLE = stringPreferencesKey("neural_maia_role")
         val FUSION_MAX_CP_LOSS = intPreferencesKey("fusion_max_cp_loss")
+        val FUSION_ALPHA = stringPreferencesKey("fusion_alpha_json")
+        val FUSION_IDENTITY_SEED = intPreferencesKey("fusion_identity_seed")
         val EVAL_BAR_SOURCE = stringPreferencesKey("eval_bar_source")
         val GAME_REVIEW_SPEED = stringPreferencesKey("game_review_speed_preset")
         val PERSONA_ID = stringPreferencesKey("persona_id")
@@ -520,7 +527,8 @@ class AcasPreferencesStore(private val context: Context) {
             showSquareHeatmap = p[Keys.SHOW_HEATMAP] ?: false,
             showMaiaArrow = p[Keys.SHOW_MAIA] ?: true,
             neuralMaiaRole = NeuralMaiaRole.fromStored(p[Keys.NEURAL_MAIA_ROLE]),
-            fusionMaxCpLoss = (p[Keys.FUSION_MAX_CP_LOSS] ?: com.example.chess.FusionBlender.DEFAULT_MAX_CP_LOSS).coerceIn(10, 300),
+            fusionAlpha = parseFusionAlpha(p[Keys.FUSION_ALPHA], p[Keys.FUSION_MAX_CP_LOSS]),
+            fusionIdentitySeed = (p[Keys.FUSION_IDENTITY_SEED] ?: 0).coerceAtLeast(0),
             evalBarSource = EvalBarSource.fromStored(p[Keys.EVAL_BAR_SOURCE]),
             gameReviewSpeedPreset = com.example.chess.GameReviewSpeedPreset.fromStored(p[Keys.GAME_REVIEW_SPEED]),
             selectedPersonaId = p[Keys.PERSONA_ID] ?: "coach_danny",
@@ -591,7 +599,28 @@ class AcasPreferencesStore(private val context: Context) {
     suspend fun setShowHeatmap(enabled: Boolean) { context.acasDataStore.edit { it[Keys.SHOW_HEATMAP] = enabled } }
     suspend fun setShowMaiaArrow(enabled: Boolean) { context.acasDataStore.edit { it[Keys.SHOW_MAIA] = enabled } }
     suspend fun setNeuralMaiaRole(role: NeuralMaiaRole) { context.acasDataStore.edit { it[Keys.NEURAL_MAIA_ROLE] = role.name } }
-    suspend fun setFusionMaxCpLoss(cpLoss: Int) { context.acasDataStore.edit { it[Keys.FUSION_MAX_CP_LOSS] = cpLoss.coerceIn(10, 300) } }
+    suspend fun setFusionMaxCpLoss(cpLoss: Int) { context.acasDataStore.edit {
+        val current = parseFusionAlpha(it[Keys.FUSION_ALPHA], it[Keys.FUSION_MAX_CP_LOSS])
+        val updated = current.copy(maxCentipawnLoss = cpLoss).clamped()
+        it[Keys.FUSION_ALPHA] = fusionAlphaJson(updated).toString()
+        it[Keys.FUSION_MAX_CP_LOSS] = updated.maxCentipawnLoss
+    } }
+    suspend fun setFusionAlpha(options: FusionAlphaOptions) { context.acasDataStore.edit {
+        val updated = options.clamped()
+        it[Keys.FUSION_ALPHA] = fusionAlphaJson(updated).toString()
+        it[Keys.FUSION_MAX_CP_LOSS] = updated.maxCentipawnLoss
+    } }
+    suspend fun ensureFusionIdentitySeed(): Int {
+        var seed = 0
+        context.acasDataStore.edit {
+            seed = it[Keys.FUSION_IDENTITY_SEED] ?: 0
+            if (!FusionIdentity.isValidSeed(seed)) {
+                seed = FusionIdentity.createSeed()
+                it[Keys.FUSION_IDENTITY_SEED] = seed
+            }
+        }
+        return seed
+    }
     suspend fun setEvalBarSource(source: EvalBarSource) { context.acasDataStore.edit { it[Keys.EVAL_BAR_SOURCE] = source.name } }
     suspend fun setGameReviewSpeedPreset(preset: com.example.chess.GameReviewSpeedPreset) { context.acasDataStore.edit { it[Keys.GAME_REVIEW_SPEED] = preset.name } }
     suspend fun setPersona(id: String) { context.acasDataStore.edit { it[Keys.PERSONA_ID] = id } }
@@ -715,6 +744,8 @@ class AcasPreferencesStore(private val context: Context) {
         obj.put("showMaiaArrow", s.showMaiaArrow)
         obj.put("neuralMaiaRole", s.neuralMaiaRole.name)
         obj.put("fusionMaxCpLoss", s.fusionMaxCpLoss)
+        obj.put("fusionAlpha", fusionAlphaJson(s.fusionAlpha))
+        obj.put("fusionIdentitySeed", s.fusionIdentitySeed)
         obj.put("evalBarSource", s.evalBarSource.name)
         obj.put("gameReviewSpeedPreset", s.gameReviewSpeedPreset.name)
         obj.put("showOpponentMoveGuess", s.showOpponentMoveGuess)
@@ -780,7 +811,10 @@ class AcasPreferencesStore(private val context: Context) {
                 if (obj.has("showSquareHeatmap")) prefs[Keys.SHOW_HEATMAP] = obj.optBoolean("showSquareHeatmap", false)
                 if (obj.has("showMaiaArrow")) prefs[Keys.SHOW_MAIA] = obj.optBoolean("showMaiaArrow", true)
                 if (obj.has("neuralMaiaRole")) prefs[Keys.NEURAL_MAIA_ROLE] = NeuralMaiaRole.fromStored(obj.optString("neuralMaiaRole")).name
-                if (obj.has("fusionMaxCpLoss")) prefs[Keys.FUSION_MAX_CP_LOSS] = obj.optInt("fusionMaxCpLoss", com.example.chess.FusionBlender.DEFAULT_MAX_CP_LOSS).coerceIn(10, 300)
+                if (obj.has("fusionMaxCpLoss")) prefs[Keys.FUSION_MAX_CP_LOSS] = obj.optInt("fusionMaxCpLoss", 50).coerceIn(0, 1000)
+                obj.optJSONObject("fusionAlpha")?.let { prefs[Keys.FUSION_ALPHA] = fusionAlphaJson(parseFusionAlpha(it.toString(), null)).toString() }
+                if (!obj.has("fusionAlpha") && obj.has("fusionMaxCpLoss")) prefs.remove(Keys.FUSION_ALPHA)
+                if (obj.has("fusionIdentitySeed")) prefs[Keys.FUSION_IDENTITY_SEED] = obj.optInt("fusionIdentitySeed", 0).coerceAtLeast(0)
                 if (obj.has("evalBarSource")) prefs[Keys.EVAL_BAR_SOURCE] = EvalBarSource.fromStored(obj.optString("evalBarSource")).name
                 if (obj.has("gameReviewSpeedPreset")) prefs[Keys.GAME_REVIEW_SPEED] = com.example.chess.GameReviewSpeedPreset.fromStored(obj.optString("gameReviewSpeedPreset")).name
                 if (obj.has("showOpponentMoveGuess")) prefs[Keys.SHOW_OPP_GUESS] = obj.optBoolean("showOpponentMoveGuess", true)
@@ -1007,4 +1041,59 @@ class AcasPreferencesStore(private val context: Context) {
             AcasSettings.defaultEngineProfiles(budget)
         }
     }
+}
+
+/** Versioned Fusion α settings; legacy cp-loss survives upgrades. */
+internal fun fusionAlphaJson(options: FusionAlphaOptions): JSONObject = JSONObject().apply {
+    put("version", 1)
+    put("personality", options.personality)
+    put("stockfishWeight", options.stockfishWeight)
+    put("uciElo", options.uciElo)
+    put("enemyElo", options.enemyElo)
+    put("multiPv", options.multiPv)
+    put("candidateMoves", options.candidateMoves)
+    put("maiaTemperature", options.maiaTemperature)
+    put("personalityStrength", options.personalityStrength)
+    put("humanPlausibility", options.humanPlausibility)
+    put("scoreWindow", options.scoreWindow)
+    put("tacticalSafety", options.tacticalSafety)
+    put("maxCentipawnLoss", options.maxCentipawnLoss)
+    put("randomness", options.randomness)
+    put("topP", options.topP)
+    put("randomSeed", options.randomSeed)
+    put("personalVariation", options.personalVariation)
+    put("maiaWaitMs", options.maiaWaitMs)
+    put("hashMb", options.hashMb)
+    put("moveOverheadMs", options.moveOverheadMs)
+    put("showWdl", options.showWdl)
+}
+
+internal fun parseFusionAlpha(raw: String?, legacyCpLoss: Int?): FusionAlphaOptions {
+    val defaults = FusionAlphaOptions(maxCentipawnLoss = legacyCpLoss ?: 50)
+    if (raw.isNullOrBlank()) return defaults.clamped()
+    return try {
+        val json = JSONObject(raw)
+        FusionAlphaOptions(
+            personality = json.optString("personality", defaults.personality),
+            stockfishWeight = json.optInt("stockfishWeight", defaults.stockfishWeight),
+            uciElo = json.optInt("uciElo", defaults.uciElo),
+            enemyElo = json.optInt("enemyElo", defaults.enemyElo),
+            multiPv = json.optInt("multiPv", defaults.multiPv),
+            candidateMoves = json.optInt("candidateMoves", defaults.candidateMoves),
+            maiaTemperature = json.optInt("maiaTemperature", defaults.maiaTemperature),
+            personalityStrength = json.optInt("personalityStrength", defaults.personalityStrength),
+            humanPlausibility = json.optInt("humanPlausibility", defaults.humanPlausibility),
+            scoreWindow = json.optInt("scoreWindow", defaults.scoreWindow),
+            tacticalSafety = json.optBoolean("tacticalSafety", defaults.tacticalSafety),
+            maxCentipawnLoss = json.optInt("maxCentipawnLoss", defaults.maxCentipawnLoss),
+            randomness = json.optInt("randomness", defaults.randomness),
+            topP = json.optInt("topP", defaults.topP),
+            randomSeed = json.optInt("randomSeed", defaults.randomSeed),
+            personalVariation = json.optInt("personalVariation", defaults.personalVariation),
+            maiaWaitMs = json.optInt("maiaWaitMs", defaults.maiaWaitMs),
+            hashMb = json.optInt("hashMb", defaults.hashMb),
+            moveOverheadMs = json.optInt("moveOverheadMs", defaults.moveOverheadMs),
+            showWdl = json.optBoolean("showWdl", defaults.showWdl)
+        ).clamped()
+    } catch (_: Exception) { defaults.clamped() }
 }

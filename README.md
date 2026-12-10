@@ -128,8 +128,15 @@ that chat setting. Use assistance only where service rules permit it.
 
 ### Board evaluation, arrows, and sound
 
-AI Lab's enabled sources supply arrow analysis in this order: raw UCI WebSocket,
-Lichess cloud cache, local Stockfish, then local Kotlin search. The evaluation
+In ordinary arrow mode, AI Lab's enabled sources supply analysis in this order: raw UCI WebSocket,
+Lichess cloud cache, local Stockfish, then local Kotlin search. Fusion α is a separate
+standard-chess engine using a selected Maia 3 policy and the bundled Stockfish 18 Lite
+Single WASM worker. Select Fusion α in AI Lab and install or select a Maia 3 model in
+Neural Maia. Fusion never substitutes a Stockfish-only move when Maia is unavailable;
+when no mixed candidate passes its filters it ranks plausible Maia moves with the
+configured personality and personal variation instead. Its settings include the upstream
+Elo, quality gate, candidate, sampling, wait and worker options. Original Maia models
+are not compatible with Fusion α. The evaluation
 bar separately uses full-strength Stockfish 19 Full, one line and no depth cap,
 with a 2-second search budget. Game Review and its variation/retry analysis use
 Stockfish 19 Full independently of AI Lab, with Quick (0.15 s), Fast (0.4 s), Balanced (1.5 s),

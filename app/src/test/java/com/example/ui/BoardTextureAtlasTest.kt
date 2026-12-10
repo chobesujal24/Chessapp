@@ -1,6 +1,9 @@
 package com.example.ui
 
 import android.graphics.Shader
+import android.graphics.BitmapFactory
+import com.example.R
+import org.junit.Assert.assertEquals
 import androidx.compose.ui.geometry.Size
 import com.example.ui.theme.AcasBoardThemes
 import com.example.ui.theme.BoardSurfaceStyle
@@ -14,7 +17,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 /**
- * Guards the photographic texture pipeline: every style used by the 44 board
+ * Guards the generated texture pipeline: every style used by the 44 board
  * themes must resolve to a shipped `btex_*` drawable (or be FLAT, which keeps
  * the full-opacity procedural path), and brushes must be cached per style.
  */
@@ -29,13 +32,26 @@ class BoardTextureAtlasTest {
         for (theme in AcasBoardThemes) {
             val style = theme.surfaceStyle
             if (style == BoardSurfaceStyle.FLAT) {
-                assertNull("FLAT must not request a photo tile", BoardTextureAtlas.brushFor(context, style))
+                assertNull("FLAT must not request a texture tile", BoardTextureAtlas.brushFor(context, style))
                 continue
             }
             assertTrue(
                 "${theme.id} uses style $style with no shipped btex drawable",
                 BoardTextureAtlas.hasTexture(style)
             )
+        }
+    }
+
+    @Test
+    fun woodTileRepeatsWithoutEdgeSeams() {
+        val bitmap = BitmapFactory.decodeResource(context.resources, R.drawable.btex_wood)
+        assertNotNull(bitmap)
+        assertTrue(bitmap.width > 1 && bitmap.height > 1)
+        for (y in 0 until bitmap.height) {
+            assertEquals("horizontal seam at $y", bitmap.getPixel(0, y), bitmap.getPixel(bitmap.width - 1, y))
+        }
+        for (x in 0 until bitmap.width) {
+            assertEquals("vertical seam at $x", bitmap.getPixel(x, 0), bitmap.getPixel(x, bitmap.height - 1))
         }
     }
 

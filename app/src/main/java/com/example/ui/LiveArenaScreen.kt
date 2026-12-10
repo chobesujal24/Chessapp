@@ -1109,9 +1109,10 @@ fun LiveArenaScreen(
                                             super.doUpdateVisitedHistory(view, url, isReload)
                                             val candidate = url ?: view?.url
                                             if (LiveOriginPolicy.isTrustedBridgeUrl(candidate)) {
-                                                viewModel.onWebViewUrlChanged(candidate)
+                                                val gameChanged = viewModel.onWebViewUrlChanged(candidate)
                                                 runCatching {
                                                     view?.evaluateJavascript(AcasWebBridgeScripts.RENDERER_STABILITY_SHIM, null)
+                                                    if (gameChanged) view?.evaluateJavascript(AcasWebBridgeScripts.effectiveInjectionScript(), null)
                                                 }
                                             }
                                         }

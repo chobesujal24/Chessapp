@@ -279,7 +279,7 @@ test('maiaWorker latches tokenChannels only after session.run() succeeds', async
     assert.ok(latchIdx > runIdx, 'tokenChannels must not be latched before session.run() succeeds');
 });
 
-test('inference.js sends top-K moves and White win probability via resultDetail when available', async () => {
+test('inference.js sends the full legal Maia 3 policy and White win probability via resultDetail', async () => {
     window.unloadModel();
     resetLogs();
     const detailed = [];
@@ -307,7 +307,8 @@ test('inference.js sends top-K moves and White win probability via resultDetail 
         assert.equal(detailed[0].id, 30);
         const { payload } = detailed[0];
         assert.equal(payload.error, '');
-        assert.equal(payload.moves.length, 8);
+        assert.equal(payload.moves.length, 20);
+        assert.equal(new Set(payload.moves.map(item => item.move)).size, 20);
         assert.equal(payload.move, payload.moves[0].move);
         assert.ok(payload.value > 0.8 && payload.value <= 1.0, `expected high White winProb, got ${payload.value}`);
     } finally {
@@ -345,3 +346,87 @@ test('LegacyMaia forwards ranked top moves and White win probability', async () 
     legacy.dispose();
 });
 
+
+
+test('cancelling in-flight inference restarts the worker for the next position', async () => {
+    window.unloadModel();
+    resetLogs();
+    const warm = window.warmUp('base');
+    const first = workers.at(-1);
+    first.emit({ type: 'status', status: 'ready', tokenChannels: 12 });
+    await warm;
+    window.predict(501, 'base', 1500, 1500, START_FEN, [START_FEN]);
+    await tick();
+    assert.ok(first.messages.some(m => m.type === 'inference'));
+    window.cancelPrediction(501);
+    window.predict(502, 'base', 1500, 1500, START_FEN, [START_FEN]);
+    await tick();
+    const next = workers.at(-1);
+    assert.equal(first.terminated, true);
+    assert.notEqual(first, next);
+    assert.ok(!statuses.some(([phase]) => phase === 'failed'));
+    next.emit({ type: 'status', status: 'ready', tokenChannels: 12 });
+    await tick();
+    assert.equal(answerInference(next), 1);
+    await tick();
+    assert.ok(results.some(([id, , , error]) => id === 502 && !error));
+    assert.ok(!results.some(([id]) => id === 501));
+});
+
+
+test('Fusion retries a failed inference with a fresh worker and real policy', async () => {
+    window.unloadModel();
+    resetLogs();
+    const warm = window.warmUp('base');
+    const first = workers.at(-1);
+    first.emit({ type: 'status', status: 'ready', tokenChannels: 12 });
+    await warm;
+    window.predict(601, 'base', 2600, 1500, START_FEN, [START_FEN], true);
+    await tick();
+    const failed = first.messages.splice(0).find(m => m.type === 'inference');
+    first.emit({ type: 'error', id: failed.id, message: 'temporary inference failure' });
+    await tick(320);
+    const next = workers.at(-1);
+    assert.notEqual(first, next);
+    assert.equal(first.terminated, true);
+    next.emit({ type: 'status', status: 'ready', tokenChannels: 12 });
+    await tick();
+    assert.equal(answerInference(next), 1);
+    await tick();
+    assert.ok(results.some(([id, move, , error]) => id === 601 && move && !error));
+});
+
+test('Fusion reports failure after three unsuccessful worker generations', async () => {
+    window.unloadModel();
+    resetLogs();
+    const warm = window.warmUp('base');
+    let worker = workers.at(-1);
+    worker.emit({ type: 'status', status: 'ready', tokenChannels: 12 });
+    await warm;
+    window.predict(602, 'base', 2600, 1500, START_FEN, [START_FEN], true);
+    for (let attempt = 0; attempt < 3; attempt++) {
+        await tick();
+        const request = worker.messages.splice(0).find(m => m.type === 'inference');
+        assert.ok(request);
+        worker.emit({ type: 'error', id: request.id, message: 'broken inference' });
+        if (attempt < 2) {
+            await tick(attempt === 0 ? 320 : 570);
+            const next = workers.at(-1);
+            assert.notEqual(worker, next);
+            worker = next;
+            worker.emit({ type: 'status', status: 'ready', tokenChannels: 12 });
+        }
+    }
+    await tick();
+    assert.ok(results.some(([id, move, , error]) => id === 602 && !move && error === 'broken inference'));
+    const count = workers.length;
+    window.predict(603, 'base', 2600, 1500, START_FEN, [START_FEN], true);
+    await tick();
+    assert.equal(workers.length, count, 'exhausted recovery does not spin on new positions');
+    assert.ok(results.some(([id, move, , error]) => id === 603 && !move && error));
+    const retry = window.retryModel('base');
+    const restarted = workers.at(-1);
+    assert.equal(workers.length, count + 1);
+    restarted.emit({ type: 'status', status: 'ready', tokenChannels: 12 });
+    assert.equal(await retry, true);
+});
