@@ -1060,18 +1060,29 @@ private fun EngineProfileCard(
                 )
                 }
                 NeumorphicSliderRow(
-                    label = "Move Time (ms)",
+                    label = if (profile.kind == EngineKind.NATIVE_STOCKFISH_UCI) "Max Move Time (ms; 0 = no cap)" else "Move Time (ms)",
                     valueText = "${profile.moveTimeMs} ms",
-                    value = profile.moveTimeMs.toFloat(),
-                    range = if (profile.kind == EngineKind.FAIRY_VARIANT || profile.kind == EngineKind.WASM_FALLBACK) 150f..6000f else 150f..15000f,
+                    value = profile.moveTimeMs.toFloat().coerceAtLeast(if (profile.kind == EngineKind.NATIVE_STOCKFISH_UCI) 0f else 150f),
+                    range = if (profile.kind == EngineKind.NATIVE_STOCKFISH_UCI) 0f..15000f else if (profile.kind == EngineKind.FAIRY_VARIANT || profile.kind == EngineKind.WASM_FALLBACK) 150f..6000f else 150f..15000f,
                     steps = 0,
                     onValueChange = {
-                        val snapped = ((it / 100f).roundToInt() * 100).coerceIn(150,
+                        val native = profile.kind == EngineKind.NATIVE_STOCKFISH_UCI
+                        val increment = if (native) 25f else 100f
+                        val snapped = ((it / increment).roundToInt() * increment).roundToInt().coerceIn(if (native) 0 else 150,
                             if (profile.kind == EngineKind.FAIRY_VARIANT || profile.kind == EngineKind.WASM_FALLBACK) 6000 else 15000)
                         onUpdate(profile.copy(moveTimeMs = snapped))
                     }
                 )
 
+                if (profile.kind == EngineKind.NATIVE_STOCKFISH_UCI) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf(0, 25, 50, 100, 300).forEach { ms ->
+                            FilterChip(selected = profile.moveTimeMs == ms,
+                                onClick = { onUpdate(profile.copy(moveTimeMs = ms)) },
+                                label = { Text(if (ms == 0) "No time cap" else "$ms ms") })
+                        }
+                    }
+                }
                 if (profile.kind == EngineKind.NATIVE_STOCKFISH_UCI || profile.kind == EngineKind.EXTERNAL_WS) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(

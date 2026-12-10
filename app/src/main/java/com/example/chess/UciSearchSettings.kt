@@ -4,7 +4,7 @@ package com.example.chess
  * UCI search command builder and custom `setoption` sanitizer.
  * - Depth `0` means no explicit depth limit.
  * - Nodes `0` means no explicit node limit (`go nodes N` activates when `> 0`).
- * - A movetime cap always remains safe and bounded.
+ * - Positive nodes replace depth; zero movetime omits an additional time cap.
  */
 internal object UciSearchSettings {
     const val MIN_NODES = 1_000L
@@ -29,14 +29,15 @@ internal object UciSearchSettings {
     fun goCommand(depth: Int, moveTimeMs: Int, nodes: Long = 0L): String = buildString {
         val n = nodeLimit(nodes)
         if (n != null) {
+            // As in A.C.A.S standard search, positive nodes replace the depth goal.
             append("go nodes ").append(n)
+            if (moveTimeMs > 0) append(" movetime ").append(moveTimeMs.coerceIn(1, 15_000))
+        } else if (moveTimeMs > 0) {
+            append("go movetime ").append(moveTimeMs.coerceIn(1, 15_000))
             depthLimit(depth)?.let { append(" depth ").append(it) }
-            if (moveTimeMs > 0) {
-                append(" movetime ").append(moveTimeMs.coerceIn(150, 15_000))
-            }
         } else {
-            append("go movetime ").append(moveTimeMs.coerceIn(150, 15_000))
-            depthLimit(depth)?.let { append(" depth ").append(it) }
+            // Zero means no additional time cap, not an instant search.
+            append("go depth ").append(depthLimit(depth) ?: 100)
         }
     }
 

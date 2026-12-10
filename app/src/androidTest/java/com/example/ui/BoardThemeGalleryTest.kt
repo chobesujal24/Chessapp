@@ -31,6 +31,31 @@ import org.junit.Test
 class BoardThemeGalleryTest {
     @get:Rule val compose = createComposeRule()
 
+    @Test fun customBoardLoadsOnlyAppPrivateApprovedFiles() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val directory = java.io.File(context.filesDir, "custom_board").apply { mkdirs() }
+        val target = java.io.File(directory, "board_test.webp")
+        val bitmap = android.graphics.Bitmap.createBitmap(8, 8, android.graphics.Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(android.graphics.Color.BLUE)
+        @Suppress("DEPRECATION")
+        target.outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.WEBP, 100, it) }
+        bitmap.recycle()
+        try {
+            assertTrue(BoardTextureAtlas.fullBoardImage(context, "custom_image", target.name) != null)
+            assertTrue(BoardTextureAtlas.fullBoardImage(context, "custom_image", "../board_test.webp") == null)
+            assertTrue(BoardTextureAtlas.fullBoardImage(context, "club_green", target.name) == null)
+        } finally { target.delete() }
+    }
+
+    @Test fun suppliedIcyBoardKeepsItsOriginalPixels() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val bitmap = BitmapFactory.decodeResource(context.resources, R.drawable.board_icy_sea)
+        assertEquals(1600, bitmap.width)
+        assertEquals(1600, bitmap.height)
+        assertEquals(android.graphics.Color.rgb(204, 218, 224), bitmap.getPixel(100, 100))
+        assertEquals(android.graphics.Color.rgb(128, 161, 181), bitmap.getPixel(300, 100))
+    }
+
     @Test fun frostTileHasVariationAndSeamlessEdges() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val bitmap = BitmapFactory.decodeResource(context.resources, R.drawable.btex_frost)

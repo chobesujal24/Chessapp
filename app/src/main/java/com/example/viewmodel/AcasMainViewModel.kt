@@ -1310,35 +1310,6 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    private fun evaluateLiveBar(pos: ChessPosition, history: List<ChessPosition>) {
-        if (usesMaiaEvalBarFor(pos.variant)) {
-            liveBarJob?.cancel()
-            liveBarTarget = null
-            _liveState.update { if (it.barEvaluation != null) it.copy(barEvaluation = null) else it }
-            return
-        }
-        val target = pos.toFen()
-        if (liveBarTarget == target && (liveBarJob?.isActive == true || _liveState.value.barEvaluation?.fen == target)) return
-        liveBarJob?.cancel()
-        liveBarTarget = target
-        _liveState.update { it.copy(barEvaluation = null) }
-        val alignedBar = barProfileFor(conserveMemory = true)
-        liveBarJob = viewModelScope.launch {
-            engineCoordinator.evaluatePositionStream(pos, listOf(alignedBar), positionHistory = history).collect { update ->
-                val eval = update.evaluation
-                // Only accept a completed evaluation: a depth-0 snapshot means no
-                // legal line was produced and must not replace the bar.
-                if (eval.depth > 0 && eval.activeEngineNames.any {
-                        it == StockfishProfiles.FULL_NAME || it == "Local Kotlin search" || it == "Local rules"
-                    }) {
-                    _liveState.update { current ->
-                        if (_liveAnalysisPaused.value || current.detectedFen != target) current else current.copy(barEvaluation = eval)
-                    }
-                }
-            }
-        }
-    }
-
     /**
      * The main Studio search already runs Stockfish 19 Full at full strength, so it doubles as
      * the eval bar instead of a second search contending for the single native session.
@@ -1670,8 +1641,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             val pos = ChessBoardEngine.fromFen(fen, ChessVariant.STANDARD)
             val basePerspective = if (_liveState.value.playerColorWhite ?: orientationWhite) PieceColor.WHITE else PieceColor.BLACK
             val perspective = if (s.reverseSideMode) basePerspective.opposite() else basePerspective
-            if (!com.example.live.shouldSearchLiveTurn(s.onlyCalculateOwnTurn, pos.sideToMove == perspective,
-                    s.showPremoveArrow, s.showOpponentMoveGuess)) {
+            if (!com.example.live.shouldSearchLiveTurn(s.onlyCalculateOwnTurn, pos.sideToMove == perspective)) {
                 // Keep observed history, but start neither the main engine, eval bar nor Maia.
                 if (livePositionHistory.lastOrNull()?.toFen() != fen) {
                     livePositionHistory.addLast(pos)
@@ -1719,12 +1689,10 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
 
             val useMaiaPrimary = isMaiaPrimaryFor(ChessVariant.STANDARD, s)
             val useMaiaBar = usesMaiaEvalBarFor(ChessVariant.STANDARD, s)
-            val liveSharesNativeBar = com.example.live.mayShareNativeBar(s.liveShareEvalBar, s.engineProfiles,
-                useMaiaPrimary, useMaiaBar, isMaiaFusionFor(ChessVariant.STANDARD, s))
-            val liveBarSharesMain = liveSharesNativeBar || NativeStockfishClient.mainSearchProvidesFullBar(
-                s.engineProfiles, ChessVariant.STANDARD, useMaiaPrimary, useMaiaBar, isMaiaFusionFor(ChessVariant.STANDARD, s)
-            )
-            if (liveBarSharesMain) shareLiveBarWithMainSearch(fen) else evaluateLiveBar(pos, historySnapshot)
+            // Live uses the active analysis score for the bar: never start a competing
+            // Full Stockfish search for a different engine or a rapid board update.
+            if (!useMaiaBar) shareLiveBarWithMainSearch(fen)
+            else _liveState.update { it.copy(barEvaluation = null) }
 
             if (useMaiaPrimary) {
                 // Primary engine role: Maia draws ranked solid arrows (#1–#3) directly
@@ -1752,6 +1720,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                     if (it.detectedFen != fen) it
                     else it.copy(
                         evaluation = primaryEval,
+                        barEvaluation = if (!useMaiaBar && predicted != null) primaryEval else null,
                         isEvaluating = false,
                         maiaStatusLine = if (predicted != null) null else it.maiaStatusLine
                     )
@@ -1852,8 +1821,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                         evaluation = if (com.example.live.shouldPublishLiveEngineUpdate(s.liveOnlyTopMoves, update.isFinal))
                             eval.withCachedNeuralArrow(pos, perspective, sampleFusion = update.isFinal) else null,
                         isEvaluating = !update.isFinal,
-                        barEvaluation = if (liveBarSharesMain && (NativeStockfishClient.isFullBarSnapshot(eval) ||
-                                (liveSharesNativeBar && eval.depth > 0))) eval else it.barEvaluation
+                        barEvaluation = if (!useMaiaBar && eval.depth > 0) eval else it.barEvaluation
                     )
                 }
                 if (update.isFinal) {
@@ -1879,13 +1847,6 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 }
             }
 
-            if (liveBarSharesMain && !liveSharesNativeBar && finalEval?.let { NativeStockfishClient.isFullBarSnapshot(it) } != true &&
-                _liveState.value.detectedFen == fen
-            ) {
-                // The shared search ended without a Stockfish 19 Full result: settle the bar independently.
-                liveBarTarget = null
-                evaluateLiveBar(pos, historySnapshot)
-            }
             val eval = finalEval ?: return@launch
             if (_liveState.value.detectedFen != fen) return@launch
             // Compute instant Live Move Feedback badge (A.C.A.S. v2.6)
@@ -1928,10 +1889,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             } else {
                 liveBarJob?.join()
                 if (_liveState.value.detectedFen != fen) return@launch
-                _liveState.value.barEvaluation?.takeIf { it.fen == fen }
-                    ?: if (liveSharesNativeBar) eval else engineCoordinator.evaluatePosition(
-                        pos = pos, profiles = listOf(barProfileFor(conserveMemory = true)),
-                        bookHitUci = bookHit, perspective = perspective, positionHistory = historySnapshot)
+                _liveState.value.barEvaluation?.takeIf { it.fen == fen } ?: eval
             }
             if (_liveState.value.detectedFen != fen) return@launch
             val payload = buildCoachPayload(
@@ -4006,6 +3964,74 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { prefsStore.setBoardTheme(id) }
     }
 
+    private val customBoardMutex = Mutex()
+
+    fun importCustomBoardImage(uri: Uri) {
+        viewModelScope.launch {
+            customBoardMutex.withLock {
+                val app = getApplication<Application>()
+                val directory = java.io.File(app.filesDir, "custom_board")
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        check(directory.exists() || directory.mkdirs()) { "Cannot create image directory" }
+                        val temp = java.io.File.createTempFile("import_", ".tmp", directory)
+                        try {
+                            val input = app.contentResolver.openInputStream(uri) ?: error("Cannot open image")
+                            input.use { source -> temp.outputStream().use { dest ->
+                                val buffer = ByteArray(16 * 1024)
+                                var total = 0L
+                                while (true) {
+                                    val read = source.read(buffer)
+                                    if (read < 0) break
+                                    total += read
+                                    require(total <= 20L * 1024 * 1024) { "Image exceeds 20 MB" }
+                                    dest.write(buffer, 0, read)
+                                }
+                            } }
+                            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                            android.graphics.BitmapFactory.decodeFile(temp.path, bounds)
+                            require(bounds.outMimeType == "image/png" || bounds.outMimeType == "image/webp") { "Select a PNG or WebP image" }
+                            require(bounds.outWidth in 1..16384 && bounds.outHeight in 1..16384) { "Invalid image dimensions" }
+                            var sample = 1
+                            while (maxOf(bounds.outWidth / sample, bounds.outHeight / sample) > 2048) sample *= 2
+                            val bitmap = android.graphics.BitmapFactory.decodeFile(temp.path, android.graphics.BitmapFactory.Options().apply { inSampleSize = sample })
+                                ?: error("Could not decode image")
+                            val target = java.io.File(directory, "board_${java.util.UUID.randomUUID()}.webp")
+                            try {
+                                target.outputStream().use { output ->
+                                    @Suppress("DEPRECATION")
+                                    val format = if (android.os.Build.VERSION.SDK_INT >= 30) android.graphics.Bitmap.CompressFormat.WEBP_LOSSLESS else android.graphics.Bitmap.CompressFormat.WEBP
+                                    check(bitmap.compress(format, 100, output)) { "Could not save image" }
+                                }
+                            } catch (e: Exception) { target.delete(); throw e } finally { bitmap.recycle() }
+                            target.name
+                        } finally { temp.delete() }
+                    }
+                }
+                result.fold(onSuccess = { name ->
+                    prefsStore.setCustomBoardFile(name)
+                    withContext(Dispatchers.IO) {
+                        directory.listFiles()?.filter { it.name.startsWith("board_") && it.name != name }?.forEach { it.delete() }
+                    }
+                    _statusBanner.value = "Custom board image selected."
+                }, onFailure = { error -> _statusBanner.value = "Could not import board: ${error.message}" })
+            }
+        }
+    }
+
+    fun resetCustomBoardImage() {
+        viewModelScope.launch {
+            customBoardMutex.withLock {
+                prefsStore.setCustomBoardFile("")
+                withContext(Dispatchers.IO) {
+                    java.io.File(getApplication<Application>().filesDir, "custom_board").listFiles()
+                        ?.filter { it.name.startsWith("board_") }?.forEach { it.delete() }
+                }
+                _statusBanner.value = "Custom board image removed."
+            }
+        }
+    }
+
     fun selectArrowPalette(id: String) {
         viewModelScope.launch { prefsStore.setArrowPalette(id) }
     }
@@ -4297,7 +4323,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             prefsStore.applyLowLatencyPreset()
             kotlinx.coroutines.withTimeoutOrNull(1_000) {
                 settings.first { it.moveDisplayDelayMs == 0 && it.onlyCalculateOwnTurn &&
-                    !it.showPremoveArrow && !it.showOpponentMoveGuess && !it.liveOnlyTopMoves && it.liveShareEvalBar }
+                    !it.showPremoveArrow && !it.showOpponentMoveGuess && !it.liveOnlyTopMoves }
             }
             val live = _liveState.value
             if (live.boardDetected && live.detectedFen.isNotBlank() && !_liveAnalysisPaused.value) {
@@ -4307,16 +4333,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun setLiveShareEvalBar(enabled: Boolean) {
-        viewModelScope.launch {
-            prefsStore.setLiveShareEvalBar(enabled)
-            val applied = kotlinx.coroutines.withTimeoutOrNull(1_000) { settings.first { it.liveShareEvalBar == enabled } }
-                ?: return@launch
-            val live = _liveState.value
-            if (applied.liveShareEvalBar == enabled && live.boardDetected && live.detectedFen.isNotBlank() && !_liveAnalysisPaused.value) {
-                evaluateLiveFen(live.detectedFen, live.orientationWhite, live.detectedHost, speakAlert = false)
-            }
-        }
+    fun setLiveRenderExternal(enabled: Boolean) {
+        viewModelScope.launch { prefsStore.setLiveRenderExternal(enabled) }
     }
 
     fun setLiveOnlyTopMoves(enabled: Boolean) {

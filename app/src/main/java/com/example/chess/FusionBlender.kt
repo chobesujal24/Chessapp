@@ -348,8 +348,8 @@ object FusionBlender {
                 kind = EngineKind.NATIVE_STOCKFISH_UCI, depth = 12)
 
     fun fusionMoveTime(profile: EngineProfile): Int? =
-        if (profile.searchNodes > 0 && profile.moveTimeMs <= 0) null
-        else profile.moveTimeMs.coerceIn(150, 15_000)
+        if (profile.moveTimeMs <= 0) null
+        else profile.moveTimeMs.coerceIn(1, 15_000)
 
     /** Fusion's objective search must not inherit a deliberately weakened bot profile. */
     fun fusionSearchProfile(profile: EngineProfile, options: FusionAlphaOptions, legalMoveCount: Int): EngineProfile {
