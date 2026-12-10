@@ -34,7 +34,7 @@ test('losing the board clears the FEN deduplication key so reconnection is repor
   assert.ok(body, 'scanBoard must be present in the shipped injection script');
   const context = {
     activeBoardEl: null, lastFenSent: 'old fen', lastReportedPlayerColor: 'w', pendingBoardPart: 'pending',
-    document: {}, findBoardElement: () => null, ensureSvgOverlay: () => {},
+    document: {}, syncObservedGame: () => {}, findBoardElement: () => null, ensureSvgOverlay: () => {},
     postBridge: () => {}, location: { hostname: 'www.chess.com' },
   };
   vm.runInNewContext(`(function scanBoard() {${body}\n})()`, context);
@@ -53,4 +53,31 @@ test('an explicit rescan re-emits an unchanged board after navigation', () => {
   context.window.__ACAS_SCAN_NOW__();
   assert.equal(context.lastFenSent, '');
   assert.equal(scans, 1);
+});
+
+test('SPA game change clears previous position and result history, but same-game rescans retain it', () => {
+  const kotlin = readFileSync('app/src/main/java/com/example/live/AcasWebBridgeScripts.kt', 'utf8');
+  const body = kotlin.match(/function syncObservedGame\(\) \{([\s\S]*?)\n          \}/)?.[1];
+  assert.ok(body, 'syncObservedGame must be present in the shipped injection script');
+  let gameKey = 'site:game/old';
+  const cancelled = [];
+  const context = {
+    currentGameKey: () => gameKey, observedGameKey: gameKey,
+    lastFenSent: 'old fen', lastBoardPart: 'old position', lastGrid: [['P']],
+    pendingBoardPart: 'pending', lastReportedPlayerColor: 'w',
+    recordedSanMoves: ['e4', 'e5'], lastFinishedSignature: 'old result',
+    window: { __ACAS_SETTLE__: 17 }, clearTimeout: id => cancelled.push(id),
+  };
+  const sync = vm.runInNewContext(`(function syncObservedGame() {${body}\n})`, context);
+  sync();
+  assert.equal(context.lastBoardPart, 'old position');
+  assert.deepEqual(context.recordedSanMoves, ['e4', 'e5']);
+  gameKey = 'site:game/new';
+  sync();
+  assert.equal(context.observedGameKey, gameKey);
+  for (const key of ['lastFenSent', 'lastBoardPart', 'pendingBoardPart', 'lastReportedPlayerColor', 'lastFinishedSignature']) assert.equal(context[key], '');
+  assert.equal(context.lastGrid, null);
+  assert.equal(context.recordedSanMoves.length, 0);
+  assert.deepEqual(cancelled, [17]);
+  assert.equal(context.window.__ACAS_SETTLE__, null);
 });

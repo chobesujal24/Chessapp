@@ -585,6 +585,7 @@ object AcasWebBridgeScripts {
           let pendingBoardPart = '';
           let lastFinishedSignature = '';
           let recordedSanMoves = [];
+          let observedGameKey = '';
           let lockedGameKey = '';
           let lockedPlayerColor = '';
           let lastReportedPlayerColor = '';
@@ -1661,7 +1662,25 @@ object AcasWebBridgeScripts {
             return epCandidate;
           }
 
+          function syncObservedGame() {
+            const gameKey = currentGameKey();
+            if (gameKey === observedGameKey) return;
+            observedGameKey = gameKey;
+            // Positions and moves from a previous SPA game are not evidence about this one.
+            // In particular they must not determine its side to move, en passant or result.
+            lastFenSent = '';
+            lastBoardPart = '';
+            lastGrid = null;
+            pendingBoardPart = '';
+            lastReportedPlayerColor = '';
+            recordedSanMoves = [];
+            lastFinishedSignature = '';
+            clearTimeout(window.__ACAS_SETTLE__);
+            window.__ACAS_SETTLE__ = null;
+          }
+
           function scanBoard() {
+            syncObservedGame();
             const activeVisible = activeBoardEl && document.contains(activeBoardEl) &&
               activeBoardEl.getBoundingClientRect().width > 80;
             const boardEl = activeVisible ? activeBoardEl : findBoardElement();
