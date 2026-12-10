@@ -127,7 +127,7 @@ class ChessSoundEngine(private val context: Context? = null) {
                     loadShippedSamples(event, pack) ?: synthesize(event, pack)
                 }
                 ensureSoundPoolLoaded(event, pack)
-                playPcmFallback(samples)
+                playPcmFallback(samples, soundPlaybackVolume(event))
             }
         }
     }
@@ -478,7 +478,7 @@ class ChessSoundEngine(private val context: Context? = null) {
         return out
     }
 
-    private suspend fun playPcmFallback(samples: ShortArray) {
+    private suspend fun playPcmFallback(samples: ShortArray, volume: Float) {
         val minBuf = AudioTrack.getMinBufferSize(
             sampleRate,
             AudioFormat.CHANNEL_OUT_MONO,
@@ -504,6 +504,7 @@ class ChessSoundEngine(private val context: Context? = null) {
             .build()
 
         try {
+            track.setVolume(volume)
             track.write(samples, 0, samples.size)
             track.play()
             val sleepMs = ((samples.size.toLong() * 1000L) / sampleRate) + 35L
