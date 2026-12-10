@@ -1674,43 +1674,90 @@ private fun PlayMatchControlCard(
                     ChessBotRoster.bots.forEach { bot ->
                         val isSel = bot.id == studio.selectedBotId
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
+                            shape = RoundedCornerShape(16.dp),
                             color = if (isSel) cs.primaryContainer else cs.surfaceContainerLow,
-                            border = BorderStroke(1.dp, if (isSel) cs.primary else cs.outlineVariant),
+                            border = BorderStroke(
+                                width = if (isSel) 1.6.dp else 1.dp,
+                                color = if (isSel) cs.primary else cs.outlineVariant
+                            ),
                             modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(16.dp))
                                 .clickable { onSelectBot(bot.id) }
                                 .testTag("studio_bot_${bot.id}")
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                             ) {
                                 Image(
                                     painter = painterResource(id = bot.avatarRes),
                                     contentDescription = bot.name,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier
-                                        .size(28.dp)
-                                        .clip(CircleShape)
+                                        .size(46.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .border(
+                                            width = if (isSel) 1.5.dp else 0.8.dp,
+                                            color = if (isSel) cs.primary else cs.outlineVariant,
+                                            shape = RoundedCornerShape(12.dp)
+                                        )
                                 )
                                 Column {
-                                    Text(
-                                        text = "${bot.name} (${bot.rating})",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = if (isSel) cs.onPrimaryContainer else cs.onSurface
-                                    )
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        Text(
+                                            text = bot.name,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isSel) cs.onPrimaryContainer else cs.onSurface
+                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = if (isSel) cs.primary.copy(alpha = 0.18f) else cs.secondaryContainer,
+                                        ) {
+                                            Text(
+                                                text = bot.badge,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (isSel) cs.primary else cs.onSecondaryContainer,
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    }
                                     Text(
                                         text = bot.tier,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = if (isSel) cs.onPrimaryContainer.copy(alpha = 0.8f) else cs.onSurfaceVariant
+                                        color = if (isSel) cs.onPrimaryContainer.copy(alpha = 0.8f) else cs.onSurfaceVariant,
+                                        maxLines = 1
                                     )
                                 }
                             }
                         }
                     }
+                }
+
+                // Selected-opponent blurb, mirroring chess.com's bot detail line.
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Image(
+                        painter = painterResource(id = activeBot.avatarRes),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                    )
+                    Text(
+                        text = activeBot.description,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = cs.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
 
@@ -1860,20 +1907,44 @@ private fun PlayMatchControlCard(
             }
 
             if (studio.botStatusLine.isNotBlank() || studio.isBotThinking) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = cs.surfaceContainerLow,
+                val oppAvatar = if (studio.playMode == StudioPlayMode.PLAY_COACH) persona.avatarRes else activeBot.avatarRes
+                val oppName = if (studio.playMode == StudioPlayMode.PLAY_COACH) persona.name else activeBot.name
+                Row(
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        text = if (studio.isBotThinking) {
-                            val opp = if (studio.playMode == StudioPlayMode.PLAY_COACH) persona.name else activeBot.name
-                            "$opp is thinking…"
-                        } else studio.botStatusLine,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = cs.onSurface,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                    Image(
+                        painter = painterResource(id = oppAvatar),
+                        contentDescription = oppName,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .border(1.dp, cs.outlineVariant, RoundedCornerShape(10.dp))
                     )
+                    Surface(
+                        shape = RoundedCornerShape(topStart = 4.dp, topEnd = 14.dp, bottomStart = 14.dp, bottomEnd = 14.dp),
+                        color = cs.surfaceContainerLow,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = oppName,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = cs.primary,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = if (studio.isBotThinking) {
+                                    "$oppName is thinking…"
+                                } else studio.botStatusLine,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onSurface
+                            )
+                        }
+                    }
                 }
             }
 
