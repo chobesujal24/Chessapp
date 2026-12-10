@@ -81,7 +81,7 @@ class BoardThemeGalleryTest {
         compose.onNodeWithText("Stone").performScrollTo().performClick()
         compose.onNodeWithTag("board_theme_swatch_${first.id}").assertDoesNotExist()
         compose.onNodeWithTag("board_theme_swatch_${stone.id}").assertExists().performClick()
-        compose.onNodeWithText("All").performClick()
+        compose.onNodeWithText("All").performScrollTo().performClick()
         compose.onNodeWithTag("board_theme_swatch_${stone.id}").performScrollTo().assertIsSelected()
     }
 }
