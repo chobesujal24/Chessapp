@@ -231,14 +231,14 @@ fun LiveArenaScreen(
     val liveOwnTurnVisible = !settings.onlyCalculateOwnTurn ||
         live.detectedFen.split(' ').getOrNull(1) == if (displayedPlayerWhite) "w" else "b"
     // Stockfish/Maia start evaluating immediately; moveDisplayDelayMs holds visual reveal.
-    var liveDelayPending by remember { mutableStateOf(false) }
+    // Initialize synchronously for each position: waiting until LaunchedEffect runs can
+    // expose the previous position's hints for a frame on a newly detected board.
+    var liveDelayPending by remember(live.detectedFen, settings.moveDisplayDelayMs, live.boardDetected) {
+        mutableStateOf(live.boardDetected && live.detectedFen.isNotBlank() && settings.moveDisplayDelayMs > 0)
+    }
     LaunchedEffect(live.detectedFen, settings.moveDisplayDelayMs, live.boardDetected) {
-        val delayMs = settings.moveDisplayDelayMs
-        if (!live.boardDetected || live.detectedFen.isBlank() || delayMs <= 0) {
-            liveDelayPending = false
-        } else {
-            liveDelayPending = true
-            delay(delayMs.toLong())
+        if (liveDelayPending) {
+            delay(settings.moveDisplayDelayMs.toLong())
             liveDelayPending = false
         }
     }
