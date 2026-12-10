@@ -227,22 +227,23 @@ fun LiveArenaScreen(
     val liveFinishedGame by viewModel.liveFinishedGame.collectAsStateWithLifecycle()
     val neuralMaiaSelection by viewModel.neuralMaiaSelection.collectAsStateWithLifecycle()
     val assistanceConcealed by viewModel.assistanceConcealed.collectAsStateWithLifecycle()
+    val liveAnalysisPaused by viewModel.liveAnalysisPaused.collectAsStateWithLifecycle()
     val displayedPlayerWhite = (live.playerColorWhite ?: live.orientationWhite) != settings.reverseSideMode
     val liveOwnTurnVisible = !settings.onlyCalculateOwnTurn ||
         live.detectedFen.split(' ').getOrNull(1) == if (displayedPlayerWhite) "w" else "b"
     // Stockfish/Maia start evaluating immediately; moveDisplayDelayMs holds visual reveal.
-    var liveDelayPending by remember { mutableStateOf(false) }
-    LaunchedEffect(live.detectedFen, settings.moveDisplayDelayMs, live.boardDetected) {
-        val delayMs = settings.moveDisplayDelayMs
-        if (!live.boardDetected || live.detectedFen.isBlank() || delayMs <= 0) {
-            liveDelayPending = false
-        } else {
-            liveDelayPending = true
-            delay(delayMs.toLong())
+    // Initialize synchronously for each position: waiting until LaunchedEffect runs can
+    // expose the previous position's hints for a frame on a newly detected board.
+    var liveDelayPending by remember(live.detectedFen, settings.moveDisplayDelayMs, live.boardDetected, liveAnalysisPaused) {
+        mutableStateOf(!liveAnalysisPaused && live.boardDetected && live.detectedFen.isNotBlank() && settings.moveDisplayDelayMs > 0)
+    }
+    LaunchedEffect(live.detectedFen, settings.moveDisplayDelayMs, live.boardDetected, liveAnalysisPaused) {
+        if (liveDelayPending) {
+            delay(settings.moveDisplayDelayMs.toLong())
             liveDelayPending = false
         }
     }
-    val liveHintsVisible = !assistanceConcealed && liveOwnTurnVisible && !settings.onlySuggestPiece && !liveDelayPending
+    val liveHintsVisible = !liveAnalysisPaused && !assistanceConcealed && liveOwnTurnVisible && !settings.onlySuggestPiece && !liveDelayPending
     val cs = MaterialTheme.colorScheme
     val theme = LocalAcasTheme.current
     val persona = viewModel.currentPersona()
@@ -362,6 +363,7 @@ fun LiveArenaScreen(
         live.hangingMarkers,
         live.liveMoveFeedback,
         assistanceConcealed,
+        liveAnalysisPaused,
         liveDelayPending,
         settings.ghostMode,
         settings.showSquareHeatmap,
@@ -406,17 +408,17 @@ fun LiveArenaScreen(
                 onlyOwnTurn = settings.onlyCalculateOwnTurn,
                 movesOnDemand = false,
                 selectedSquare = null,
-                concealed = assistanceConcealed,
+                concealed = assistanceConcealed || liveAnalysisPaused,
                 delayPending = liveDelayPending
             )
         } else {
-            if (assistanceConcealed || liveDelayPending) null else live.evaluation
+            if (assistanceConcealed || liveAnalysisPaused || liveDelayPending) null else live.evaluation
         }
         val js = AcasWebBridgeScripts.buildRenderJsCall(
             evaluation = filteredEval,
             expectedFen = live.detectedFen,
             orientationWhite = live.orientationWhite,
-            ghostMode = settings.ghostMode || assistanceConcealed,
+            ghostMode = settings.ghostMode || assistanceConcealed || liveAnalysisPaused,
             showHeatmap = settings.showSquareHeatmap,
             showMaiaArrow = settings.showMaiaArrow,
             showPremoveArrow = settings.showPremoveArrow,
@@ -431,11 +433,11 @@ fun LiveArenaScreen(
             curvedKnightArrows = settings.curvedKnightArrows,
             showArrowRankBadges = settings.showArrowRankBadges,
             onlySuggestPiece = settings.onlySuggestPiece,
-            bookMoves = if (settings.showOpeningBookArrows && !assistanceConcealed && !liveDelayPending &&
+            bookMoves = if (settings.showOpeningBookArrows && !assistanceConcealed && !liveAnalysisPaused && !liveDelayPending &&
                 (!settings.onlyCalculateOwnTurn || livePos?.sideToMove == displayPlayerColor)) live.bookMoves else emptyList(),
             bookArrowOpacity = settings.bookArrowOpacity,
-            hangingMarkers = if (settings.showHangingPieces && !assistanceConcealed) live.hangingMarkers else emptyList(),
-            liveMoveFeedback = if (settings.showMoveQualityBadges && !assistanceConcealed) live.liveMoveFeedback else null
+            hangingMarkers = if (settings.showHangingPieces && !assistanceConcealed && !liveAnalysisPaused) live.hangingMarkers else emptyList(),
+            liveMoveFeedback = if (settings.showMoveQualityBadges && !assistanceConcealed && !liveAnalysisPaused) live.liveMoveFeedback else null
         )
         val wv = webViewRef
         if (wv != null && wv !in destroyedWebViews && LiveOriginPolicy.isTrustedBridgeUrl(wv.url)) {
@@ -679,6 +681,15 @@ fun LiveArenaScreen(
                                     modifier = Modifier.testTag("live_eval_bar_source_toggle")
                                 )
                             }
+                            DropdownMenuItem(
+                                text = { Text(if (liveAnalysisPaused) "Resume live analysis" else "Pause live analysis") },
+                                leadingIcon = { Icon(Icons.Filled.PowerSettingsNew, contentDescription = null) },
+                                onClick = {
+                                    showLiveMenu = false
+                                    viewModel.setLiveAnalysisPaused(!liveAnalysisPaused)
+                                },
+                                modifier = Modifier.testTag("live_analysis_pause_toggle")
+                            )
                             DropdownMenuItem(
                                 text = {
                                     Text(
@@ -1343,6 +1354,7 @@ fun LiveArenaScreen(
                             )
                             Text(
                                 text = when {
+                                    liveAnalysisPaused -> "Analysis paused"
                                     assistanceConcealed -> "Concealed"
                                     !live.boardDetected -> "Waiting for board..."
                                     settings.onlySuggestPiece -> "Piece-only hints"
@@ -1528,6 +1540,7 @@ fun LiveArenaScreen(
                         }
                         Text(
                             text = when {
+                                liveAnalysisPaused -> "Live analysis paused"
                                 !live.boardDetected -> "Ad-Shielded • ${live.activeSite.displayName}"
                                 assistanceConcealed -> "Assistance concealed"
                                 settings.onlySuggestPiece -> "Piece-only hints"

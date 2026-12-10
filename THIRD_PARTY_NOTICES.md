@@ -1,3 +1,15 @@
+# Board texture
+
+The frost texture in `app/src/main/res/drawable-nodpi/btex_frost.webp` is
+adapted from ambientCG **Snow004**, dedicated to the public domain under
+[CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/):
+https://ambientcg.com/view?id=Snow004 and https://docs.ambientcg.com/license/ .
+The source image `assets/board_snow004_cc0.jpg` was obtained from the
+[ambientCG material mirror](https://github.com/zuujis-cc0/ambientcg-materials-snow/blob/9de9ccb203c4b4712b57ae6e6a45efa96f99e900/Snow004/1K-JPG/Snow004_1K-JPG_Color.jpg)
+(SHA-256 `b60fcabb3f85a85235ed6b9dbea96f4ec4af6ede8ff5db8c3dff9c2a58102217`).
+`scripts/generate_board_textures.py` resizes, desaturates, tints, and blends the
+edges of the image. It is an approximation, not Chess.com artwork.
+
 # Third-party engine
 
 The app bundles native Stockfish 19 Full and Stockfish 19 Lite based on lichess-org/dart-multistockfish commit `94b39d644267e0c5599569d8f7a0dae37d3f2c9f`. Stockfish is GPL-3.0-or-later. Both modified engine sources and the Lite P_hm NNUE are in `third_party/stockfish19`; the full NNUE is fetched at build time and packaged in the APK. The GPL text is also packaged as `stockfish/COPYING.txt`.

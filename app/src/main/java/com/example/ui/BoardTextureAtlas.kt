@@ -13,7 +13,8 @@ import com.example.R
 import com.example.ui.theme.BoardSurfaceStyle
 
 /**
- * Procedurally generated material-inspired tiles for board finishes.
+ * Material-inspired tiles for board finishes. Frost derives from CC0 ambientCG
+ * Snow004; provenance and the other assets are documented in THIRD_PARTY_NOTICES.md.
  *
  * [BoardSurfacePainter] draws the finishes procedurally per square, which keeps the hot
  * 64-square loop allocation-free but provides a lightweight fallback. This

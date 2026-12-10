@@ -229,6 +229,12 @@ data class LiveArenaUiState(
     val hangingMarkers: List<HangingPieceMarker> = emptyList()
 )
 
+/** Preserve board tracking but remove every position-dependent analysis result. */
+internal fun LiveArenaUiState.clearedForAnalysisPause(): LiveArenaUiState = copy(
+    evaluation = null, barEvaluation = null, bookMoves = emptyList(), hangingMarkers = emptyList(),
+    liveMoveFeedback = null, liveOpeningLabel = "", maiaStatusLine = null, isEvaluating = false
+)
+
 /** Drop stale analysis when the live board disappears or its WebView disconnects. */
 internal fun LiveArenaUiState.clearedForDisconnect(): LiveArenaUiState = copy(
     boardDetected = false,
@@ -422,6 +428,10 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
 
     private val _liveFinishedGame = MutableStateFlow<LiveFinishedGameBanner?>(null)
     val liveFinishedGame: StateFlow<LiveFinishedGameBanner?> = _liveFinishedGame.asStateFlow()
+
+    // Session-only: unlike concealment, pause cancels live analysis while board tracking continues.
+    private val _liveAnalysisPaused = MutableStateFlow(false)
+    val liveAnalysisPaused: StateFlow<Boolean> = _liveAnalysisPaused.asStateFlow()
 
     private val _puzzleState = MutableStateFlow(TacticalPuzzleUiState())
     val puzzleState: StateFlow<TacticalPuzzleUiState> = _puzzleState.asStateFlow()
@@ -1147,7 +1157,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         val sideToMove = if (fen.split(' ').getOrNull(1) == "b") PieceColor.BLACK else PieceColor.WHITE
         val fusion = isMaiaFusionFor(ChessVariant.STANDARD)
         _liveState.update { current ->
-            if (current.detectedFen != fen) return@update current
+            if (_liveAnalysisPaused.value || current.detectedFen != fen) return@update current
             val curEval = current.evaluation
             if (curEval?.fen == fen) {
                 if (anchorBestMoveUci != null && curEval.pvLines.firstOrNull()?.movesUci?.firstOrNull() != anchorBestMoveUci) {
@@ -1319,7 +1329,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                         it == StockfishProfiles.FULL_NAME || it == "Local Kotlin search" || it == "Local rules"
                     }) {
                     _liveState.update { current ->
-                        if (current.detectedFen != target) current else current.copy(barEvaluation = eval)
+                        if (_liveAnalysisPaused.value || current.detectedFen != target) current else current.copy(barEvaluation = eval)
                     }
                 }
             }
@@ -1449,6 +1459,34 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         _liveState.update { it.copy(isHudExpanded = expanded) }
     }
 
+    fun setLiveAnalysisPaused(paused: Boolean) {
+        if (_liveAnalysisPaused.value == paused) return
+        _liveAnalysisPaused.value = paused
+        if (paused) {
+            liveEvalJob?.cancel()
+            liveBarJob?.cancel()
+            neuralLiveJob?.cancel()
+            coachStreamJob?.cancel()
+            voiceEngine.stop()
+            _latestPayload.value = null
+            _latestCoachAlert.value = "Live analysis paused."
+            liveBarTarget = null
+            neuralLivePredictionFen = null
+            neuralLiveRequestedAnchor = null
+            lastLiveEvaluatedPos = null
+            lastLiveEvaluatedEval = null
+            livePositionHistory.clear()
+            livePlayedUcis.clear()
+            lastLiveRecognizedOpening = ""
+            _liveState.update { it.clearedForAnalysisPause() }
+        } else {
+            val live = _liveState.value
+            if (live.boardDetected && live.detectedFen.isNotBlank()) {
+                evaluateLiveFen(live.detectedFen, live.orientationWhite, live.detectedHost, speakAlert = false)
+            }
+        }
+    }
+
     fun onWebViewBoardStatus(detected: Boolean, host: String, orientationChar: String) {
         if (!detected && _liveState.value.boardDetected) disconnectLiveSession()
         val safeHost = host.take(120)
@@ -1518,6 +1556,12 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         host: String,
         speakAlert: Boolean
     ) {
+        if (_liveAnalysisPaused.value) {
+            // Keep the current position for resume without starting any engine work.
+            _liveState.update { it.clearedForAnalysisPause().copy(boardDetected = true, detectedFen = fen,
+                orientationWhite = orientationWhite, detectedHost = host.ifBlank { it.activeSite.displayName }) }
+            return
+        }
         val prevState = _liveState.value
         val prevEvalCpWhite = prevState.barEvaluation?.scoreCpWhite ?: 0
         val parsedImmediate = runCatching { ChessBoardEngine.fromFen(fen, ChessVariant.STANDARD) }.getOrNull()
@@ -1762,7 +1806,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 positionHistory = historySnapshot,
                 fusionStockfish = if (useLiveFusion) s.fusionAlpha else null
             ).collect { update ->
-                if (_liveState.value.detectedFen != fen) return@collect
+                if (_liveAnalysisPaused.value || _liveState.value.detectedFen != fen) return@collect
                 val eval = update.evaluation
                 // Reply mode on our own turn needs the engine's leading move first.
                 // A Maia failure must never abort the engine stream below.
