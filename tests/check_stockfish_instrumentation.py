@@ -25,6 +25,7 @@ REQUIRED_METHODS = {
     "com.example.chess.FusionStockfishDeviceTest": ("wasmSearchAndCancellationProduceOnlyCurrentLegalMoves",),
     "com.example.ui.BoardThemeGalleryTest": ("namesAndSelectionRemainAccessibleOnNarrowGallery",),
     "com.example.ui.QueuedPremoveControlTest": ("premoveCanBeCancelledFromTheBoardToolbar",),
+    "com.example.live.LiveBoardReconnectTest": ("samePositionIsReportedAgainAfterBoardDisappears",),
     "com.example.live.LiveBoardViewportTest": (
         "chessComWithoutViewportUsesMobileWidthAndClickableSquareBoard",
         "otherSitesKeepTheirOwnViewportAndBoardSizing",
