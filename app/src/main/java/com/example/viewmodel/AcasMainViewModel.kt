@@ -229,6 +229,12 @@ data class LiveArenaUiState(
     val hangingMarkers: List<HangingPieceMarker> = emptyList()
 )
 
+/** Preserve board tracking but remove every position-dependent analysis result. */
+internal fun LiveArenaUiState.clearedForAnalysisPause(): LiveArenaUiState = copy(
+    evaluation = null, barEvaluation = null, bookMoves = emptyList(), hangingMarkers = emptyList(),
+    liveMoveFeedback = null, liveOpeningLabel = "", maiaStatusLine = null, isEvaluating = false
+)
+
 /** Drop stale analysis when the live board disappears or its WebView disconnects. */
 internal fun LiveArenaUiState.clearedForDisconnect(): LiveArenaUiState = copy(
     boardDetected = false,
@@ -1472,8 +1478,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             livePositionHistory.clear()
             livePlayedUcis.clear()
             lastLiveRecognizedOpening = ""
-            _liveState.update { it.copy(evaluation = null, barEvaluation = null, bookMoves = emptyList(),
-                hangingMarkers = emptyList(), liveMoveFeedback = null, liveOpeningLabel = "", isEvaluating = false) }
+            _liveState.update { it.clearedForAnalysisPause() }
         } else {
             val live = _liveState.value
             if (live.boardDetected && live.detectedFen.isNotBlank()) {
@@ -1553,10 +1558,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     ) {
         if (_liveAnalysisPaused.value) {
             // Keep the current position for resume without starting any engine work.
-            _liveState.update { it.copy(boardDetected = true, detectedFen = fen,
-                orientationWhite = orientationWhite, detectedHost = host.ifBlank { it.activeSite.displayName },
-                evaluation = null, barEvaluation = null, bookMoves = emptyList(), hangingMarkers = emptyList(),
-                liveMoveFeedback = null, isEvaluating = false) }
+            _liveState.update { it.clearedForAnalysisPause().copy(boardDetected = true, detectedFen = fen,
+                orientationWhite = orientationWhite, detectedHost = host.ifBlank { it.activeSite.displayName }) }
             return
         }
         val prevState = _liveState.value
