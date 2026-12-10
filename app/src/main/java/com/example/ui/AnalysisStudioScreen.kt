@@ -824,13 +824,8 @@ fun AnalysisStudioScreen(
                             }
                         }
 
-                        if (activeWorkspace == BoardWorkspaceMode.PLAY) {
-                            studio.queuedPremove?.let { premove ->
-                                QueuedPremoveControl(premove.uci) { viewModel.clearQueuedPremove() }
-                            }
-                        }
-
-                        // Match controls follow the board so transient premove/thinking rows cannot move it.
+                        // Match controls follow the board directly so transient premove/thinking
+                        // rows cannot move it: every conditional row belongs BELOW the card.
                         if (activeWorkspace == BoardWorkspaceMode.PLAY) {
                             PlayMatchControlCard(
                                 studio = studio,
@@ -850,6 +845,10 @@ fun AnalysisStudioScreen(
                                 onRematch = { viewModel.resetStudioBoard() },
                                 onReviewMatch = { viewModel.reviewCurrentStudioGame() }
                             )
+
+                            studio.queuedPremove?.let { premove ->
+                                QueuedPremoveControl(premove.uci) { viewModel.clearQueuedPremove() }
+                            }
                         }
 
                         // Premove Intelligence Strip (only when active)
