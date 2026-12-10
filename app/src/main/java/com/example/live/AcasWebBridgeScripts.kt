@@ -1620,9 +1620,13 @@ object AcasWebBridgeScripts {
           }
 
           function scheduleScan() {
-            clearTimeout(window.__ACAS_DEBOUNCE__);
-            // ~120ms responsive debounce window
-            window.__ACAS_DEBOUNCE__ = setTimeout(scanBoard, 120);
+            // Coalesce bursts without restarting the timer on every animation mutation.
+            // A trailing-only debounce can starve the scan while a clock or animation updates.
+            if (window.__ACAS_DEBOUNCE__) return;
+            window.__ACAS_DEBOUNCE__ = setTimeout(() => {
+              window.__ACAS_DEBOUNCE__ = null;
+              scanBoard();
+            }, 80);
           }
 
           function deriveEnPassantSquare(prevG, newG, prevBoardPart, newBoardPart, prevFen) {
