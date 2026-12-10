@@ -309,6 +309,7 @@ fun ChessgroundBoardCanvas(
     showHeatmap: Boolean,
     showMaiaArrow: Boolean,
     boardThemeId: String,
+    customBoardFile: String = "",
     arrowPaletteId: String,
     arrowStyleId: String = "acas_gradient",
     pieceStyleId: String = "neo",
@@ -349,6 +350,7 @@ fun ChessgroundBoardCanvas(
     val theme = remember(boardThemeId) { AcasBoardThemes.firstOrNull { it.id == boardThemeId } ?: AcasBoardThemes.first() }
     // Photographic material tile for this finish; null falls back to the procedural painter.
     val boardTextureBrush = rememberBoardTextureBrush(theme.surfaceStyle)
+    val fullBoardImage = rememberFullBoardImage(theme.id, customBoardFile)
     val arrowPalette = remember(arrowPaletteId) { AcasArrowPalettes.firstOrNull { it.id == arrowPaletteId } ?: AcasArrowPalettes.first() }
     val arrowStyle = remember(arrowStyleId, renderMoveAsSquare) {
         if (renderMoveAsSquare) ArrowShapeStyle.COLORED_SQUARES else ArrowShapeStyle.fromId(arrowStyleId)
@@ -724,7 +726,9 @@ fun ChessgroundBoardCanvas(
 
             // Generated material runs continuously across the whole board; the per-square
             // theme tints below repaint the checkerboard on top of the grain.
-            if (boardTextureBrush != null) {
+            if (fullBoardImage != null) {
+                drawImage(fullBoardImage, dstSize = IntSize(size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1)), filterQuality = FilterQuality.Medium)
+            } else if (boardTextureBrush != null) {
                 drawRect(brush = boardTextureBrush, topLeft = Offset.Zero, size = size)
             }
 
@@ -739,7 +743,7 @@ fun ChessgroundBoardCanvas(
                     val center = Offset(topLeft.x + sqSize / 2f, topLeft.y + sqSize / 2f)
 
                     val flatColor = if (isLight) theme.lightSquare else theme.darkSquare
-                    drawRect(
+                    if (fullBoardImage == null) drawRect(
                         color = if (boardTextureBrush != null) {
                             flatColor.copy(
                                 alpha = if (isLight) {
@@ -757,7 +761,7 @@ fun ChessgroundBoardCanvas(
 
                     // The procedural finish only runs when no photographic tile is available
                     // (decode failure / unmapped style) so the two never double up.
-                    if (boardTextureBrush == null) {
+                    if (fullBoardImage == null && boardTextureBrush == null) {
                         drawBoardSquareSurface(
                             style = theme.surfaceStyle,
                             topLeft = topLeft,

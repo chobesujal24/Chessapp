@@ -471,6 +471,7 @@ fun TacticalPuzzleWorkspace(
                 showHeatmap = false,
                 showMaiaArrow = false,
                 boardThemeId = settings.selectedBoardThemeId,
+                customBoardFile = settings.customBoardFile,
                 arrowPaletteId = settings.selectedArrowPaletteId,
                 arrowStyleId = settings.selectedArrowStyleId,
                 pieceStyleId = settings.selectedPieceStyleId,

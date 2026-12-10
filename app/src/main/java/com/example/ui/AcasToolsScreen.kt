@@ -4,6 +4,7 @@ package com.example.ui
 import android.text.TextPaint
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -323,6 +324,10 @@ private fun ThemesAndCustomizationModule(viewModel: AcasMainViewModel) {
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     var restoreJsonInput by remember { mutableStateOf("") }
+    val boardImagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) viewModel.importCustomBoardImage(uri)
+    }
+    val pickBoardImage = { boardImagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
 
     // A. Full App Theme Gallery (5 Dark Architectural Themes + Alabaster Daylight Light Theme)
     GlassCard(
@@ -390,11 +395,13 @@ private fun ThemesAndCustomizationModule(viewModel: AcasMainViewModel) {
                 ) {
                     BoardThemeGallery(
                         selectedId = settings.selectedBoardThemeId,
-                        onSelect = { viewModel.selectBoardTheme(it) },
+                        customBoardFile = settings.customBoardFile,
+                        onSelect = { if (it == "custom_image" && settings.customBoardFile.isBlank()) pickBoardImage() else viewModel.selectBoardTheme(it) },
                         modifier = Modifier.weight(1f)
                     )
                     BoardThemePreviewCard(
                         boardTheme = activeBoard,
+                        customBoardFile = settings.customBoardFile,
                         pieceStyle = activePieceStyle,
                         spriteCache = viewModel.pieceSpriteCache,
                         onlineSpritesEnabled = settings.engineBoardTweaks.enableOnlineSprites,
@@ -409,6 +416,7 @@ private fun ThemesAndCustomizationModule(viewModel: AcasMainViewModel) {
                 ) {
                     BoardThemePreviewCard(
                         boardTheme = activeBoard,
+                        customBoardFile = settings.customBoardFile,
                         pieceStyle = activePieceStyle,
                         spriteCache = viewModel.pieceSpriteCache,
                         onlineSpritesEnabled = settings.engineBoardTweaks.enableOnlineSprites,
@@ -416,12 +424,22 @@ private fun ThemesAndCustomizationModule(viewModel: AcasMainViewModel) {
                     )
                     BoardThemeGallery(
                         selectedId = settings.selectedBoardThemeId,
-                        onSelect = { viewModel.selectBoardTheme(it) },
+                        customBoardFile = settings.customBoardFile,
+                        onSelect = { if (it == "custom_image" && settings.customBoardFile.isBlank()) pickBoardImage() else viewModel.selectBoardTheme(it) },
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
             }
         }
+
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            NeumorphicButton(onClick = pickBoardImage, modifier = Modifier.weight(1f)) { Text("Choose board image") }
+            if (settings.customBoardFile.isNotBlank()) {
+                NeumorphicButton(onClick = { viewModel.resetCustomBoardImage() }) { Text("Reset") }
+            }
+        }
+        Text("PNG, JPEG or WebP, up to 20 MB. The image is copied into private app storage and stretched to the board.",
+            style = MaterialTheme.typography.bodySmall, color = theme.textMuted)
 
         Text("Piece Sets (${PieceVisualStyle.entries.size})", style = MaterialTheme.typography.labelMedium, color = theme.textSecondary)
         Text(
@@ -528,6 +546,20 @@ private fun ThemesAndCustomizationModule(viewModel: AcasMainViewModel) {
             }
         }
 
+        Text("Future moves on connected board", style = MaterialTheme.typography.labelMedium, color = theme.textSecondary)
+        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(0, 1, 2, 4, 8, 16).forEach { count ->
+                NeumorphicPill(label = if (count == 0) "Off" else "$count ply",
+                    selected = settings.liveFutureMoveCount == count,
+                    onClick = { viewModel.setLiveFutureMoveCount(count) })
+            }
+        }
+        NeumorphicSliderRow(label = "Future plies", valueText = "${settings.liveFutureMoveCount}",
+            value = settings.liveFutureMoveCount.toFloat(), range = 0f..100f,
+            onValueChange = { viewModel.setLiveFutureMoveCount(it.roundToInt()) })
+        SettingToggleRow("Future moves on hover", "On a mouse or stylus, show continuations while pointing at the suggested piece; touch can use the replay viewer.", settings.liveFutureMovesOnHover) {
+            viewModel.setLiveFutureMovesOnHover(!settings.liveFutureMovesOnHover)
+        }
         NeumorphicSliderRow(
             label = "Arrow Opacity",
             valueText = "${(settings.arrowOpacity * 100).roundToInt()}%",
@@ -544,10 +576,14 @@ private fun ThemesAndCustomizationModule(viewModel: AcasMainViewModel) {
         )
 
         NeumorphicButton(onClick = { viewModel.applyLowLatencyPreset() }, modifier = Modifier.fillMaxWidth()) {
-            Text("Apply low-latency preset")
+            Text(if (settings.hasCustomBulletPreset) "Apply saved Bullet preset" else "Apply default Bullet preset")
+        }
+        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            NeumorphicPill(label = "Save current as Bullet", selected = false, onClick = { viewModel.saveBulletPreset() })
+            if (settings.hasCustomBulletPreset) NeumorphicPill(label = "Reset preset", selected = false, onClick = { viewModel.resetBulletPreset() })
         }
         Text(
-            "Sets 0 ms reveal delay, one arrow, own-turn only and native eval-bar sharing; disables premove and opponent guess. Enabled native Stockfish profiles change to 1 thread, 32 MB, depth 8, 50k nodes and 300 ms. Profile changes also affect Studio and may limit Fusion's Stockfish search; Maia and other engines keep their own settings. Edit engine profiles to customize.",
+            "Save your current engine and live controls for one-tap recall, or reset to the default: Lite when available, one thread, 32 MB, 50k nodes, 50 ms, own-turn only and instant reveal. Engine profile changes also affect Studio; other enabled engines can take priority.",
             style = MaterialTheme.typography.bodySmall, color = theme.textMuted
         )
         Text("Hint reveal delay", style = MaterialTheme.typography.labelMedium, color = theme.textSecondary)
@@ -573,8 +609,8 @@ private fun ThemesAndCustomizationModule(viewModel: AcasMainViewModel) {
             onValueChange = { viewModel.setMoveDisplayDelayMs((it / 50f).roundToInt() * 50) }
         )
 
-        SettingToggleRow("Share native search with eval bar", "Use the active native engine's evaluation instead of a second Full search when supported; the bar may be less accurate. Fusion, Maia and remote engines retain their normal behavior.", settings.liveShareEvalBar) {
-            viewModel.setLiveShareEvalBar(!settings.liveShareEvalBar)
+        SettingToggleRow("Render on external board", "Show overlays on the connected board. Turning this off hides drawings but does not pause analysis.", settings.liveRenderExternal) {
+            viewModel.setLiveRenderExternal(!settings.liveRenderExternal)
         }
         SettingToggleRow("Only final live moves", "Wait for the engine's final result instead of showing progressive updates; book and Maia behavior can differ.", settings.liveOnlyTopMoves) {
             viewModel.setLiveOnlyTopMoves(!settings.liveOnlyTopMoves)
@@ -591,8 +627,14 @@ private fun ThemesAndCustomizationModule(viewModel: AcasMainViewModel) {
         SettingToggleRow("Render Moves as Colored Squares", "A.C.A.S square highlight mode instead of arrow shafts", settings.renderMoveAsSquare) {
             viewModel.setRenderMoveAsSquare(!settings.renderMoveAsSquare)
         }
+        SettingToggleRow("Moves on Demand", "Tap a piece to analyze only its legal moves with UCI, Maia or Fusion. The live evaluation bar is hidden for restricted searches.", settings.movesOnDemand) {
+            viewModel.setMovesOnDemand(!settings.movesOnDemand)
+        }
         SettingToggleRow("Only Calculate Own Turn", "A.C.A.S focus mode: skip engine search during enemy turn", settings.onlyCalculateOwnTurn) {
             viewModel.setOnlyCalculateOwnTurn(!settings.onlyCalculateOwnTurn)
+        }
+        SettingToggleRow("Always My Turn", "Analyze your side hypothetically when it is the opponent's turn; Only Calculate Own Turn still takes priority. Hypothetical scores are not used for the live evaluation bar.", settings.liveAlwaysMyTurn) {
+            viewModel.setLiveAlwaysMyTurn(!settings.liveAlwaysMyTurn)
         }
         SettingToggleRow("Reverse Side Perspective", "Flip hint perspective (own-turn filter, Maia framing, hanging markers) to the opposite color", settings.reverseSideMode) {
             viewModel.setReverseSideMode(!settings.reverseSideMode)
@@ -773,7 +815,8 @@ private fun AppThemeSwatchCard(
 internal fun BoardThemeGallery(
     selectedId: String,
     onSelect: (String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    customBoardFile: String = ""
 ) {
     var category by rememberSaveable { mutableStateOf("All") }
     val categories = remember { listOf("All") + AcasBoardThemes.map { it.category }.distinct() }
@@ -799,6 +842,7 @@ internal fun BoardThemeGallery(
                 AcasBoardThemes.filter { category == "All" || it.category == category }.forEach { bt ->
                     BoardThemeSwatchCard(
                         boardTheme = bt,
+                        customBoardFile = customBoardFile,
                         selected = selectedId == bt.id,
                         onClick = { onSelect(bt.id) },
                         width = cellWidth
@@ -813,6 +857,7 @@ internal fun BoardThemeGallery(
 @Composable
 private fun BoardThemePreviewCard(
     boardTheme: BoardThemeColors,
+    customBoardFile: String,
     pieceStyle: PieceVisualStyle,
     spriteCache: ChessComPieceSpriteCache,
     onlineSpritesEnabled: Boolean,
@@ -821,6 +866,7 @@ private fun BoardThemePreviewCard(
     val activeTheme = LocalAcasTheme.current
     val shape = RoundedCornerShape(16.dp)
     val texBrush = rememberBoardTextureBrush(boardTheme.surfaceStyle)
+    val fullBoardImage = rememberFullBoardImage(boardTheme.id, customBoardFile)
     // Redraws when an online sprite batch lands in the cache.
     val spriteRevision by spriteCache.cacheRevision.collectAsStateWithLifecycle()
     val rankPaint = remember(boardTheme.id) {
@@ -845,7 +891,9 @@ private fun BoardThemePreviewCard(
                 .border(0.8.dp, activeTheme.outline, RoundedCornerShape(10.dp))
         ) {
             val cell = size.width / 8f
-            if (texBrush != null) {
+            if (fullBoardImage != null) {
+                drawImage(fullBoardImage, dstSize = IntSize(size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1)))
+            } else if (texBrush != null) {
                 drawRect(brush = texBrush, topLeft = Offset.Zero, size = size)
             }
             for (row in 0 until 8) {
@@ -854,7 +902,7 @@ private fun BoardThemePreviewCard(
                     val isLight = (col + rank) % 2 == 1
                     val color = if (isLight) boardTheme.lightSquare else boardTheme.darkSquare
                     val topLeft = Offset(col * cell, row * cell)
-                    drawRect(
+                    if (fullBoardImage == null) drawRect(
                         color = if (texBrush != null) {
                             color.copy(
                                 alpha = if (isLight) {
@@ -869,7 +917,7 @@ private fun BoardThemePreviewCard(
                         topLeft = topLeft,
                         size = Size(cell, cell)
                     )
-                    if (texBrush == null) {
+                    if (fullBoardImage == null && texBrush == null) {
                         drawBoardSquareSurface(
                             style = boardTheme.surfaceStyle,
                             topLeft = topLeft,
@@ -949,6 +997,7 @@ private fun BoardThemePreviewCard(
 @Composable
 private fun BoardThemeSwatchCard(
     boardTheme: BoardThemeColors,
+    customBoardFile: String,
     selected: Boolean,
     onClick: () -> Unit,
     width: Dp
@@ -956,6 +1005,7 @@ private fun BoardThemeSwatchCard(
     val activeTheme = LocalAcasTheme.current
     val shape = RoundedCornerShape(12.dp)
     val texBrush = rememberBoardTextureBrush(boardTheme.surfaceStyle)
+    val fullBoardImage = rememberFullBoardImage(boardTheme.id, customBoardFile)
     Column(
         modifier = Modifier
             .width(width)
@@ -983,7 +1033,9 @@ private fun BoardThemeSwatchCard(
                     .fillMaxSize()
                     .clip(RoundedCornerShape(8.dp))
             ) {
-                if (texBrush != null) {
+                if (fullBoardImage != null) {
+                    drawImage(fullBoardImage, dstSize = IntSize(size.width.roundToInt().coerceAtLeast(1), size.height.roundToInt().coerceAtLeast(1)))
+                } else if (texBrush != null) {
                     drawRect(brush = texBrush, topLeft = Offset.Zero, size = size)
                 }
                 val half = size.minDimension / 2f
@@ -992,7 +1044,7 @@ private fun BoardThemeSwatchCard(
                         val isLight = (row + col) % 2 == 0
                         val color = if (isLight) boardTheme.lightSquare else boardTheme.darkSquare
                         val topLeft = Offset(col * half, row * half)
-                        drawRect(
+                        if (fullBoardImage == null) drawRect(
                             color = if (texBrush != null) {
                                 color.copy(
                                     alpha = if (isLight) {
@@ -1007,7 +1059,7 @@ private fun BoardThemeSwatchCard(
                             topLeft = topLeft,
                             size = Size(half, half)
                         )
-                        if (texBrush == null) {
+                        if (fullBoardImage == null && texBrush == null) {
                             drawBoardSquareSurface(
                                 style = boardTheme.surfaceStyle,
                                 topLeft = topLeft,

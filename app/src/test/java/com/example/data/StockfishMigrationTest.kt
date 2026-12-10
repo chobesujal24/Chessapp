@@ -16,6 +16,30 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
 class StockfishMigrationTest {
+    @Test fun bulletPresetRestoresSavedProfilesAndLiveControls() = runBlocking {
+        val store = AcasPreferencesStore(ApplicationProvider.getApplicationContext<Context>())
+        val initial = store.settingsFlow.first()
+        val custom = initial.copy(moveDisplayDelayMs = 500, onlyCalculateOwnTurn = false,
+            liveOnlyTopMoves = true, movesOnDemand = true, liveAlwaysMyTurn = true,
+            liveFutureMoveCount = 3, maxPvArrows = 2,
+            engineProfiles = initial.engineProfiles.map { if (it.id == "stockfish_19_lite") it.copy(moveTimeMs = 25, searchNodes = 1234) else it })
+        store.saveBulletPreset(custom)
+        store.setMoveDisplayDelayMs(0)
+        store.setLiveOnlyTopMoves(false)
+        store.setMovesOnDemand(false)
+        store.applyLowLatencyPreset()
+        val restored = store.settingsFlow.first()
+        assertTrue(restored.hasCustomBulletPreset)
+        assertEquals(500, restored.moveDisplayDelayMs)
+        assertTrue(restored.liveOnlyTopMoves)
+        assertTrue(restored.movesOnDemand)
+        assertTrue(restored.liveAlwaysMyTurn)
+        assertEquals(3, restored.liveFutureMoveCount)
+        assertEquals(25, restored.engineProfiles.single { it.id == "stockfish_19_lite" }.moveTimeMs)
+        assertEquals(1234L, restored.engineProfiles.single { it.id == "stockfish_19_lite" }.searchNodes)
+        store.resetBulletPreset()
+        assertFalse(store.settingsFlow.first().hasCustomBulletPreset)
+    }
     @Test fun oldProfileMigratesAndSelectionIsExclusive() = runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val store = AcasPreferencesStore(context)

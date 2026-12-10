@@ -356,7 +356,8 @@ class MultiEngineCoordinator(
         moveOverheadMs: Int = 40,
         premoveSafetyThresholdCp: Int = 80,
         positionHistory: List<ChessPosition> = emptyList(),
-        fusionStockfish: FusionAlphaOptions? = null
+        fusionStockfish: FusionAlphaOptions? = null,
+        restrictedMoves: List<String> = emptyList()
     ): Flow<StreamingEvalUpdate> = flow {
         // A disabled Stockfish profile must not silently become enabled again.
         // The Kotlin rules/search fallback remains available even with all profiles off.
@@ -424,8 +425,8 @@ class MultiEngineCoordinator(
             try {
                 val searchProfile = FusionBlender.fusionSearchProfile(
                     FusionBlender.fusionBaseProfile(profiles),
-                    fusionStockfish, legal.size
-                )
+                    fusionStockfish, if (restrictedMoves.isEmpty()) legal.size else restrictedMoves.size
+                ).copy(searchMoves = restrictedMoves)
                 val client = fusionStockfishClient ?: error("Fusion Stockfish requires an Android context.")
                 client.searchStream(pos, searchProfile, fusionStockfish).collect { snap ->
                         val evaluation = buildEvaluationSnapshot(
@@ -455,8 +456,8 @@ class MultiEngineCoordinator(
 
         // 1. Prefer Persistent Streaming External UCI WebSocket when enabled & reachable
         if (wsProfile != null && (wsProfile.wsUrl.startsWith("ws://") || wsProfile.wsUrl.startsWith("wss://"))) {
-            val wsBudget = (wsProfile.moveTimeMs.coerceIn(150, 15_000) - moveOverheadMs.coerceIn(0, 300))
-                .coerceAtLeast(120)
+            // Analysis movetime is a cap, not a clock allocation; zero means no cap.
+            val wsBudget = wsProfile.moveTimeMs.coerceIn(0, 15_000)
             var emittedFinalFromWs = false
             val lightCtx = SearchContext(contemptCp = clampedContempt)
 
@@ -490,7 +491,7 @@ class MultiEngineCoordinator(
                 }
             }
 
-            if (emittedFinalFromWs) {
+            if (emittedFinalFromWs || wsProfile.searchMoves.isNotEmpty()) {
                 return@flow
             }
             // Unconfirmed / timed-out WS output cannot be treated as a completed search.
@@ -531,7 +532,7 @@ class MultiEngineCoordinator(
                 emit(StreamingEvalUpdate(evaluation = eval, isFinal = snap.isFinal))
                 if (snap.isFinal) nativeFinal = true
             }
-            if (nativeFinal) return@flow
+            if (nativeFinal || stockfishProfile.searchMoves.isNotEmpty()) return@flow
         }
 
         // 2. Local Progressive Iterative Deepening Search

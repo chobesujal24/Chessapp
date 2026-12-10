@@ -275,6 +275,7 @@ data class AcasSettings(
     val selectedPersonaId: String = "coach_danny",
     val selectedAppThemeId: String = "soft_pastel_light",
     val selectedBoardThemeId: String = "icy_sea",
+    val customBoardFile: String = "",
     val selectedArrowPaletteId: String = "acas_classic",
     val selectedArrowStyleId: String = "acas_gradient",
     val selectedPieceStyleId: String = "neo",
@@ -292,7 +293,11 @@ data class AcasSettings(
     val movesOnDemand: Boolean = false,
     val onlyCalculateOwnTurn: Boolean = false,
     val liveOnlyTopMoves: Boolean = false,
-    val liveShareEvalBar: Boolean = false,
+    val liveRenderExternal: Boolean = true,
+    val liveFutureMoveCount: Int = 0,
+    val liveFutureMovesOnHover: Boolean = false,
+    val liveAlwaysMyTurn: Boolean = false,
+    val hasCustomBulletPreset: Boolean = false,
     val moveDisplayDelayMs: Int = 0,
     val concealTrigger: com.example.chess.ConcealTrigger = com.example.chess.ConcealTrigger.DOUBLE_TAP,
     val ttsAnnouncePremove: Boolean = false,
@@ -459,6 +464,7 @@ class AcasPreferencesStore(private val context: Context) {
         val PERSONA_ID = stringPreferencesKey("persona_id")
         val APP_THEME = stringPreferencesKey("app_theme_id")
         val BOARD_THEME = stringPreferencesKey("board_theme")
+        val CUSTOM_BOARD_FILE = stringPreferencesKey("custom_board_file")
         val ARROW_PALETTE = stringPreferencesKey("arrow_palette")
         val ARROW_STYLE = stringPreferencesKey("arrow_style_id")
         val PIECE_STYLE = stringPreferencesKey("piece_style_id")
@@ -476,7 +482,11 @@ class AcasPreferencesStore(private val context: Context) {
         val MOVES_ON_DEMAND = booleanPreferencesKey("moves_on_demand")
         val ONLY_OWN_TURN = booleanPreferencesKey("only_calculate_own_turn")
         val LIVE_ONLY_TOP_MOVES = booleanPreferencesKey("live_only_top_moves")
-        val LIVE_SHARE_EVAL_BAR = booleanPreferencesKey("live_share_eval_bar")
+        val LIVE_RENDER_EXTERNAL = booleanPreferencesKey("live_render_external")
+        val LIVE_FUTURE_MOVE_COUNT = intPreferencesKey("live_future_move_count")
+        val LIVE_FUTURE_ON_HOVER = booleanPreferencesKey("live_future_on_hover")
+        val LIVE_ALWAYS_MY_TURN = booleanPreferencesKey("live_always_my_turn")
+        val CUSTOM_BULLET_PRESET = stringPreferencesKey("custom_bullet_preset")
         val MOVE_DISPLAY_DELAY = intPreferencesKey("move_display_delay_ms")
         val CONCEAL_TRIGGER = stringPreferencesKey("conceal_trigger")
         val TTS_PREMOVE = booleanPreferencesKey("tts_announce_premove")
@@ -540,6 +550,7 @@ class AcasPreferencesStore(private val context: Context) {
             selectedBoardThemeId = (p[Keys.BOARD_THEME] ?: "icy_sea").let {
                 if (it == "chesscom_green") "icy_sea" else it
             },
+            customBoardFile = p[Keys.CUSTOM_BOARD_FILE] ?: "",
             selectedArrowPaletteId = p[Keys.ARROW_PALETTE] ?: "acas_classic",
             selectedArrowStyleId = p[Keys.ARROW_STYLE] ?: "acas_gradient",
             selectedPieceStyleId = p[Keys.PIECE_STYLE] ?: "neo",
@@ -557,7 +568,11 @@ class AcasPreferencesStore(private val context: Context) {
             movesOnDemand = p[Keys.MOVES_ON_DEMAND] ?: false,
             onlyCalculateOwnTurn = p[Keys.ONLY_OWN_TURN] ?: false,
             liveOnlyTopMoves = p[Keys.LIVE_ONLY_TOP_MOVES] ?: false,
-            liveShareEvalBar = p[Keys.LIVE_SHARE_EVAL_BAR] ?: false,
+            liveRenderExternal = p[Keys.LIVE_RENDER_EXTERNAL] ?: true,
+            liveFutureMoveCount = (p[Keys.LIVE_FUTURE_MOVE_COUNT] ?: 0).coerceIn(0, 100),
+            liveFutureMovesOnHover = p[Keys.LIVE_FUTURE_ON_HOVER] ?: false,
+            liveAlwaysMyTurn = p[Keys.LIVE_ALWAYS_MY_TURN] ?: false,
+            hasCustomBulletPreset = !p[Keys.CUSTOM_BULLET_PRESET].isNullOrBlank(),
             moveDisplayDelayMs = (p[Keys.MOVE_DISPLAY_DELAY] ?: 0).coerceIn(0, 3000),
             concealTrigger = com.example.chess.ConcealTrigger.fromId(p[Keys.CONCEAL_TRIGGER]),
             ttsAnnouncePremove = p[Keys.TTS_PREMOVE] ?: false,
@@ -632,6 +647,13 @@ class AcasPreferencesStore(private val context: Context) {
     suspend fun setPersona(id: String) { context.acasDataStore.edit { it[Keys.PERSONA_ID] = id } }
     suspend fun setAppTheme(id: String) { context.acasDataStore.edit { it[Keys.APP_THEME] = id } }
     suspend fun setBoardTheme(id: String) { context.acasDataStore.edit { it[Keys.BOARD_THEME] = id } }
+    suspend fun setCustomBoardFile(name: String) {
+        context.acasDataStore.edit { prefs ->
+            prefs[Keys.CUSTOM_BOARD_FILE] = name
+            if (name.isNotBlank()) prefs[Keys.BOARD_THEME] = "custom_image"
+            else if (prefs[Keys.BOARD_THEME] == "custom_image") prefs[Keys.BOARD_THEME] = "icy_sea"
+        }
+    }
     suspend fun setArrowPalette(id: String) { context.acasDataStore.edit { it[Keys.ARROW_PALETTE] = id } }
     suspend fun setArrowStyle(id: String) { context.acasDataStore.edit { it[Keys.ARROW_STYLE] = id } }
     suspend fun setPieceStyle(id: String) { context.acasDataStore.edit { it[Keys.PIECE_STYLE] = id } }
@@ -649,20 +671,72 @@ class AcasPreferencesStore(private val context: Context) {
     suspend fun setMovesOnDemand(enabled: Boolean) { context.acasDataStore.edit { it[Keys.MOVES_ON_DEMAND] = enabled } }
     suspend fun setOnlyCalculateOwnTurn(enabled: Boolean) { context.acasDataStore.edit { it[Keys.ONLY_OWN_TURN] = enabled } }
     suspend fun setLiveOnlyTopMoves(enabled: Boolean) { context.acasDataStore.edit { it[Keys.LIVE_ONLY_TOP_MOVES] = enabled } }
-    suspend fun setLiveShareEvalBar(enabled: Boolean) { context.acasDataStore.edit { it[Keys.LIVE_SHARE_EVAL_BAR] = enabled } }
+    suspend fun setLiveRenderExternal(enabled: Boolean) { context.acasDataStore.edit { it[Keys.LIVE_RENDER_EXTERNAL] = enabled } }
+    suspend fun setLiveFutureMoveCount(count: Int) { context.acasDataStore.edit { it[Keys.LIVE_FUTURE_MOVE_COUNT] = count.coerceIn(0, 100) } }
+    suspend fun setLiveFutureMovesOnHover(enabled: Boolean) { context.acasDataStore.edit { it[Keys.LIVE_FUTURE_ON_HOVER] = enabled } }
+    suspend fun setLiveAlwaysMyTurn(enabled: Boolean) { context.acasDataStore.edit { it[Keys.LIVE_ALWAYS_MY_TURN] = enabled } }
 
-    /** Applies explicitly requested defaults in one transaction; profile edits also affect Studio. */
+    /** Capture the user's current engine and live controls for the one-tap preset. */
+    suspend fun saveBulletPreset(s: AcasSettings) {
+        val saved = JSONObject().apply {
+            put("profiles", serializeEngineProfiles(s.engineProfiles))
+            put("delay", s.moveDisplayDelayMs)
+            put("arrows", s.maxPvArrows)
+            put("own", s.onlyCalculateOwnTurn)
+            put("premove", s.showPremoveArrow)
+            put("opponent", s.showOpponentMoveGuess)
+            put("finalOnly", s.liveOnlyTopMoves)
+            put("demand", s.movesOnDemand)
+            put("alwaysTurn", s.liveAlwaysMyTurn)
+            put("reverse", s.reverseSideMode)
+            put("future", s.liveFutureMoveCount)
+            put("futureHover", s.liveFutureMovesOnHover)
+            put("external", s.liveRenderExternal)
+            put("squares", s.renderMoveAsSquare)
+            put("pieceOnly", s.onlySuggestPiece)
+            put("opacity", s.arrowOpacity.toDouble())
+            put("maia", s.showMaiaArrow)
+        }
+        context.acasDataStore.edit { it[Keys.CUSTOM_BULLET_PRESET] = saved.toString() }
+    }
+
+    suspend fun resetBulletPreset() { context.acasDataStore.edit { it.remove(Keys.CUSTOM_BULLET_PRESET) } }
+
+    /** Applies saved controls, or the default Lite preset, atomically. Profiles also affect Studio. */
     suspend fun applyLowLatencyPreset() {
         context.acasDataStore.edit { prefs ->
+            val custom = prefs[Keys.CUSTOM_BULLET_PRESET]?.let { runCatching { JSONObject(it) }.getOrNull() }
+            if (custom != null && custom.has("profiles")) {
+                prefs[Keys.ENGINE_PROFILES_JSON] = serializeEngineProfiles(parseEngineProfiles(custom.optString("profiles")))
+                prefs[Keys.MOVE_DISPLAY_DELAY] = custom.optInt("delay", 0).coerceIn(0, 3000)
+                prefs[Keys.MAX_PV_ARROWS] = custom.optInt("arrows", 1).coerceIn(1, 3)
+                prefs[Keys.ONLY_OWN_TURN] = custom.optBoolean("own", true)
+                prefs[Keys.SHOW_PREMOVE] = custom.optBoolean("premove", false)
+                prefs[Keys.SHOW_OPP_GUESS] = custom.optBoolean("opponent", false)
+                prefs[Keys.LIVE_ONLY_TOP_MOVES] = custom.optBoolean("finalOnly", false)
+                prefs[Keys.MOVES_ON_DEMAND] = custom.optBoolean("demand", false)
+                prefs[Keys.LIVE_ALWAYS_MY_TURN] = custom.optBoolean("alwaysTurn", false)
+                prefs[Keys.REVERSE_SIDE] = custom.optBoolean("reverse", false)
+                prefs[Keys.LIVE_FUTURE_MOVE_COUNT] = custom.optInt("future", 0).coerceIn(0, 100)
+                prefs[Keys.LIVE_FUTURE_ON_HOVER] = custom.optBoolean("futureHover", false)
+                prefs[Keys.LIVE_RENDER_EXTERNAL] = custom.optBoolean("external", true)
+                prefs[Keys.RENDER_AS_SQUARE] = custom.optBoolean("squares", false)
+                prefs[Keys.ONLY_SUGGEST_PIECE] = custom.optBoolean("pieceOnly", false)
+                prefs[Keys.ARROW_OPACITY] = custom.optDouble("opacity", 0.9).toFloat().coerceIn(0.35f, 1f)
+                prefs[Keys.SHOW_MAIA] = custom.optBoolean("maia", true)
+                return@edit
+            }
             val profiles = parseEngineProfiles(prefs[Keys.ENGINE_PROFILES_JSON])
-            prefs[Keys.ENGINE_PROFILES_JSON] = serializeEngineProfiles(profiles.map { com.example.live.lowLatencyNativeProfile(it) })
+            prefs[Keys.ENGINE_PROFILES_JSON] = serializeEngineProfiles(com.example.live.lowLatencyProfiles(profiles))
             prefs[Keys.MOVE_DISPLAY_DELAY] = 0
             prefs[Keys.MAX_PV_ARROWS] = 1
             prefs[Keys.ONLY_OWN_TURN] = true
             prefs[Keys.SHOW_PREMOVE] = false
             prefs[Keys.SHOW_OPP_GUESS] = false
             prefs[Keys.LIVE_ONLY_TOP_MOVES] = false
-            prefs[Keys.LIVE_SHARE_EVAL_BAR] = true
+            prefs[Keys.MOVES_ON_DEMAND] = false
+            prefs[Keys.LIVE_ALWAYS_MY_TURN] = false
+            prefs[Keys.LIVE_FUTURE_MOVE_COUNT] = 0
         }
     }
     suspend fun setMoveDisplayDelayMs(delayMs: Int) { context.acasDataStore.edit { it[Keys.MOVE_DISPLAY_DELAY] = delayMs.coerceIn(0, 3000) } }
@@ -791,7 +865,10 @@ class AcasPreferencesStore(private val context: Context) {
         obj.put("movesOnDemand", s.movesOnDemand)
         obj.put("onlyCalculateOwnTurn", s.onlyCalculateOwnTurn)
         obj.put("liveOnlyTopMoves", s.liveOnlyTopMoves)
-        obj.put("liveShareEvalBar", s.liveShareEvalBar)
+        obj.put("liveRenderExternal", s.liveRenderExternal)
+        obj.put("liveFutureMoveCount", s.liveFutureMoveCount)
+        obj.put("liveFutureMovesOnHover", s.liveFutureMovesOnHover)
+        obj.put("liveAlwaysMyTurn", s.liveAlwaysMyTurn)
         obj.put("moveDisplayDelayMs", s.moveDisplayDelayMs)
         obj.put("concealTrigger", s.concealTrigger.id)
         obj.put("showHangingPieces", s.showHangingPieces)
@@ -862,7 +939,10 @@ class AcasPreferencesStore(private val context: Context) {
                 if (obj.has("movesOnDemand")) prefs[Keys.MOVES_ON_DEMAND] = obj.optBoolean("movesOnDemand", false)
                 if (obj.has("onlyCalculateOwnTurn")) prefs[Keys.ONLY_OWN_TURN] = obj.optBoolean("onlyCalculateOwnTurn", false)
                 if (obj.has("liveOnlyTopMoves")) prefs[Keys.LIVE_ONLY_TOP_MOVES] = obj.optBoolean("liveOnlyTopMoves", false)
-                if (obj.has("liveShareEvalBar")) prefs[Keys.LIVE_SHARE_EVAL_BAR] = obj.optBoolean("liveShareEvalBar", false)
+                if (obj.has("liveRenderExternal")) prefs[Keys.LIVE_RENDER_EXTERNAL] = obj.optBoolean("liveRenderExternal", true)
+                if (obj.has("liveFutureMoveCount")) prefs[Keys.LIVE_FUTURE_MOVE_COUNT] = obj.optInt("liveFutureMoveCount", 0).coerceIn(0, 100)
+                if (obj.has("liveFutureMovesOnHover")) prefs[Keys.LIVE_FUTURE_ON_HOVER] = obj.optBoolean("liveFutureMovesOnHover", false)
+                if (obj.has("liveAlwaysMyTurn")) prefs[Keys.LIVE_ALWAYS_MY_TURN] = obj.optBoolean("liveAlwaysMyTurn", false)
                 if (obj.has("moveDisplayDelayMs")) prefs[Keys.MOVE_DISPLAY_DELAY] = obj.optInt("moveDisplayDelayMs", 0).coerceIn(0, 3000)
                 if (obj.has("concealTrigger")) prefs[Keys.CONCEAL_TRIGGER] = com.example.chess.ConcealTrigger.fromId(obj.optString("concealTrigger")).id
                 if (obj.has("showHangingPieces")) prefs[Keys.SHOW_HANGING_PIECES] = obj.optBoolean("showHangingPieces", false)

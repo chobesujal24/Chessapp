@@ -67,6 +67,18 @@ class FusionAlphaBlendTest {
         assertEquals(0.07953424123115838, FusionIdentity.seededValue(Int.MAX_VALUE, "sample:gate:abc"), 0.0)
     }
 
+    @Test fun restrictedFusionNeverRanksAnotherPieceOrFallsBackToRawStockfish() {
+        val allowed = setOf("e2e3", "e2e4")
+        val result = FusionBlender.blendAlpha(FusionAlphaOptions(personalVariation = 0), allowed,
+            mapOf("e2e3" to 0.6f, "d2d4" to 0.9f),
+            listOf(FusionCandidate("e2e3", cp = 10), FusionCandidate("d2d4", cp = 100)),
+            emptyMap(), 1, fen)
+        assertTrue(result.ranked.all { it.move in allowed })
+        val absent = FusionBlender.blendAlpha(FusionAlphaOptions(), allowed, emptyMap(),
+            listOf(FusionCandidate("e2e4", cp = 100)), emptyMap(), 1, fen)
+        assertTrue(absent.ranked.isEmpty())
+    }
+
     @Test fun noPolicyNeverReturnsStockfish() {
         val result = blend(emptyMap(), listOf(FusionCandidate("e2e4", cp = 100)))
         assertTrue(result.ranked.isEmpty())
