@@ -46,9 +46,8 @@ enum class ChessSoundEvent {
 }
 
 /**
- * High-definition 44.1kHz physically-modeled Staunton wooden chess acoustic engine.
- * Synthesizes damped multi-mode hardwood impact transients + hollow board cavity resonance
- * into cached WAV files and plays them via low-latency polyphonic SoundPool.
+ * Plays shipped 44.1 kHz recorded chess cues through low-latency SoundPool.
+ * Physical-model synthesis remains a fallback if a resource is unavailable.
  * Shipped samples play at a fixed rate so their pitch does not vary between moves.
  */
 class ChessSoundEngine(private val context: Context? = null) {
@@ -150,7 +149,7 @@ class ChessSoundEngine(private val context: Context? = null) {
         val key = event to pack
         if (soundIdMap.containsKey(key)) return
 
-        // Shipped Chess.com-style WAV (scripts/generate_move_sounds.py) wins over the
+        // Shipped recorded WAV (scripts/generate_move_sounds.py) wins over the
         // on-device physical-model synthesis; the synthesized file below stays as the
         // fallback for packs/events without a pre-rendered resource.
         val resourceName = "${pack.id}_${event.name.lowercase()}"

@@ -12,7 +12,7 @@ import java.nio.ByteOrder
 import kotlin.math.abs
 
 /**
- * Every shipped Chess.com-style sound resource (scripts/generate_move_sounds.py)
+ * Every shipped recorded sound resource (scripts/generate_move_sounds.py)
  * must parse as 44.1 kHz mono 16-bit PCM, be audible, and cover the full
  * pack x event matrix so `ChessSoundEngine` never falls back to synthesis for
  * an audible pack.
