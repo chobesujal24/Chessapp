@@ -108,3 +108,20 @@ test('document changes detect board removal and insertion without scanning unrel
   changed([{ addedNodes: [{ nodeType: 1, matches: () => false, querySelector: () => ({}) }] }]);
   assert.equal(scans, 2, 'inserting a container with a board must schedule a scan');
 });
+
+test('board presses report oriented squares without intercepting site input', () => {
+  const kotlin = readFileSync('app/src/main/java/com/example/live/AcasWebBridgeScripts.kt', 'utf8');
+  const body = kotlin.match(/document\.addEventListener\('pointerdown', event => \{([\s\S]*?)\n          \}, \{ capture: true, passive: true \}\);/)?.[1];
+  assert.ok(body);
+  const emitted = [];
+  const board = { getBoundingClientRect: () => ({left: 10, top: 20, width: 800, height: 800}) };
+  const context = {activeBoardEl: board, document: {contains: () => true}, lastFenSent: 'fen', lastOrientation: 'w', postBridge: (...args) => emitted.push(args)};
+  const press = vm.runInNewContext(`(event => {${body}\n})`, context);
+  press({clientX: 11, clientY: 21});
+  assert.equal(emitted[0][1].square, 'a8');
+  context.lastOrientation = 'b';
+  press({clientX: 11, clientY: 21});
+  assert.equal(emitted[1][1].square, 'h1');
+  press({clientX: 810, clientY: 21});
+  assert.equal(emitted.length, 2);
+});

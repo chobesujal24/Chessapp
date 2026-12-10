@@ -183,8 +183,15 @@ private class AcasCommLinkJsBridge(
     private val onState: (fen: String, orientation: String, host: String) -> Unit,
     private val onStatus: (detected: Boolean, host: String, orientation: String) -> Unit,
     private val onFinished: (payloadJson: String) -> Unit,
-    private val onPlayerColorDetected: (color: String) -> Unit
+    private val onPlayerColorDetected: (color: String) -> Unit,
+    private val onPress: (square: String, fen: String) -> Unit
 ) {
+    @JavascriptInterface
+    fun onBoardPress(square: String, fen: String) {
+        if (square.length != 2 || fen.length > 256) return
+        mainHandler.post { if (isTrustedOrigin()) onPress(square, fen) }
+    }
+
     @JavascriptInterface
     fun onBoardState(fen: String, orientation: String, host: String) {
         if (fen.length > 256 || orientation.length > 8 || host.length > 256) return
@@ -379,8 +386,11 @@ fun LiveArenaScreen(
         settings.showMaiaArrow,
         settings.showPremoveArrow,
         settings.showOpponentMoveGuess,
+        settings.liveFutureMoveCount,
         settings.renderMoveAsSquare,
         settings.onlySuggestPiece,
+        settings.movesOnDemand,
+        live.demandSquare,
         settings.onlyCalculateOwnTurn,
         settings.reverseSideMode,
         settings.showHangingPieces,
@@ -415,8 +425,8 @@ fun LiveArenaScreen(
                 sideToMove = livePos.sideToMove,
                 playerColor = displayPlayerColor,
                 onlyOwnTurn = settings.onlyCalculateOwnTurn,
-                movesOnDemand = false,
-                selectedSquare = null,
+                movesOnDemand = settings.movesOnDemand,
+                selectedSquare = live.demandSquare,
                 concealed = assistanceConcealed || liveAnalysisPaused,
                 delayPending = liveDelayPending
             )
@@ -432,6 +442,7 @@ fun LiveArenaScreen(
             showMaiaArrow = settings.showMaiaArrow,
             showPremoveArrow = settings.showPremoveArrow,
             showOpponentMoveGuess = settings.showOpponentMoveGuess,
+            futureMoveCount = settings.liveFutureMoveCount,
             renderMoveAsSquare = settings.renderMoveAsSquare,
             showArrowEvalLabels = settings.showArrowEvalLabels,
             arrowPaletteId = settings.selectedArrowPaletteId,
@@ -1028,6 +1039,11 @@ fun LiveArenaScreen(
                                                         viewModel.onWebViewGameFinished(payload)
                                                     }
                                                 }
+                                                "boardPress" -> {
+                                                    val square = obj.optString("square")
+                                                    val fen = obj.optString("fen")
+                                                    if (square.length == 2 && fen.length <= 256) viewModel.onWebViewBoardPress(square, fen)
+                                                }
                                                 "playerColor" -> {
                                                     val color = obj.optString("color")
                                                     if (color.length <= 8) {
@@ -1055,7 +1071,8 @@ fun LiveArenaScreen(
                                                 },
                                                 onPlayerColorDetected = { color ->
                                                     viewModel.onWebViewPlayerColor(color)
-                                                }
+                                                },
+                                                onPress = { square, fen -> viewModel.onWebViewBoardPress(square, fen) }
                                             ),
                                             "AcasCommLink"
                                         )

@@ -385,7 +385,7 @@ internal class NativeStockfishClient(private val context: Context?) {
                     if (cancelled.get()) return@execute
                     active.set(engine)
                     engine.search.begin(searchId)
-                    engine.send(UciSearchSettings.goCommand(profile.depth, profile.moveTimeMs, profile.searchNodes))
+                    engine.send(UciSearchSettings.goCommand(profile.depth, profile.moveTimeMs, profile.searchNodes, profile.searchMoves))
                 }
                 val timeoutMs = computeSearchTimeoutMs(profile.moveTimeMs, profile.depth, profile.searchNodes)
                 val searchDeadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)

@@ -314,7 +314,9 @@ data class EngineProfile(
     val searchNodes: Long = 0L,
     val wsUrl: String = "",
     val customUciOptions: Map<String, String> = emptyMap(),
-    val wsWireFormat: UciWsWireFormat = UciWsWireFormat.RAW_UCI
+    val wsWireFormat: UciWsWireFormat = UciWsWireFormat.RAW_UCI,
+    /** Per-search restriction; never persisted as an engine preference. */
+    val searchMoves: List<String> = emptyList()
 )
 
 enum class EngineKind(val displayName: String) {

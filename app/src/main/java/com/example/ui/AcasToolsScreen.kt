@@ -546,6 +546,14 @@ private fun ThemesAndCustomizationModule(viewModel: AcasMainViewModel) {
             }
         }
 
+        Text("Future moves on connected board", style = MaterialTheme.typography.labelMedium, color = theme.textSecondary)
+        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            (0..4).forEach { count ->
+                NeumorphicPill(label = if (count == 0) "Off" else "$count ply",
+                    selected = settings.liveFutureMoveCount == count,
+                    onClick = { viewModel.setLiveFutureMoveCount(count) })
+            }
+        }
         NeumorphicSliderRow(
             label = "Arrow Opacity",
             valueText = "${(settings.arrowOpacity * 100).roundToInt()}%",
@@ -608,6 +616,9 @@ private fun ThemesAndCustomizationModule(viewModel: AcasMainViewModel) {
         }
         SettingToggleRow("Render Moves as Colored Squares", "A.C.A.S square highlight mode instead of arrow shafts", settings.renderMoveAsSquare) {
             viewModel.setRenderMoveAsSquare(!settings.renderMoveAsSquare)
+        }
+        SettingToggleRow("Moves on Demand", "Tap a piece to search only its legal moves. Live mode requires local Stockfish and the side to move; Fusion is not supported.", settings.movesOnDemand) {
+            viewModel.setMovesOnDemand(!settings.movesOnDemand)
         }
         SettingToggleRow("Only Calculate Own Turn", "A.C.A.S focus mode: skip engine search during enemy turn", settings.onlyCalculateOwnTurn) {
             viewModel.setOnlyCalculateOwnTurn(!settings.onlyCalculateOwnTurn)

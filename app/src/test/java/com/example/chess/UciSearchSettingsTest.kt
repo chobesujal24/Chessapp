@@ -6,6 +6,9 @@ import org.junit.Test
 class UciSearchSettingsTest {
     @Test fun nodesOverrideDepthAndTimeCanBeShortOrUncapped() {
         assertEquals("go nodes 50000 movetime 50", UciSearchSettings.goCommand(8, 50, 50_000))
+        assertEquals("go nodes 1", UciSearchSettings.goCommand(8, 0, 1))
+        assertEquals("go depth 8 searchmoves e2e4 e2e3", UciSearchSettings.goCommand(8, 0, 0,
+            listOf("e2e4", "e2e3", "e2e4", "e2e4\nquit")))
         assertEquals("go nodes 50000", UciSearchSettings.goCommand(8, 0, 50_000))
         assertEquals("go depth 8", UciSearchSettings.goCommand(8, 0, 0))
         assertEquals("go depth 100", UciSearchSettings.goCommand(0, 0, 0))

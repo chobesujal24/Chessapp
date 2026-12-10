@@ -1877,6 +1877,21 @@ object AcasWebBridgeScripts {
             const documentBoardObserver = new MutationObserver(onDocumentBoardChanges);
             documentBoardObserver.observe(document.documentElement, { childList: true, subtree: true });
           }
+          // Capture the pressed board square before the site starts a drag. Never intercept the event.
+          document.addEventListener('pointerdown', event => {
+            const board = activeBoardEl;
+            if (!board || !document.contains(board) || !lastFenSent) return;
+            const rect = board.getBoundingClientRect();
+            if (!rect.width || !rect.height) return;
+            const x = (event.clientX - rect.left) / rect.width;
+            const y = (event.clientY - rect.top) / rect.height;
+            if (x < 0 || x >= 1 || y < 0 || y >= 1) return;
+            const col = Math.floor(x * 8), row = Math.floor(y * 8);
+            const white = (lastOrientation || 'w') === 'w';
+            const square = String.fromCharCode(97 + (white ? col : 7 - col)) + (white ? 8 - row : row + 1);
+            postBridge('boardPress', { square: square, fen: lastFenSent },
+              l => { if (l.onBoardPress) l.onBoardPress(square, lastFenSent); });
+          }, { capture: true, passive: true });
           // Capturing scroll listener catches scrolling inside nested containers too (rAF-throttled)
           document.addEventListener('scroll', scheduleOverlaySync, { passive: true, capture: true });
           window.addEventListener('resize', scheduleOverlaySync, { passive: true });
@@ -1900,6 +1915,7 @@ object AcasWebBridgeScripts {
         showMaiaArrow: Boolean,
         showPremoveArrow: Boolean = true,
         showOpponentMoveGuess: Boolean = true,
+        futureMoveCount: Int = 0,
         renderMoveAsSquare: Boolean = false,
         onlySuggestPiece: Boolean = false,
         showArrowEvalLabels: Boolean = true,
@@ -1961,7 +1977,26 @@ object AcasWebBridgeScripts {
                 }
             }
 
-            val predictions = predictionArrows(evaluation, showOpponentMoveGuess, showMaiaArrow)
+            // Future arrows are the already-computed PV continuation, not extra searches.
+            // Label each ply because these moves refer to later board positions.
+            if (!onlySuggestPiece) {
+                evaluation.pvLines.firstOrNull()?.movesUci?.drop(1)?.take(futureMoveCount.coerceIn(0, 4))
+                    ?.forEachIndexed { index, uci ->
+                        if (uci.matches(Regex("[a-h][1-8][a-h][1-8][qrbn]?"))) {
+                            val col = palette.pv1.copy(alpha = (palette.pv1.alpha * arrowOpacity * 0.65f).coerceIn(0.22f, 0.8f))
+                            val obj = JSONObject()
+                            obj.put("from", uci.substring(0, 2))
+                            obj.put("to", uci.substring(2, 4))
+                            obj.put("color", colorToRgbaCss(col))
+                            obj.put("tailColor", colorToRgbaCss(col.copy(alpha = col.alpha * 0.65f)))
+                            obj.put("width", (11f * arrowThicknessScale).toInt().coerceIn(8, 20))
+                            obj.put("dashed", true)
+                            obj.put("badge", "${index + 2}")
+                            arrowsArr.put(obj)
+                        }
+                    }
+            }
+            val predictions = predictionArrows(evaluation, showOpponentMoveGuess && futureMoveCount == 0, showMaiaArrow)
             val oppUci = predictions.opponent
             if (!oppUci.isNullOrBlank() && oppUci.length >= 4 && oppUci[1] != '@') {
                 val col = palette.maiaPrediction.copy(alpha = (palette.maiaPrediction.alpha * arrowOpacity).coerceIn(0.32f, 0.94f))

@@ -1075,10 +1075,17 @@ private fun EngineProfileCard(
                 )
 
                 if (profile.kind == EngineKind.NATIVE_STOCKFISH_UCI) {
+                    var customMs by remember(profile.id) { mutableStateOf(profile.moveTimeMs.toString()) }
+                    OutlinedTextField(value = customMs, onValueChange = { text ->
+                        if (text.length <= 5 && text.all(Char::isDigit)) {
+                            customMs = text
+                            text.toIntOrNull()?.takeIf { it in 0..15000 }?.let { onUpdate(profile.copy(moveTimeMs = it)) }
+                        }
+                    }, label = { Text("Exact max time in ms (0 = no cap)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         listOf(0, 25, 50, 100, 300).forEach { ms ->
                             FilterChip(selected = profile.moveTimeMs == ms,
-                                onClick = { onUpdate(profile.copy(moveTimeMs = ms)) },
+                                onClick = { customMs = ms.toString(); onUpdate(profile.copy(moveTimeMs = ms)) },
                                 label = { Text(if (ms == 0) "No time cap" else "$ms ms") })
                         }
                     }
@@ -1090,6 +1097,13 @@ private fun EngineProfileCard(
                             style = MaterialTheme.typography.labelMedium,
                             color = theme.textPrimary
                         )
+                        var customNodes by remember(profile.id) { mutableStateOf(profile.searchNodes.toString()) }
+                        OutlinedTextField(value = customNodes, onValueChange = { text ->
+                            if (text.length <= 8 && text.all(Char::isDigit)) {
+                                customNodes = text
+                                text.toLongOrNull()?.takeIf { it in 0L..50_000_000L }?.let { onUpdate(profile.copy(searchNodes = it)) }
+                            }
+                        }, label = { Text("Exact nodes (0 = depth)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(4.dp)
@@ -1097,7 +1111,7 @@ private fun EngineProfileCard(
                             listOf(0L to "Auto", 50_000L to "50k", 250_000L to "250k", 1_000_000L to "1M", 5_000_000L to "5M").forEach { (n, lbl) ->
                                 FilterChip(
                                     selected = profile.searchNodes == n,
-                                    onClick = { onUpdate(profile.copy(searchNodes = n)) },
+                                    onClick = { customNodes = n.toString(); onUpdate(profile.copy(searchNodes = n)) },
                                     label = { Text(lbl) },
                                     modifier = Modifier.testTag("engine_nodes_${profile.id}_$lbl")
                                 )

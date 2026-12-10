@@ -531,7 +531,7 @@ class MultiEngineCoordinator(
                 emit(StreamingEvalUpdate(evaluation = eval, isFinal = snap.isFinal))
                 if (snap.isFinal) nativeFinal = true
             }
-            if (nativeFinal) return@flow
+            if (nativeFinal || stockfishProfile.searchMoves.isNotEmpty()) return@flow
         }
 
         // 2. Local Progressive Iterative Deepening Search
