@@ -236,15 +236,15 @@ fun LiveArenaScreen(
     val assistanceConcealed by viewModel.assistanceConcealed.collectAsStateWithLifecycle()
     val liveAnalysisPaused by viewModel.liveAnalysisPaused.collectAsStateWithLifecycle()
     val displayedPlayerWhite = (live.playerColorWhite ?: live.orientationWhite) != settings.reverseSideMode
-    val liveOwnTurnVisible = !settings.onlyCalculateOwnTurn ||
+    val liveOwnTurnVisible = settings.movesOnDemand || !settings.onlyCalculateOwnTurn ||
         live.detectedFen.split(' ').getOrNull(1) == if (displayedPlayerWhite) "w" else "b"
     // Stockfish/Maia start evaluating immediately; moveDisplayDelayMs holds visual reveal.
     // Initialize synchronously for each position: waiting until LaunchedEffect runs can
     // expose the previous position's hints for a frame on a newly detected board.
-    var liveDelayPending by remember(live.detectedFen, settings.moveDisplayDelayMs, live.boardDetected, liveAnalysisPaused) {
+    var liveDelayPending by remember(live.detectedFen, live.demandSequence, settings.moveDisplayDelayMs, live.boardDetected, liveAnalysisPaused) {
         mutableStateOf(!liveAnalysisPaused && live.boardDetected && live.detectedFen.isNotBlank() && settings.moveDisplayDelayMs > 0)
     }
-    LaunchedEffect(live.detectedFen, settings.moveDisplayDelayMs, live.boardDetected, liveAnalysisPaused) {
+    LaunchedEffect(live.detectedFen, live.demandSequence, settings.moveDisplayDelayMs, live.boardDetected, liveAnalysisPaused) {
         if (liveDelayPending) {
             delay(settings.moveDisplayDelayMs.toLong())
             liveDelayPending = false
@@ -424,7 +424,7 @@ fun LiveArenaScreen(
                 evaluation = live.evaluation,
                 sideToMove = livePos.sideToMove,
                 playerColor = displayPlayerColor,
-                onlyOwnTurn = settings.onlyCalculateOwnTurn,
+                onlyOwnTurn = settings.onlyCalculateOwnTurn && !settings.movesOnDemand,
                 movesOnDemand = settings.movesOnDemand,
                 selectedSquare = live.demandSquare,
                 concealed = assistanceConcealed || liveAnalysisPaused,
@@ -1677,7 +1677,6 @@ fun LiveArenaScreen(
                         live.evaluation?.maiaWinProbWhite
                     } else null
                     val drawerEval = live.barEvaluation?.takeIf { it.fen == live.detectedFen }
-                        ?: live.evaluation?.takeIf { it.fen == live.detectedFen && it.depth > 0 && !it.isMaiaPrimary }
                     val isFreshDrawerEval = if (drawerUseMaiaBar) drawerMaiaWin != null else drawerEval != null
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         HorizontalEvalBar(

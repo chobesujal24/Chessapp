@@ -2,6 +2,17 @@ package com.example.live
 
 import com.example.chess.EngineKind
 import com.example.chess.EngineProfile
+import com.example.chess.ChessPosition
+import com.example.chess.HintFilters
+import com.example.chess.PieceColor
+import com.example.chess.Square
+
+/** Pick the pressed piece's side, or the configured perspective for hypothetical turn analysis. */
+internal fun liveSearchPosition(observed: ChessPosition, selected: Square?, alwaysMyTurn: Boolean, perspective: PieceColor): ChessPosition? {
+    val target = if (selected != null) observed.board[selected.index]?.color ?: return null
+        else if (alwaysMyTurn) perspective else observed.sideToMove
+    return if (target == observed.sideToMove) observed else HintFilters.flipSideToMoveSafely(observed)
+}
 
 /** Whether automatic live search is useful for the currently observed turn. */
 internal fun shouldSearchLiveTurn(onlyOwnTurn: Boolean, isOwnTurn: Boolean): Boolean =

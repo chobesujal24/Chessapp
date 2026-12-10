@@ -295,6 +295,7 @@ data class AcasSettings(
     val liveOnlyTopMoves: Boolean = false,
     val liveRenderExternal: Boolean = true,
     val liveFutureMoveCount: Int = 0,
+    val liveAlwaysMyTurn: Boolean = false,
     val moveDisplayDelayMs: Int = 0,
     val concealTrigger: com.example.chess.ConcealTrigger = com.example.chess.ConcealTrigger.DOUBLE_TAP,
     val ttsAnnouncePremove: Boolean = false,
@@ -481,6 +482,7 @@ class AcasPreferencesStore(private val context: Context) {
         val LIVE_ONLY_TOP_MOVES = booleanPreferencesKey("live_only_top_moves")
         val LIVE_RENDER_EXTERNAL = booleanPreferencesKey("live_render_external")
         val LIVE_FUTURE_MOVE_COUNT = intPreferencesKey("live_future_move_count")
+        val LIVE_ALWAYS_MY_TURN = booleanPreferencesKey("live_always_my_turn")
         val MOVE_DISPLAY_DELAY = intPreferencesKey("move_display_delay_ms")
         val CONCEAL_TRIGGER = stringPreferencesKey("conceal_trigger")
         val TTS_PREMOVE = booleanPreferencesKey("tts_announce_premove")
@@ -564,6 +566,7 @@ class AcasPreferencesStore(private val context: Context) {
             liveOnlyTopMoves = p[Keys.LIVE_ONLY_TOP_MOVES] ?: false,
             liveRenderExternal = p[Keys.LIVE_RENDER_EXTERNAL] ?: true,
             liveFutureMoveCount = (p[Keys.LIVE_FUTURE_MOVE_COUNT] ?: 0).coerceIn(0, 4),
+            liveAlwaysMyTurn = p[Keys.LIVE_ALWAYS_MY_TURN] ?: false,
             moveDisplayDelayMs = (p[Keys.MOVE_DISPLAY_DELAY] ?: 0).coerceIn(0, 3000),
             concealTrigger = com.example.chess.ConcealTrigger.fromId(p[Keys.CONCEAL_TRIGGER]),
             ttsAnnouncePremove = p[Keys.TTS_PREMOVE] ?: false,
@@ -664,6 +667,7 @@ class AcasPreferencesStore(private val context: Context) {
     suspend fun setLiveOnlyTopMoves(enabled: Boolean) { context.acasDataStore.edit { it[Keys.LIVE_ONLY_TOP_MOVES] = enabled } }
     suspend fun setLiveRenderExternal(enabled: Boolean) { context.acasDataStore.edit { it[Keys.LIVE_RENDER_EXTERNAL] = enabled } }
     suspend fun setLiveFutureMoveCount(count: Int) { context.acasDataStore.edit { it[Keys.LIVE_FUTURE_MOVE_COUNT] = count.coerceIn(0, 4) } }
+    suspend fun setLiveAlwaysMyTurn(enabled: Boolean) { context.acasDataStore.edit { it[Keys.LIVE_ALWAYS_MY_TURN] = enabled } }
 
     /** Applies explicitly requested defaults in one transaction; profile edits also affect Studio. */
     suspend fun applyLowLatencyPreset() {
@@ -806,6 +810,7 @@ class AcasPreferencesStore(private val context: Context) {
         obj.put("liveOnlyTopMoves", s.liveOnlyTopMoves)
         obj.put("liveRenderExternal", s.liveRenderExternal)
         obj.put("liveFutureMoveCount", s.liveFutureMoveCount)
+        obj.put("liveAlwaysMyTurn", s.liveAlwaysMyTurn)
         obj.put("moveDisplayDelayMs", s.moveDisplayDelayMs)
         obj.put("concealTrigger", s.concealTrigger.id)
         obj.put("showHangingPieces", s.showHangingPieces)
@@ -878,6 +883,7 @@ class AcasPreferencesStore(private val context: Context) {
                 if (obj.has("liveOnlyTopMoves")) prefs[Keys.LIVE_ONLY_TOP_MOVES] = obj.optBoolean("liveOnlyTopMoves", false)
                 if (obj.has("liveRenderExternal")) prefs[Keys.LIVE_RENDER_EXTERNAL] = obj.optBoolean("liveRenderExternal", true)
                 if (obj.has("liveFutureMoveCount")) prefs[Keys.LIVE_FUTURE_MOVE_COUNT] = obj.optInt("liveFutureMoveCount", 0).coerceIn(0, 4)
+                if (obj.has("liveAlwaysMyTurn")) prefs[Keys.LIVE_ALWAYS_MY_TURN] = obj.optBoolean("liveAlwaysMyTurn", false)
                 if (obj.has("moveDisplayDelayMs")) prefs[Keys.MOVE_DISPLAY_DELAY] = obj.optInt("moveDisplayDelayMs", 0).coerceIn(0, 3000)
                 if (obj.has("concealTrigger")) prefs[Keys.CONCEAL_TRIGGER] = com.example.chess.ConcealTrigger.fromId(obj.optString("concealTrigger")).id
                 if (obj.has("showHangingPieces")) prefs[Keys.SHOW_HANGING_PIECES] = obj.optBoolean("showHangingPieces", false)

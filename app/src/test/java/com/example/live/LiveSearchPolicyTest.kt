@@ -2,12 +2,28 @@ package com.example.live
 
 import com.example.chess.EngineKind
 import com.example.chess.EngineProfile
+import com.example.chess.ChessBoardEngine
+import com.example.chess.ChessVariant
+import com.example.chess.PieceColor
+import com.example.chess.Square
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LiveSearchPolicyTest {
+    @Test fun hypotheticalTurnAndPressedPieceUseSafePosition() {
+        val start = ChessBoardEngine.fromFen(ChessBoardEngine.STANDARD_START_FEN, ChessVariant.STANDARD)
+        val black = liveSearchPosition(start, Square.fromAlgebraic("e7"), false, PieceColor.WHITE)!!
+        assertEquals(PieceColor.BLACK, black.sideToMove)
+        assertNull(black.enPassantSquare)
+        assertEquals(PieceColor.BLACK, liveSearchPosition(start, null, true, PieceColor.BLACK)!!.sideToMove)
+        assertEquals(PieceColor.WHITE, liveSearchPosition(start, null, false, PieceColor.BLACK)!!.sideToMove)
+        assertNull(liveSearchPosition(start, Square.fromAlgebraic("e4"), false, PieceColor.WHITE))
+        val inCheck = ChessBoardEngine.fromFen("4k3/8/8/8/8/8/4r3/4K3 w - - 0 1", ChessVariant.STANDARD)
+        assertNull(liveSearchPosition(inCheck, null, true, PieceColor.BLACK))
+    }
     @Test fun presetSelectsLiteWhenAvailable() {
         val full = EngineProfile(id = "stockfish_arm64", name = "Full", kind = EngineKind.NATIVE_STOCKFISH_UCI)
         val lite = full.copy(id = "stockfish_19_lite", name = "Lite", enabled = false)

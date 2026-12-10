@@ -227,7 +227,8 @@ data class LiveArenaUiState(
     val liveOpeningLabel: String = "",
     val bookMoves: List<BookMoveEntry> = emptyList(),
     val hangingMarkers: List<HangingPieceMarker> = emptyList(),
-    val demandSquare: Square? = null
+    val demandSquare: Square? = null,
+    val demandSequence: Long = 0L
 )
 
 /** Preserve board tracking but remove every position-dependent analysis result. */
@@ -1554,14 +1555,16 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         if (!settings.value.movesOnDemand || _liveAnalysisPaused.value || !live.boardDetected ||
             fen != live.detectedFen) return
         val selected = Square.fromAlgebraic(square) ?: return
-        val pos = runCatching { ChessBoardEngine.fromFen(fen, ChessVariant.STANDARD) }.getOrNull() ?: return
-        if (ChessBoardEngine.generateLegalMoves(pos).none { it.from == selected }) {
+        val observed = runCatching { ChessBoardEngine.fromFen(fen, ChessVariant.STANDARD) }.getOrNull() ?: return
+        val pos = com.example.live.liveSearchPosition(observed, selected, false, observed.sideToMove)
+        if (pos == null || ChessBoardEngine.generateLegalMoves(pos).none { it.from == selected }) {
             liveEvalJob?.cancel()
             neuralLiveJob?.cancel()
             _liveState.update { it.copy(demandSquare = null, evaluation = null, barEvaluation = null, bookMoves = emptyList(), isEvaluating = false) }
             return
         }
-        _liveState.update { it.copy(demandSquare = selected, evaluation = null, barEvaluation = null, bookMoves = emptyList()) }
+        _liveState.update { it.copy(demandSquare = selected, demandSequence = it.demandSequence + 1,
+            evaluation = null, barEvaluation = null, bookMoves = emptyList()) }
         evaluateLiveFen(fen, live.orientationWhite, live.detectedHost, speakAlert = false)
     }
 
@@ -1658,8 +1661,33 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         neuralLiveRequestedAnchor = null
         liveEvalJob = viewModelScope.launch {
             val s = settings.value
-            val pos = ChessBoardEngine.fromFen(fen, ChessVariant.STANDARD)
+            val observed = ChessBoardEngine.fromFen(fen, ChessVariant.STANDARD)
             val demandSelection = _liveState.value.demandSquare
+            val basePerspective = if (_liveState.value.playerColorWhite ?: orientationWhite) PieceColor.WHITE else PieceColor.BLACK
+            val perspective = if (s.reverseSideMode) basePerspective.opposite() else basePerspective
+            if (!s.movesOnDemand && !com.example.live.shouldSearchLiveTurn(s.onlyCalculateOwnTurn, observed.sideToMove == perspective)) {
+                if (livePositionHistory.lastOrNull()?.toFen() != fen) {
+                    livePositionHistory.addLast(observed)
+                    while (livePositionHistory.size > 80) livePositionHistory.removeFirst()
+                }
+                _liveState.update { if (it.detectedFen == fen) it.copy(evaluation = null, barEvaluation = null,
+                    bookMoves = emptyList(), isEvaluating = false) else it }
+                return@launch
+            }
+            val pos = com.example.live.liveSearchPosition(observed, if (s.movesOnDemand) demandSelection else null,
+                s.liveAlwaysMyTurn && !s.movesOnDemand, perspective)
+            if (pos == null || (s.movesOnDemand && demandSelection == null)) {
+                _liveState.update { if (it.detectedFen == fen) it.copy(evaluation = null, barEvaluation = null,
+                    bookMoves = emptyList(), isEvaluating = false) else it }
+                return@launch
+            }
+            val hypothetical = pos.sideToMove != observed.sideToMove
+            if (hypothetical && (isMaiaFusionFor(ChessVariant.STANDARD, s) || isMaiaPrimaryFor(ChessVariant.STANDARD, s))) {
+                _liveState.update { if (it.detectedFen == fen) it.copy(evaluation = null, barEvaluation = null,
+                    bookMoves = emptyList(), isEvaluating = false,
+                    maiaStatusLine = "Hypothetical turn analysis is unavailable for Maia and Fusion.") else it }
+                return@launch
+            }
             val demandMoves = if (s.movesOnDemand) {
                 val selected = demandSelection
                 val moves = ChessBoardEngine.generateLegalMoves(pos).filter { it.from == selected }.map { it.uci }
@@ -1674,18 +1702,6 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 }
                 moves
             } else emptyList()
-            val basePerspective = if (_liveState.value.playerColorWhite ?: orientationWhite) PieceColor.WHITE else PieceColor.BLACK
-            val perspective = if (s.reverseSideMode) basePerspective.opposite() else basePerspective
-            if (!com.example.live.shouldSearchLiveTurn(s.onlyCalculateOwnTurn, pos.sideToMove == perspective)) {
-                // Keep observed history, but start neither the main engine, eval bar nor Maia.
-                if (livePositionHistory.lastOrNull()?.toFen() != fen) {
-                    livePositionHistory.addLast(pos)
-                    while (livePositionHistory.size > 80) livePositionHistory.removeFirst()
-                }
-                _liveState.update { if (it.detectedFen == fen) it.copy(evaluation = null, barEvaluation = null,
-                    bookMoves = emptyList(), isEvaluating = false) else it }
-                return@launch
-            }
 
             // Infer last played move between prior live position and current position for Live Move Feedback
             val inferredMove = lastLiveEvaluatedPos?.let { prevPos ->
@@ -1701,7 +1717,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
 
             // Start evaluation immediately; moveDisplayDelayMs holds visual reveal in LiveArenaScreen.
             val book = activeOpeningBook
-            val immediateBook = if (!s.movesOnDemand && book != null && s.showOpeningBookArrows) {
+            val immediateBook = if (!s.movesOnDemand && !hypothetical && book != null && s.showOpeningBookArrows) {
                 withContext(Dispatchers.Default) { book.lookup(pos) }
             } else emptyList()
             if (_liveState.value.detectedFen != fen) return@launch
@@ -1718,7 +1734,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 if (it.lastOrNull()?.toFen() == fen) it.dropLast(1) else it
             }
             if (livePositionHistory.lastOrNull()?.toFen() != fen) {
-                livePositionHistory.addLast(pos)
+                livePositionHistory.addLast(observed)
                 while (livePositionHistory.size > 80) livePositionHistory.removeFirst()
             }
 
@@ -1788,7 +1804,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             // launch Maia immediately in parallel instead of waiting for Stockfish's first PV line.
             val useLiveFusion = isMaiaFusionFor(ChessVariant.STANDARD, s)
             if (useLiveFusion && !neuralMaia.selected()) onNeuralMaiaUnavailable("Fusion α requires a selected Maia 3 model.")
-            if (!s.movesOnDemand && neuralMaia.selected() && (useLiveFusion || neuralMaia.predictsCurrentPosition() || pos.sideToMove != perspective)) {
+            if (!s.movesOnDemand && !hypothetical && neuralMaia.selected() && (useLiveFusion || neuralMaia.predictsCurrentPosition() || pos.sideToMove != perspective)) {
                 neuralLivePredictionFen = fen
                 neuralLiveRequestedAnchor = null
                 neuralLiveJob = viewModelScope.launch {
@@ -1828,20 +1844,22 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 // exclude it while neural Maia is active so the two do not compete.
                 profiles = liveProfiles,
                 maiaConfig = activeMaiaConfig(),
-                bookHitUci = if (s.movesOnDemand) null else bookHit,
+                bookHitUci = if (s.movesOnDemand || hypothetical) null else bookHit,
                 perspective = perspective,
                 globalContemptCp = s.engineBoardTweaks.globalContemptCp,
                 moveOverheadMs = s.engineBoardTweaks.moveOverheadMs,
                 premoveSafetyThresholdCp = s.engineBoardTweaks.premoveSafetyThresholdCp,
-                positionHistory = historySnapshot,
+                positionHistory = if (hypothetical) emptyList() else historySnapshot,
                 fusionStockfish = if (useLiveFusion) s.fusionAlpha else null
             ).collect { update ->
                 if (_liveAnalysisPaused.value || _liveState.value.detectedFen != fen ||
                     (s.movesOnDemand && _liveState.value.demandSquare != demandSelection)) return@collect
-                val eval = update.evaluation
+                // Keep overlay identity tied to the observed board while the engine searches
+                // a hypothetical side-to-move; never treat that score as the real-position bar.
+                val eval = if (hypothetical) update.evaluation.copy(fen = fen) else update.evaluation
                 // Reply mode on our own turn needs the engine's leading move first.
                 // A Maia failure must never abort the engine stream below.
-                if (!s.movesOnDemand && neuralMaia.selected() && neuralLiveJob?.isActive != true && neuralLivePredictionFen != fen &&
+                if (!s.movesOnDemand && !hypothetical && neuralMaia.selected() && neuralLiveJob?.isActive != true && neuralLivePredictionFen != fen &&
                     eval.pvLines.isNotEmpty()
                 ) {
                     val anchor = neuralAnchorBestMoveUci(pos, eval, perspective)
@@ -1859,7 +1877,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                         evaluation = if (com.example.live.shouldPublishLiveEngineUpdate(s.liveOnlyTopMoves, update.isFinal))
                             eval.withCachedNeuralArrow(pos, perspective, sampleFusion = update.isFinal) else null,
                         isEvaluating = !update.isFinal,
-                        barEvaluation = if (!useMaiaBar && eval.depth > 0) eval else it.barEvaluation
+                        barEvaluation = if (hypothetical || s.movesOnDemand) null else if (!useMaiaBar && eval.depth > 0) eval else it.barEvaluation
                     )
                 }
                 if (update.isFinal) {
@@ -1885,8 +1903,13 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 }
             }
 
-            val eval = finalEval ?: return@launch
+            val eval = finalEval ?: run {
+                _liveState.update { if (it.detectedFen == fen) it.copy(isEvaluating = false) else it }
+                return@launch
+            }
             if (_liveState.value.detectedFen != fen) return@launch
+            // Restricted or hypothetical lines are not evaluations of the played position.
+            if (hypothetical || s.movesOnDemand) return@launch
             // Compute instant Live Move Feedback badge (A.C.A.S. v2.6)
             val computedFeedback = if (s.showMoveQualityBadges && inferredMove != null && priorEvalSnapshot != null) {
                 val (mover, mv, san) = inferredMove
@@ -4360,7 +4383,27 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun setOnlyCalculateOwnTurn(enabled: Boolean) {
-        viewModelScope.launch { prefsStore.setOnlyCalculateOwnTurn(enabled) }
+        liveEvalJob?.cancel()
+        _liveState.update { it.copy(evaluation = null, barEvaluation = null, bookMoves = emptyList(), isEvaluating = false) }
+        viewModelScope.launch {
+            prefsStore.setOnlyCalculateOwnTurn(enabled)
+            settings.first { it.onlyCalculateOwnTurn == enabled }
+            val live = _liveState.value
+            if (live.boardDetected && !_liveAnalysisPaused.value)
+                evaluateLiveFen(live.detectedFen, live.orientationWhite, live.detectedHost, speakAlert = false)
+        }
+    }
+
+    fun setLiveAlwaysMyTurn(enabled: Boolean) {
+        liveEvalJob?.cancel()
+        _liveState.update { it.copy(evaluation = null, barEvaluation = null, bookMoves = emptyList(), isEvaluating = false) }
+        viewModelScope.launch {
+            prefsStore.setLiveAlwaysMyTurn(enabled)
+            settings.first { it.liveAlwaysMyTurn == enabled }
+            val live = _liveState.value
+            if (live.boardDetected && !_liveAnalysisPaused.value)
+                evaluateLiveFen(live.detectedFen, live.orientationWhite, live.detectedHost, speakAlert = false)
+        }
     }
 
     fun setMoveDisplayDelayMs(delayMs: Int) {
@@ -4409,8 +4452,11 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun setReverseSideMode(enabled: Boolean) {
+        liveEvalJob?.cancel()
+        _liveState.update { it.copy(evaluation = null, barEvaluation = null, bookMoves = emptyList(), isEvaluating = false) }
         viewModelScope.launch {
             prefsStore.setReverseSideMode(enabled)
+            settings.first { it.reverseSideMode == enabled }
             val live = _liveState.value
             if (live.boardDetected && live.detectedFen.isNotBlank()) {
                 val pos = runCatching { ChessBoardEngine.fromFen(live.detectedFen, ChessVariant.STANDARD) }.getOrNull()
@@ -4423,6 +4469,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                         } else it
                     }
                 }
+                if (!_liveAnalysisPaused.value)
+                    evaluateLiveFen(live.detectedFen, live.orientationWhite, live.detectedHost, speakAlert = false)
             }
         }
     }

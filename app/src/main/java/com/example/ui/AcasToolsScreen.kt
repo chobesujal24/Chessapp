@@ -617,11 +617,14 @@ private fun ThemesAndCustomizationModule(viewModel: AcasMainViewModel) {
         SettingToggleRow("Render Moves as Colored Squares", "A.C.A.S square highlight mode instead of arrow shafts", settings.renderMoveAsSquare) {
             viewModel.setRenderMoveAsSquare(!settings.renderMoveAsSquare)
         }
-        SettingToggleRow("Moves on Demand", "Tap a piece to search only its legal moves. Live mode requires local Stockfish and the side to move; Fusion is not supported.", settings.movesOnDemand) {
+        SettingToggleRow("Moves on Demand", "Tap a piece to search only its legal moves. Live mode requires local Stockfish; Fusion and Maia primary are not supported.", settings.movesOnDemand) {
             viewModel.setMovesOnDemand(!settings.movesOnDemand)
         }
         SettingToggleRow("Only Calculate Own Turn", "A.C.A.S focus mode: skip engine search during enemy turn", settings.onlyCalculateOwnTurn) {
             viewModel.setOnlyCalculateOwnTurn(!settings.onlyCalculateOwnTurn)
+        }
+        SettingToggleRow("Always My Turn", "Analyze your side hypothetically when it is the opponent's turn; Only Calculate Own Turn still takes priority. Hypothetical scores are not used for the live evaluation bar.", settings.liveAlwaysMyTurn) {
+            viewModel.setLiveAlwaysMyTurn(!settings.liveAlwaysMyTurn)
         }
         SettingToggleRow("Reverse Side Perspective", "Flip hint perspective (own-turn filter, Maia framing, hanging markers) to the opposite color", settings.reverseSideMode) {
             viewModel.setReverseSideMode(!settings.reverseSideMode)
