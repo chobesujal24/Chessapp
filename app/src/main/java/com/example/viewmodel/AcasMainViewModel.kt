@@ -229,6 +229,20 @@ data class LiveArenaUiState(
     val hangingMarkers: List<HangingPieceMarker> = emptyList()
 )
 
+/** Drop stale analysis when the live board disappears or its WebView disconnects. */
+internal fun LiveArenaUiState.clearedForDisconnect(): LiveArenaUiState = copy(
+    boardDetected = false,
+    detectedFen = "",
+    playerColorWhite = null,
+    evaluation = null,
+    barEvaluation = null,
+    bookMoves = emptyList(),
+    hangingMarkers = emptyList(),
+    liveOpeningLabel = "",
+    liveMoveFeedback = null,
+    isEvaluating = false
+)
+
 @Immutable
 data class EloEyeRunState(
     val isRunning: Boolean = false,
@@ -1433,6 +1447,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun onWebViewBoardStatus(detected: Boolean, host: String, orientationChar: String) {
+        if (!detected && _liveState.value.boardDetected) disconnectLiveSession()
         val safeHost = host.take(120)
         _liveState.update {
             val resolvedOrient = when (orientationChar) {
@@ -1442,6 +1457,9 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             }
             it.copy(
                 boardDetected = detected,
+                // A visible board may be reported before its pieces can be parsed. Force the
+                // first valid FEN through even if it matches a prior/default position.
+                detectedFen = if (detected && !it.boardDetected) "" else it.detectedFen,
                 detectedHost = safeHost.ifBlank { it.activeSite.displayName },
                 orientationWhite = resolvedOrient
             )
@@ -1455,7 +1473,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         liveBarTarget = null
         neuralLivePredictionFen = null
         neuralLiveRequestedAnchor = null
-        _liveState.update { it.copy(isEvaluating = false) }
+        _liveState.update { it.clearedForDisconnect() }
     }
 
     fun onWebViewPlayerColor(colorChar: String) {

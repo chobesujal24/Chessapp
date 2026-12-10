@@ -27,3 +27,17 @@ test('board mutation bursts coalesce without starving scans', () => {
   schedule();
   assert.equal(timers.size, 1, 'a later burst must schedule another scan');
 });
+
+test('losing the board clears the FEN deduplication key so reconnection is reported', () => {
+  const kotlin = readFileSync('app/src/main/java/com/example/live/AcasWebBridgeScripts.kt', 'utf8');
+  const body = kotlin.match(/function scanBoard\(\) \{([\s\S]*?)\n          \}\n\n          function extractLiveSanMoves/)?.[1];
+  assert.ok(body, 'scanBoard must be present in the shipped injection script');
+  const context = {
+    activeBoardEl: null, lastFenSent: 'old fen', pendingBoardPart: 'pending',
+    document: {}, findBoardElement: () => null, ensureSvgOverlay: () => {},
+    postBridge: () => {}, location: { hostname: 'www.chess.com' },
+  };
+  vm.runInNewContext(`(function scanBoard() {${body}\n})()`, context);
+  assert.equal(context.lastFenSent, '');
+  assert.equal(context.pendingBoardPart, '');
+});
