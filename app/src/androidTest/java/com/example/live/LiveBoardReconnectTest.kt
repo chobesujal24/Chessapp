@@ -57,16 +57,17 @@ class LiveBoardReconnectTest {
         var result = ""
         compose.runOnUiThread {
             web.evaluateJavascript("""(function(){
+                clearInterval(window.__ACAS_INTERVAL__);
                 window.savedBoard=document.querySelector('wc-chess-board');
-                window.savedBoard.remove(); window.__ACAS_SCAN_NOW__();
-                document.body.appendChild(window.savedBoard); window.__ACAS_SCAN_NOW__();
+                window.savedBoard.remove();
+                setTimeout(() => document.body.appendChild(window.savedBoard), 400);
             })()""") {
                 web.postDelayed({
                     web.evaluateJavascript("JSON.stringify(window.messages)") {
                         result = it
                         complete.countDown()
                     }
-                }, 1000)
+                }, 1200)
             }
         }
         assertTrue("reconnected board was not scanned", complete.await(30, TimeUnit.SECONDS))

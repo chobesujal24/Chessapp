@@ -1623,6 +1623,27 @@ object AcasWebBridgeScripts {
             }
           }
 
+          function onDocumentBoardChanges(mutations) {
+            // The board's own observer cannot see removal of the board or its ancestors.
+            if (activeBoardEl) {
+              if (!document.contains(activeBoardEl)) scheduleScan();
+              return;
+            }
+            // While waiting for a board, ignore unrelated page/clock and overlay churn.
+            // The periodic scan remains a fallback for shadow DOM and unusual sites.
+            const candidates = 'wc-chess-board, chess-board, cg-board, .cg-board, .cm-chessboard, .ct-board-squares, .ct-board, [id^="board-"], [data-piece][data-square], [data-square="e4"]';
+            for (const mutation of mutations) {
+              for (const node of mutation.addedNodes) {
+                if (node.nodeType !== 1) continue;
+                if ((node.matches && node.matches(candidates)) ||
+                    (node.querySelector && node.querySelector(candidates))) {
+                  scheduleScan();
+                  return;
+                }
+              }
+            }
+          }
+
           function scheduleScan() {
             // Coalesce bursts without restarting the timer on every animation mutation.
             // A trailing-only debounce can starve the scan while a clock or animation updates.
@@ -1852,6 +1873,10 @@ object AcasWebBridgeScripts {
           // the new game happens to show the same position as the previous page.
           window.__ACAS_SCAN_NOW__ = () => { lastFenSent = ''; scanBoard(); };
           window.__ACAS_SYNC_OVERLAY__ = scheduleOverlaySync;
+          if (document.documentElement && typeof MutationObserver === 'function') {
+            const documentBoardObserver = new MutationObserver(onDocumentBoardChanges);
+            documentBoardObserver.observe(document.documentElement, { childList: true, subtree: true });
+          }
           // Capturing scroll listener catches scrolling inside nested containers too (rAF-throttled)
           document.addEventListener('scroll', scheduleOverlaySync, { passive: true, capture: true });
           window.addEventListener('resize', scheduleOverlaySync, { passive: true });
