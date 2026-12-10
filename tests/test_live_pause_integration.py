@@ -6,8 +6,11 @@ class LivePauseIntegrationTest(unittest.TestCase):
     def test_pause_cancels_jobs_tracks_board_and_resumes_current_position(self):
         source = Path('app/src/main/java/com/example/viewmodel/AcasMainViewModel.kt').read_text()
         pause = source.split('fun setLiveAnalysisPaused(paused: Boolean)', 1)[1].split('fun onWebViewBoardStatus', 1)[0]
-        for job in ('liveEvalJob', 'liveBarJob', 'neuralLiveJob', 'coachStreamJob'):
-            self.assertIn(f'{job}?.cancel()', pause)
+        self.assertIn('cancelLiveAnalysisJobs()', pause)
+        self.assertIn('coachStreamJob?.cancel()', pause)
+        helper = source.split('private fun cancelLiveAnalysisJobs(', 1)[1].split('fun selectLiveSite(', 1)[0]
+        for job in ('liveEvalJob', 'liveBarJob', 'neuralLiveJob'):
+            self.assertIn(f'{job}?.cancel()', helper)
         self.assertIn('voiceEngine.stop()', pause)
         self.assertIn('_latestPayload.value = null', pause)
         self.assertIn('evaluateLiveFen(live.detectedFen, live.orientationWhite, live.detectedHost, speakAlert = false)', pause)

@@ -39,20 +39,26 @@ internal object CustomBoardImageImporter {
             val target = File(directory, "board_${UUID.randomUUID()}.webp")
             var oriented: Bitmap? = null
             try {
-                if (bounds.outMimeType == "image/jpeg") {
-                    val orientation = ExifInterface(temp.path).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
-                    val matrix = Matrix()
-                    when (orientation) {
-                        ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.setScale(-1f, 1f)
-                        ExifInterface.ORIENTATION_ROTATE_180 -> matrix.setRotate(180f)
-                        ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.setScale(1f, -1f)
-                        ExifInterface.ORIENTATION_TRANSPOSE -> { matrix.setRotate(90f); matrix.postScale(-1f, 1f) }
-                        ExifInterface.ORIENTATION_ROTATE_90 -> matrix.setRotate(90f)
-                        ExifInterface.ORIENTATION_TRANSVERSE -> { matrix.setRotate(-90f); matrix.postScale(-1f, 1f) }
-                        ExifInterface.ORIENTATION_ROTATE_270 -> matrix.setRotate(270f)
-                    }
-                    if (!matrix.isIdentity) oriented = Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+                // EXIF orientation is not JPEG-exclusive: WebP and PNG can carry it too
+                // (e.g. iOS photo exports). Unsupported/absent EXIF simply yields
+                // ORIENTATION_NORMAL, and a parser failure falls back to no rotation.
+                val orientation = runCatching {
+                    ExifInterface(temp.path).getAttributeInt(
+                        ExifInterface.TAG_ORIENTATION,
+                        ExifInterface.ORIENTATION_NORMAL
+                    )
+                }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+                val matrix = Matrix()
+                when (orientation) {
+                    ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.setScale(-1f, 1f)
+                    ExifInterface.ORIENTATION_ROTATE_180 -> matrix.setRotate(180f)
+                    ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.setScale(1f, -1f)
+                    ExifInterface.ORIENTATION_TRANSPOSE -> { matrix.setRotate(90f); matrix.postScale(-1f, 1f) }
+                    ExifInterface.ORIENTATION_ROTATE_90 -> matrix.setRotate(90f)
+                    ExifInterface.ORIENTATION_TRANSVERSE -> { matrix.setRotate(-90f); matrix.postScale(-1f, 1f) }
+                    ExifInterface.ORIENTATION_ROTATE_270 -> matrix.setRotate(270f)
                 }
+                if (!matrix.isIdentity) oriented = Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
                 target.outputStream().use { output ->
                     @Suppress("DEPRECATION")
                     val format = if (Build.VERSION.SDK_INT >= 30) Bitmap.CompressFormat.WEBP_LOSSLESS else Bitmap.CompressFormat.WEBP
