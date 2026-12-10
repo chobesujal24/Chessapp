@@ -62,7 +62,11 @@ class ChessSoundWavResourcesTest {
                 assertEquals("$name: 44100 Hz", 44100, sampleRate)
                 assertEquals("$name: 16-bit", 16, bitsPerSample)
 
+                val decoded = decodeChessPcmWav(bytes)
+                assertTrue("$name: fallback decoder rejected the shipped sound", decoded != null && decoded.isNotEmpty())
                 val dataSize = bytes.size - 44
+                assertEquals("$name: first-hit audio differs from the shipped sound", bb.getShort(44), decoded!![0])
+                assertEquals("$name: last-hit audio differs from the shipped sound", bb.getShort(bytes.size - 2), decoded.last())
                 val frames = dataSize / 2
                 val durationMs = frames * 1000L / sampleRate
                 assertTrue("$name: too short (${durationMs}ms)", durationMs >= 30)
@@ -79,6 +83,15 @@ class ChessSoundWavResourcesTest {
                 assertTrue("$name: silent (peak=$peak)", peak > 8000)
             }
         }
+    }
+
+    @Test
+    fun fallbackDecoderRejectsInvalidOrTruncatedData() {
+        assertTrue(decodeChessPcmWav(byteArrayOf()) == null)
+        val id = context.resources.getIdentifier("wood_classic_move", "raw", context.packageName)
+        val bytes = context.resources.openRawResource(id).use { it.readBytes() }
+        assertTrue(decodeChessPcmWav(bytes.copyOf(bytes.size - 1)) == null)
+        assertTrue(decodeChessPcmWav(bytes, expectedSampleRate = 48000) == null)
     }
 
     @Test

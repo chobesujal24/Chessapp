@@ -123,7 +123,9 @@ class ChessSoundEngine(private val context: Context? = null) {
         scope.launch {
             runCatching {
                 preloadPack(pack.id)
-                val samples = pcmCache.getOrPut(event to pack) { synthesize(event, pack) }
+                val samples = pcmCache.getOrPut(event to pack) {
+                    loadShippedSamples(event, pack) ?: synthesize(event, pack)
+                }
                 ensureSoundPoolLoaded(event, pack)
                 playPcmFallback(samples)
             }
@@ -177,6 +179,16 @@ class ChessSoundEngine(private val context: Context? = null) {
                 soundIdMap[key] = sid
             }
         }
+    }
+
+    private fun loadShippedSamples(event: ChessSoundEvent, pack: SoundPackPreset): ShortArray? {
+        val ctx = context ?: return null
+        val name = "${pack.id}_${event.name.lowercase()}"
+        val id = ctx.resources.getIdentifier(name, "raw", ctx.packageName)
+        if (id == 0) return null
+        return runCatching {
+            ctx.resources.openRawResource(id).use { decodeChessPcmWav(it.readBytes(), sampleRate) }
+        }.getOrNull()
     }
 
     private fun organicRateFor(event: ChessSoundEvent): Float {
