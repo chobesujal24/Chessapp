@@ -32,6 +32,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -128,9 +129,11 @@ fun HorizontalEvalBar(
         mateIn != null -> if (GameReviewAnalyzer.mateIsWhiteWin(scoreCpWhite, mateIn)) 0.96f else 0.04f
         else -> (0.5 + 0.46 * tanh(scoreCpWhite / scaleCp)).toFloat().coerceIn(0.04f, 0.96f)
     }
+    val heldTarget = remember { EvalBarTarget() }
+    SideEffect { heldTarget.commit(isEvalFresh, targetFraction) }
     val whiteFraction by animateFloatAsState(
-        targetValue = targetFraction,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessLow),
+        targetValue = heldTarget.target(isEvalFresh, targetFraction),
+        animationSpec = tween(durationMillis = 180),
         label = "eval_bar_anim"
     )
     val label = when {
@@ -216,13 +219,15 @@ fun VerticalEvalBar(
         mateIn != null -> if (GameReviewAnalyzer.mateIsWhiteWin(scoreCpWhite, mateIn)) 0.96f else 0.04f
         else -> (0.5 + 0.46 * tanh(scoreCpWhite / scaleCp)).toFloat().coerceIn(0.04f, 0.96f)
     }
+    val heldTarget = remember { EvalBarTarget() }
+    SideEffect { heldTarget.commit(isLiveActive, targetWhiteFraction) }
     val whiteFraction by animateFloatAsState(
-        targetValue = targetWhiteFraction,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessLow),
+        targetValue = heldTarget.target(isLiveActive, targetWhiteFraction),
+        animationSpec = tween(durationMillis = 180),
         label = "vertical_eval_bar_anim"
     )
     val shortLabel = when {
-        !isLiveActive -> "0.0"
+        !isLiveActive -> "…"
         clampedWinProb != null -> formatMaiaWinProb(clampedWinProb, short = true)
         mateIn != null -> "M${abs(mateIn)}"
         abs(scoreCpWhite) >= 1000 -> String.format(Locale.US, "%.0f", abs(scoreCpWhite) / 100.0)
