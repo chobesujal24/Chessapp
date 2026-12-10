@@ -312,7 +312,7 @@ data class AcasSettings(
     val openingBookPath: String = "",
     val coachHideMoves: Boolean = false,
     val showThreatArrow: Boolean = false,
-    val selectedSoundPackId: String = "wood_classic",
+    val selectedSoundPackId: String = "sfx",
     val hapticFeedbackEnabled: Boolean = true,
     val coachDetailLevelId: String = "balanced",
     val coachVoiceSpeedMultiplier: Float = 1.0f,
@@ -587,7 +587,7 @@ class AcasPreferencesStore(private val context: Context) {
             openingBookPath = p[Keys.OPENING_BOOK_PATH] ?: "",
             coachHideMoves = p[Keys.COACH_HIDE_MOVES] ?: false,
             showThreatArrow = p[Keys.THREAT_ARROW] ?: false,
-            selectedSoundPackId = p[Keys.SOUND_PACK] ?: "wood_classic",
+            selectedSoundPackId = p[Keys.SOUND_PACK] ?: "sfx",
             hapticFeedbackEnabled = p[Keys.HAPTICS] ?: true,
             coachDetailLevelId = p[Keys.COACH_DETAIL] ?: "balanced",
             coachVoiceSpeedMultiplier = (p[Keys.COACH_SPEED] ?: 1.0f).coerceIn(0.75f, 1.45f),
@@ -956,7 +956,7 @@ class AcasPreferencesStore(private val context: Context) {
                 if (obj.has("showLastMoveHighlight")) prefs[Keys.LAST_MOVE_HL] = obj.optBoolean("showLastMoveHighlight", true)
                 if (obj.has("showMoveQualityBadges")) prefs[Keys.QUALITY_BADGES] = obj.optBoolean("showMoveQualityBadges", true)
                 if (obj.has("showThreatArrow")) prefs[Keys.THREAT_ARROW] = obj.optBoolean("showThreatArrow", false)
-                if (obj.has("selectedSoundPackId")) prefs[Keys.SOUND_PACK] = obj.optString("selectedSoundPackId", "wood_classic")
+                if (obj.has("selectedSoundPackId")) prefs[Keys.SOUND_PACK] = obj.optString("selectedSoundPackId", "sfx")
                 if (obj.has("hapticFeedbackEnabled")) prefs[Keys.HAPTICS] = obj.optBoolean("hapticFeedbackEnabled", true)
                 if (obj.has("coachDetailLevelId")) prefs[Keys.COACH_DETAIL] = obj.optString("coachDetailLevelId", "balanced")
                 if (obj.has("coachVoiceSpeedMultiplier")) prefs[Keys.COACH_SPEED] = obj.optDouble("coachVoiceSpeedMultiplier", 1.0).toFloat().coerceIn(0.75f, 1.45f)

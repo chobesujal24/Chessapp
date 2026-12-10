@@ -24,13 +24,20 @@ import kotlin.math.tanh
 import kotlin.random.Random
 
 enum class SoundPackPreset(val id: String, val displayName: String) {
+    // Lichess sound sets by Enigmahack, AGPLv3+ (lila COPYING.md "Exceptions (free)").
+    // The `castle` cue reuses each set's Move sample — the source sets ship no Castles file.
+    LICHESS_SFX("sfx", "Lichess SFX"),
+    LICHESS_NES("nes", "Lichess 8-Bit"),
+    LICHESS_PIANO("piano", "Lichess Piano"),
+    LICHESS_FUTURISTIC("futuristic", "Lichess Sci-Fi"),
+    // Kenney CC0 renders (scripts/generate_move_sounds.py).
     WOOD_CLASSIC("wood_classic", "Wood Classic"),
     TOURNAMENT_CRISP("tournament_crisp", "Tournament Crisp"),
     SOFT_STUDIO("soft_studio", "Soft Studio"),
     SILENT("silent", "Silent");
 
     companion object {
-        fun fromId(id: String): SoundPackPreset = entries.firstOrNull { it.id == id } ?: WOOD_CLASSIC
+        fun fromId(id: String): SoundPackPreset = entries.firstOrNull { it.id == id } ?: LICHESS_SFX
     }
 }
 
@@ -149,9 +156,10 @@ class ChessSoundEngine(private val context: Context? = null) {
         val key = event to pack
         if (soundIdMap.containsKey(key)) return
 
-        // Shipped recorded WAV (scripts/generate_move_sounds.py) wins over the
-        // on-device physical-model synthesis; the synthesized file below stays as the
-        // fallback for packs/events without a pre-rendered resource.
+        // Shipped recorded sounds win over the on-device physical-model synthesis:
+        // real Lichess sets (Ogg Vorbis, Enigmahack AGPLv3+) and the Kenney-derived
+        // WAV packs (scripts/generate_move_sounds.py). The synthesized file below
+        // stays as the fallback for packs/events without a pre-rendered resource.
         val resourceName = "${pack.id}_${event.name.lowercase()}"
         val resId = ctx.resources.getIdentifier(resourceName, "raw", ctx.packageName)
         if (resId != 0) {
@@ -186,7 +194,13 @@ class ChessSoundEngine(private val context: Context? = null) {
         val id = ctx.resources.getIdentifier(name, "raw", ctx.packageName)
         if (id == 0) return null
         return runCatching {
-            ctx.resources.openRawResource(id).use { decodeChessPcmWav(it.readBytes(), sampleRate) }
+            ctx.resources.openRawResource(id).use {
+                val bytes = it.readBytes()
+                // Only the Kenney packs are PCM WAV; the Lichess Ogg sets decode here
+                // only via SoundPool, and this PCM path falls back to synthesis.
+                if (bytes.size < 12 || bytes.copyOfRange(0, 4).decodeToString() != "RIFF") return@runCatching null
+                decodeChessPcmWav(bytes, sampleRate)
+            }
         }.getOrNull()
     }
 
