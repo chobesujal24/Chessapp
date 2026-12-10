@@ -43,25 +43,9 @@ class BoardTextureAtlasTest {
     }
 
     @Test
-    fun icySeaUsesOriginalFrostTileWithVisibleVariationAndSeamlessEdges() {
+    fun icySeaUsesFrostTexture() {
         val theme = AcasBoardThemes.first { it.id == "icy_sea" }
         assertEquals(BoardSurfaceStyle.FROST, theme.surfaceStyle)
-        val bitmap = BitmapFactory.decodeResource(context.resources, R.drawable.btex_frost)
-        assertNotNull(bitmap)
-        var min = 255
-        var max = 0
-        for (y in 0 until bitmap.height) {
-            assertEquals("horizontal seam at $y", bitmap.getPixel(0, y), bitmap.getPixel(bitmap.width - 1, y))
-            for (x in 0 until bitmap.width) {
-                val red = (bitmap.getPixel(x, y) shr 16) and 255
-                min = minOf(min, red)
-                max = maxOf(max, red)
-            }
-        }
-        for (x in 0 until bitmap.width) {
-            assertEquals("vertical seam at $x", bitmap.getPixel(x, 0), bitmap.getPixel(x, bitmap.height - 1))
-        }
-        assertTrue("frost texture must not be flat", max - min >= 20)
         assertNotNull(BoardTextureAtlas.brushFor(context, theme.surfaceStyle))
     }
 

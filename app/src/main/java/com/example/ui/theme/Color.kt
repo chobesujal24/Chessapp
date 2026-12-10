@@ -684,7 +684,8 @@ val AcasBoardThemes = listOf(
         highlightTo = Color(0x9C4E82E6),
         coordLight = Color(0xFF45677D),
         coordDark = Color(0xFFEAF0F6),
-        surfaceStyle = BoardSurfaceStyle.FROST
+        surfaceStyle = BoardSurfaceStyle.FROST,
+        finish = BoardFinishPalette(stroke = Color(0x23617F91), sheen = Color(0x35FFFFFF))
     ),
     BoardThemeColors(
         id = "club_green", displayName = "Club Green", category = "Classic",

@@ -1,5 +1,10 @@
 package com.example.ui
 
+import android.graphics.BitmapFactory
+import androidx.test.platform.app.InstrumentationRegistry
+import com.example.R
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -24,6 +29,25 @@ import org.junit.Test
 
 class BoardThemeGalleryTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun frostTileHasVariationAndSeamlessEdges() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val bitmap = BitmapFactory.decodeResource(context.resources, R.drawable.btex_frost)
+        var min = 255
+        var max = 0
+        for (y in 0 until bitmap.height) {
+            assertEquals(bitmap.getPixel(0, y), bitmap.getPixel(bitmap.width - 1, y))
+            for (x in 0 until bitmap.width) {
+                val red = (bitmap.getPixel(x, y) shr 16) and 255
+                min = minOf(min, red)
+                max = maxOf(max, red)
+            }
+        }
+        for (x in 0 until bitmap.width) {
+            assertEquals(bitmap.getPixel(x, 0), bitmap.getPixel(x, bitmap.height - 1))
+        }
+        assertTrue("frost texture must not be flat", max - min >= 20)
+    }
 
     @Test fun namesAndSelectionRemainAccessibleOnNarrowGallery() {
         val first = AcasBoardThemes.first()
