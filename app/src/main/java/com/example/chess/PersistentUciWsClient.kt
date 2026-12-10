@@ -542,7 +542,7 @@ class PersistentUciWsClient(
                 val history = UciPositionHistory.from(pos, positionHistory)
                 val moves = if (history.moves.isEmpty()) "" else " moves ${history.moves.joinToString(" ")}"
                 sendUci(ws, "position fen ${history.rootFen}$moves", wireFormat)
-                sendUci(ws, UciSearchSettings.goCommand(profile.depth, clampedBudget, profile.searchNodes), wireFormat)
+                sendUci(ws, UciSearchSettings.goCommand(profile.depth, clampedBudget, profile.searchNodes, profile.searchMoves), wireFormat)
                 true
             }
         }

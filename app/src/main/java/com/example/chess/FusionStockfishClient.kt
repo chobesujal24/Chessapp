@@ -68,7 +68,7 @@ internal class FusionStockfishClient(private val context: Context?) {
         if (legal.isEmpty()) return@flow
         val id = nextId.incrementAndGet()
         val lines = Channel<String>(Channel.UNLIMITED)
-        val count = minOf(profile.multiPv.coerceIn(1, 256), legal.size)
+        val count = minOf(profile.multiPv.coerceIn(1, 256), if (profile.searchMoves.isNotEmpty()) profile.searchMoves.size else legal.size)
         var requestWeb: WebView? = null
         val request = JSONObject().apply {
             put("id", id)
@@ -77,7 +77,7 @@ internal class FusionStockfishClient(private val context: Context?) {
             put("hashMb", options.clamped().hashMb)
             put("moveOverheadMs", options.clamped().moveOverheadMs)
             put("showWdl", options.showWdl)
-            put("go", UciSearchSettings.goCommand(profile.depth, profile.moveTimeMs, profile.searchNodes))
+            put("go", UciSearchSettings.goCommand(profile.depth, profile.moveTimeMs, profile.searchNodes, profile.searchMoves))
         }
         try {
             withContext(Dispatchers.Main.immediate) {

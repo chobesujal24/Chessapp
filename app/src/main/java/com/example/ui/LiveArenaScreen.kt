@@ -251,6 +251,18 @@ fun LiveArenaScreen(
         }
     }
     val liveHintsVisible = !liveAnalysisPaused && !assistanceConcealed && liveOwnTurnVisible && !settings.onlySuggestPiece && !liveDelayPending
+    var replayEvaluation by remember { mutableStateOf<com.example.chess.EngineEvaluation?>(null) }
+    LaunchedEffect(live.detectedFen, live.demandSequence, liveAnalysisPaused, assistanceConcealed, live.boardDetected) {
+        replayEvaluation = null
+    }
+    replayEvaluation?.let { snapshot ->
+        if (snapshot.fen == live.detectedFen && liveHintsVisible && live.boardDetected) {
+            FutureLineDialog(fen = live.detectedFen, evaluation = snapshot, futureCount = settings.liveFutureMoveCount,
+                orientationWhite = live.orientationWhite, boardThemeId = settings.selectedBoardThemeId,
+                customBoardFile = settings.customBoardFile, pieceStyleId = settings.selectedPieceStyleId,
+                onDismiss = { replayEvaluation = null })
+        }
+    }
     val cs = MaterialTheme.colorScheme
     val theme = LocalAcasTheme.current
     val persona = viewModel.currentPersona()
@@ -387,6 +399,7 @@ fun LiveArenaScreen(
         settings.showPremoveArrow,
         settings.showOpponentMoveGuess,
         settings.liveFutureMoveCount,
+        settings.liveFutureMovesOnHover,
         settings.renderMoveAsSquare,
         settings.onlySuggestPiece,
         settings.movesOnDemand,
@@ -443,6 +456,7 @@ fun LiveArenaScreen(
             showPremoveArrow = settings.showPremoveArrow,
             showOpponentMoveGuess = settings.showOpponentMoveGuess,
             futureMoveCount = settings.liveFutureMoveCount,
+            futureMovesOnHover = settings.liveFutureMovesOnHover,
             renderMoveAsSquare = settings.renderMoveAsSquare,
             showArrowEvalLabels = settings.showArrowEvalLabels,
             arrowPaletteId = settings.selectedArrowPaletteId,
@@ -701,6 +715,13 @@ fun LiveArenaScreen(
                                     modifier = Modifier.testTag("live_eval_bar_source_toggle")
                                 )
                             }
+                            DropdownMenuItem(
+                                text = { Text("Replay future moves") },
+                                enabled = liveHintsVisible && live.boardDetected && settings.liveFutureMoveCount > 0 &&
+                                    live.evaluation?.fen == live.detectedFen && live.evaluation?.pvLines?.any { it.movesUci.size > 1 } == true,
+                                onClick = { replayEvaluation = live.evaluation; showLiveMenu = false },
+                                modifier = Modifier.testTag("live_future_replay")
+                            )
                             DropdownMenuItem(
                                 text = { Text(if (liveAnalysisPaused) "Resume live analysis" else "Pause live analysis") },
                                 leadingIcon = { Icon(Icons.Filled.PowerSettingsNew, contentDescription = null) },

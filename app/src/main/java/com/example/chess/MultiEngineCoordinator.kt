@@ -356,7 +356,8 @@ class MultiEngineCoordinator(
         moveOverheadMs: Int = 40,
         premoveSafetyThresholdCp: Int = 80,
         positionHistory: List<ChessPosition> = emptyList(),
-        fusionStockfish: FusionAlphaOptions? = null
+        fusionStockfish: FusionAlphaOptions? = null,
+        restrictedMoves: List<String> = emptyList()
     ): Flow<StreamingEvalUpdate> = flow {
         // A disabled Stockfish profile must not silently become enabled again.
         // The Kotlin rules/search fallback remains available even with all profiles off.
@@ -424,8 +425,8 @@ class MultiEngineCoordinator(
             try {
                 val searchProfile = FusionBlender.fusionSearchProfile(
                     FusionBlender.fusionBaseProfile(profiles),
-                    fusionStockfish, legal.size
-                )
+                    fusionStockfish, if (restrictedMoves.isEmpty()) legal.size else restrictedMoves.size
+                ).copy(searchMoves = restrictedMoves)
                 val client = fusionStockfishClient ?: error("Fusion Stockfish requires an Android context.")
                 client.searchStream(pos, searchProfile, fusionStockfish).collect { snap ->
                         val evaluation = buildEvaluationSnapshot(
@@ -490,7 +491,7 @@ class MultiEngineCoordinator(
                 }
             }
 
-            if (emittedFinalFromWs) {
+            if (emittedFinalFromWs || wsProfile.searchMoves.isNotEmpty()) {
                 return@flow
             }
             // Unconfirmed / timed-out WS output cannot be treated as a completed search.

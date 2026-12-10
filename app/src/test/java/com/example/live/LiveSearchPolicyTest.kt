@@ -13,6 +13,15 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LiveSearchPolicyTest {
+    @Test fun futureReplayChecksLegalityAndSupportsSafeHypotheticalTurns() {
+        val start = ChessBoardEngine.STANDARD_START_FEN
+        val frames = replayLiveLine(start, listOf("e2e4", "e7e5", "g1f3", "e1e8"), 10)
+        assertEquals(4, frames.size)
+        assertEquals(PieceColor.BLACK, frames.last().sideToMove)
+        assertEquals(2, replayLiveLine(start, listOf("e7e5"), 1).size)
+        assertEquals(1, replayLiveLine(start, listOf("e2e5"), 10).size)
+        assertEquals(2, replayLiveLine(start, listOf("e2e4", "e7e5"), 0).size)
+    }
     @Test fun hypotheticalTurnAndPressedPieceUseSafePosition() {
         val start = ChessBoardEngine.fromFen(ChessBoardEngine.STANDARD_START_FEN, ChessVariant.STANDARD)
         val black = liveSearchPosition(start, Square.fromAlgebraic("e7"), false, PieceColor.WHITE)!!

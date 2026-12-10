@@ -125,3 +125,17 @@ test('board presses report oriented squares without intercepting site input', ()
   press({clientX: 810, clientY: 21});
   assert.equal(emitted.length, 2);
 });
+
+test('future hover reveals only lines for the pointed source square', () => {
+  const kotlin = readFileSync('app/src/main/java/com/example/live/AcasWebBridgeScripts.kt', 'utf8');
+  const body = kotlin.match(/function setFutureHover\(square\) \{([\s\S]*?)\n          \}/)?.[1];
+  assert.ok(body);
+  const groups = ['e2', 'd2'].map(s => ({style: {}, getAttribute: () => s}));
+  const context = {lastHoverSquare: '', document: {getElementById: () => ({querySelectorAll: () => groups})}};
+  const hover = vm.runInNewContext(`(function(square) {${body}\n})`, context);
+  hover('e2');
+  assert.equal(groups[0].style.display, '');
+  assert.equal(groups[1].style.display, 'none');
+  hover('');
+  assert.equal(groups[0].style.display, 'none');
+});

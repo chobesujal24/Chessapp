@@ -578,6 +578,7 @@ object AcasWebBridgeScripts {
           let lastBoardPart = '';
           let lastGrid = null;
           let lastOrientation = 'w';
+          let lastHoverSquare = '';
           let lastRectKey = '';
           let activeBoardEl = null;
           let boardObserver = null;
@@ -1312,8 +1313,15 @@ object AcasWebBridgeScripts {
               }
 
               const badgeCountBySquare = {};
+              const arrowParent = frag;
               if (Array.isArray(data.arrows)) {
                 data.arrows.forEach((arr, idx) => {
+                  const frag = document.createElementNS(ns, 'g');
+                  if (arr.hoverFrom) {
+                    frag.setAttribute('data-acas-hover-from', arr.hoverFrom);
+                    frag.style.display = arr.hoverFrom === lastHoverSquare ? '' : 'none';
+                  }
+                  arrowParent.appendChild(frag);
                   const a = sqToCenter(arr.from, orient);
                   const b = sqToCenter(arr.to, orient);
                   if (!a || !b) return;
@@ -1877,6 +1885,25 @@ object AcasWebBridgeScripts {
             const documentBoardObserver = new MutationObserver(onDocumentBoardChanges);
             documentBoardObserver.observe(document.documentElement, { childList: true, subtree: true });
           }
+          function setFutureHover(square) {
+            if (square === lastHoverSquare) return;
+            lastHoverSquare = square;
+            const svg = document.getElementById('acas-universal-board-drawer');
+            if (svg) svg.querySelectorAll('[data-acas-hover-from]').forEach(group => {
+              group.style.display = group.getAttribute('data-acas-hover-from') === square ? '' : 'none';
+            });
+          }
+          document.addEventListener('pointermove', event => {
+            const board = activeBoardEl;
+            if (!board || !document.contains(board) || event.pointerType === 'touch') { setFutureHover(''); return; }
+            const rect = board.getBoundingClientRect();
+            if (!rect.width || !rect.height) { setFutureHover(''); return; }
+            const x = (event.clientX - rect.left) / rect.width, y = (event.clientY - rect.top) / rect.height;
+            if (x < 0 || x >= 1 || y < 0 || y >= 1) { setFutureHover(''); return; }
+            const col = Math.floor(x * 8), row = Math.floor(y * 8), white = (lastOrientation || 'w') === 'w';
+            setFutureHover(String.fromCharCode(97 + (white ? col : 7 - col)) + (white ? 8 - row : row + 1));
+          }, { capture: true, passive: true });
+          document.addEventListener('pointerleave', () => setFutureHover(''), { capture: true, passive: true });
           // Capture the pressed board square before the site starts a drag. Never intercept the event.
           document.addEventListener('pointerdown', event => {
             const board = activeBoardEl;
@@ -1916,6 +1943,7 @@ object AcasWebBridgeScripts {
         showPremoveArrow: Boolean = true,
         showOpponentMoveGuess: Boolean = true,
         futureMoveCount: Int = 0,
+        futureMovesOnHover: Boolean = false,
         renderMoveAsSquare: Boolean = false,
         onlySuggestPiece: Boolean = false,
         showArrowEvalLabels: Boolean = true,
@@ -1980,10 +2008,12 @@ object AcasWebBridgeScripts {
             // Future arrows are the already-computed PV continuation, not extra searches.
             // Label each ply because these moves refer to later board positions.
             if (!onlySuggestPiece) {
-                evaluation.pvLines.firstOrNull()?.movesUci?.drop(1)?.take(futureMoveCount.coerceIn(0, 4))
-                    ?.forEachIndexed { index, uci ->
+                pvList.forEach { pv ->
+                    val parent = pv.movesUci.firstOrNull()?.takeIf { it.length >= 4 } ?: return@forEach
+                    val base = when (pv.rank) { 1 -> palette.pv1; 2 -> palette.pv2; else -> palette.pv3 }
+                    pv.movesUci.drop(1).take(futureMoveCount.coerceIn(0, 2)).forEachIndexed { index, uci ->
                         if (uci.matches(Regex("[a-h][1-8][a-h][1-8][qrbn]?"))) {
-                            val col = palette.pv1.copy(alpha = (palette.pv1.alpha * arrowOpacity * 0.65f).coerceIn(0.22f, 0.8f))
+                            val col = base.copy(alpha = (base.alpha * arrowOpacity * 0.65f).coerceIn(0.22f, 0.8f))
                             val obj = JSONObject()
                             obj.put("from", uci.substring(0, 2))
                             obj.put("to", uci.substring(2, 4))
@@ -1992,9 +2022,11 @@ object AcasWebBridgeScripts {
                             obj.put("width", (11f * arrowThicknessScale).toInt().coerceIn(8, 20))
                             obj.put("dashed", true)
                             obj.put("badge", "${index + 2}")
+                            if (futureMovesOnHover) obj.put("hoverFrom", parent.substring(0, 2))
                             arrowsArr.put(obj)
                         }
                     }
+                }
             }
             val predictions = predictionArrows(evaluation, showOpponentMoveGuess && futureMoveCount == 0, showMaiaArrow)
             val oppUci = predictions.opponent

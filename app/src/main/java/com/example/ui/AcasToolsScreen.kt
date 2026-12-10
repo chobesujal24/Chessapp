@@ -548,11 +548,17 @@ private fun ThemesAndCustomizationModule(viewModel: AcasMainViewModel) {
 
         Text("Future moves on connected board", style = MaterialTheme.typography.labelMedium, color = theme.textSecondary)
         Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            (0..4).forEach { count ->
+            listOf(0, 1, 2, 4, 8, 16).forEach { count ->
                 NeumorphicPill(label = if (count == 0) "Off" else "$count ply",
                     selected = settings.liveFutureMoveCount == count,
                     onClick = { viewModel.setLiveFutureMoveCount(count) })
             }
+        }
+        NeumorphicSliderRow(label = "Future plies", valueText = "${settings.liveFutureMoveCount}",
+            value = settings.liveFutureMoveCount.toFloat(), range = 0f..100f,
+            onValueChange = { viewModel.setLiveFutureMoveCount(it.roundToInt()) })
+        SettingToggleRow("Future moves on hover", "On a mouse or stylus, show continuations while pointing at the suggested piece; touch can use the replay viewer.", settings.liveFutureMovesOnHover) {
+            viewModel.setLiveFutureMovesOnHover(!settings.liveFutureMovesOnHover)
         }
         NeumorphicSliderRow(
             label = "Arrow Opacity",
@@ -621,7 +627,7 @@ private fun ThemesAndCustomizationModule(viewModel: AcasMainViewModel) {
         SettingToggleRow("Render Moves as Colored Squares", "A.C.A.S square highlight mode instead of arrow shafts", settings.renderMoveAsSquare) {
             viewModel.setRenderMoveAsSquare(!settings.renderMoveAsSquare)
         }
-        SettingToggleRow("Moves on Demand", "Tap a piece to search only its legal moves. Live mode requires local Stockfish; Fusion and Maia primary are not supported.", settings.movesOnDemand) {
+        SettingToggleRow("Moves on Demand", "Tap a piece to analyze only its legal moves with UCI, Maia or Fusion. The live evaluation bar is hidden for restricted searches.", settings.movesOnDemand) {
             viewModel.setMovesOnDemand(!settings.movesOnDemand)
         }
         SettingToggleRow("Only Calculate Own Turn", "A.C.A.S focus mode: skip engine search during enemy turn", settings.onlyCalculateOwnTurn) {

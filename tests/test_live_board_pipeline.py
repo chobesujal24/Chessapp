@@ -24,6 +24,18 @@ class LiveAndBoardPipelineTest(unittest.TestCase):
         self.assertIn('observed.toFen() != live.detectedFen', press)
         self.assertIn('evaluateLiveFen(live.detectedFen,', press)
 
+    def test_demand_restricts_native_remote_and_fusion_without_raw_fallback(self):
+        coordinator = Path('app/src/main/java/com/example/chess/MultiEngineCoordinator.kt').read_text()
+        ws = Path('app/src/main/java/com/example/chess/PersistentUciWsClient.kt').read_text()
+        fusion = Path('app/src/main/java/com/example/chess/FusionStockfishClient.kt').read_text()
+        vm = Path('app/src/main/java/com/example/viewmodel/AcasMainViewModel.kt').read_text()
+        self.assertIn('profile.searchNodes, profile.searchMoves', ws)
+        self.assertIn('profile.searchNodes, profile.searchMoves', fusion)
+        self.assertIn('emittedFinalFromWs || wsProfile.searchMoves.isNotEmpty()', coordinator)
+        self.assertIn('restrictedMoves = demandMoves', vm)
+        self.assertIn('allowedMoves = if (s.movesOnDemand) demandMoves.toSet() else null', vm)
+        self.assertIn('raw.topMoves.filter { it.move.uci in demandMoves }', vm)
+
     def test_remote_uci_respects_zero_and_sub_150ms_caps(self):
         coordinator = Path('app/src/main/java/com/example/chess/MultiEngineCoordinator.kt').read_text()
         ws = Path('app/src/main/java/com/example/chess/PersistentUciWsClient.kt').read_text()
