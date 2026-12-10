@@ -42,6 +42,7 @@ import com.example.chess.GameReviewUiState
 import com.example.chess.ReviewedMove
 import com.example.chess.GameStatus
 import com.example.chess.GameTermination
+import com.example.chess.MatchSelectionGuards
 import com.example.chess.MaiaMoveSampler
 import com.example.chess.MaiaPersonalityConfig
 import com.example.chess.MoveQuality
@@ -1947,6 +1948,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun setStudioPlayMode(mode: StudioPlayMode) {
+        if (!MatchSelectionGuards.modeChanges(_studioState.value.playMode, mode)) return
         studioBotJob?.cancel()
         studioClockJob?.cancel()
         val prev = _studioState.value
@@ -1986,6 +1988,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         val resolvedId = if (isNeural) MaiaMoveSampler.NEURAL_MAIA_BOT_ID else ChessBotRoster.byId(botId).id
         val nextVariant = if (isNeural && prev.variant != ChessVariant.STANDARD) ChessVariant.STANDARD else prev.variant
         val nextMode = if (prev.playMode == StudioPlayMode.ANALYZE) StudioPlayMode.PLAY_BOT else prev.playMode
+        if (!MatchSelectionGuards.botChanges(prev.selectedBotId, resolvedId, prev.playMode, nextVariant != prev.variant)) return
         studioBotJob?.cancel()
         studioClockJob?.cancel()
         val startPos = ChessBoardEngine.initialPosition(nextVariant)
@@ -2016,6 +2019,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
 
     fun setStudioPlayerColor(playWhite: Boolean) {
         val prev = _studioState.value
+        if (!MatchSelectionGuards.colorChanges(prev.playerColorWhite, playWhite)) return
         studioBotJob?.cancel()
         studioClockJob?.cancel()
         val startPos = ChessBoardEngine.initialPosition(prev.variant)
@@ -2044,6 +2048,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun setBotTimeControl(tc: BotTimeControl) {
+        if (!MatchSelectionGuards.timeControlChanges(_studioState.value.botTimeControl, tc)) return
         studioClockJob?.cancel()
         _studioState.update { st ->
             st.copy(
