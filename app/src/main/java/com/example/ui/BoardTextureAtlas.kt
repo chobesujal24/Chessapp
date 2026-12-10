@@ -75,6 +75,19 @@ object BoardTextureAtlas {
         return fullBoardBitmap
     }
 
+    /**
+     * Drops the large full-board bitmaps (Icy Sea ~10 MB, custom imports up to ~16 MB each)
+     * under critical memory pressure so WebView + native engine survive. Next draw lazily
+     * re-decodes. Tile brushes are small and kept. Callers must not recycle the returned
+     * bitmaps; in-flight draws may still reference them.
+     */
+    @Synchronized
+    fun evictFullBoardCaches() {
+        icyBoard = null
+        fullBoardBitmap = null
+        fullBoardKey = null
+    }
+
     /** True when this style ships a generated texture tile. */
     fun hasTexture(style: BoardSurfaceStyle): Boolean = style in styleToRes
 

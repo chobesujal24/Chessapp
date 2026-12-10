@@ -8,14 +8,81 @@ class LiveAndBoardPipelineTest(unittest.TestCase):
         site = source.split('fun selectLiveSite(', 1)[1].split('fun onWebViewUrlChanged(', 1)[0]
         url = source.split('fun onWebViewUrlChanged(', 1)[1].split('fun setLiveHudExpanded(', 1)[0]
         for reset in (site, url):
-            self.assertIn('liveEvalJob?.cancel()', reset)
+            self.assertIn('cancelLiveAnalysisJobs()', reset)
             self.assertIn('demandSquare = null', reset)
+        helper = source.split('private fun cancelLiveAnalysisJobs(', 1)[1].split('fun selectLiveSite(', 1)[0]
+        for cancel in ('liveEvalJob?.cancel()', 'liveBarJob?.cancel()', 'neuralLiveJob?.cancel()'):
+            self.assertIn(cancel, helper)
+        self.assertIn('neuralLivePredictionFen = null', helper)
+        self.assertIn('neuralLiveRequestedAnchor = null', helper)
 
     def test_only_top_moves_cancels_before_waiting_and_restarting(self):
         source = Path('app/src/main/java/com/example/viewmodel/AcasMainViewModel.kt').read_text()
         setter = source.split('fun setLiveOnlyTopMoves(', 1)[1].split('fun setTtsAnnouncePremove(', 1)[0]
-        self.assertLess(setter.index('liveEvalJob?.cancel()'), setter.index('prefsStore.setLiveOnlyTopMoves(enabled)'))
-        self.assertLess(setter.index('liveEvalJob?.cancel()'), setter.index('evaluateLiveFen('))
+        self.assertLess(setter.index('cancelLiveAnalysisJobs()'), setter.index('prefsStore.setLiveOnlyTopMoves(enabled)'))
+        self.assertLess(setter.index('cancelLiveAnalysisJobs()'), setter.index('evaluateLiveFen('))
+        # A timed-out settings wait must still restart analysis instead of stranding a blank overlay.
+        self.assertNotIn('?: return@launch', setter)
+        self.assertNotIn('!= enabled) return@launch', setter)
+
+    def test_every_live_policy_toggle_cancels_all_jobs_first(self):
+        source = Path('app/src/main/java/com/example/viewmodel/AcasMainViewModel.kt').read_text()
+        setters = {
+            'setMovesOnDemand': 'prefsStore.setMovesOnDemand(enabled)',
+            'setOnlyCalculateOwnTurn': 'prefsStore.setOnlyCalculateOwnTurn(enabled)',
+            'setLiveAlwaysMyTurn': 'prefsStore.setLiveAlwaysMyTurn(enabled)',
+            'setLiveOnlyTopMoves': 'prefsStore.setLiveOnlyTopMoves(enabled)',
+            'setReverseSideMode': 'prefsStore.setReverseSideMode(enabled)',
+            'setShowPremoveArrow': 'prefsStore.setShowPremoveArrow(enabled)',
+            'setShowOpponentMoveGuess': 'prefsStore.setShowOpponentMoveGuess(enabled)',
+            'applyLowLatencyPreset': 'prefsStore.applyLowLatencyPreset()',
+        }
+        for name, anchor in setters.items():
+            body = source.split(f'fun {name}(', 1)[1]
+            body = body.split('\n    fun ', 1)[0]
+            self.assertIn('cancelLiveAnalysisJobs()', body, name)
+            self.assertLess(body.index('cancelLiveAnalysisJobs()'), body.index(anchor), name)
+
+    def test_toggle_settings_waits_are_bounded(self):
+        source = Path('app/src/main/java/com/example/viewmodel/AcasMainViewModel.kt').read_text()
+        # Every settings.first wait inside a live toggle must sit inside a bounded timeout
+        # so a failed preference write can never leak the restarting coroutine.
+        for name in (
+            'setMovesOnDemand', 'setOnlyCalculateOwnTurn', 'setLiveAlwaysMyTurn',
+            'setLiveOnlyTopMoves', 'setReverseSideMode', 'setShowPremoveArrow', 'setShowOpponentMoveGuess',
+        ):
+            body = source.split(f'fun {name}(', 1)[1].split('\n    fun ', 1)[0]
+            flat = ' '.join(body.split())
+            self.assertEqual(
+                flat.count('settings.first {'),
+                flat.count('withTimeoutOrNull(1_000) { settings.first {'),
+                name,
+            )
+
+    def test_premove_and_opponent_guess_toggles_restart_live_policy(self):
+        source = Path('app/src/main/java/com/example/viewmodel/AcasMainViewModel.kt').read_text()
+        for name in ('setShowPremoveArrow', 'setShowOpponentMoveGuess'):
+            body = source.split(f'fun {name}(', 1)[1].split('\n    fun ', 1)[0]
+            # These toggles gate off-turn searches, so enabling one must restart the
+            # analysis instead of leaving the overlay empty until the next board move.
+            self.assertIn('evaluateLiveFen(live.detectedFen,', body, name)
+
+    def test_custom_import_applies_exif_for_every_supported_format(self):
+        imp = Path('app/src/main/java/com/example/viewmodel/CustomBoardImageImporter.kt').read_text()
+        self.assertIn('"image/png", "image/webp", "image/jpeg"', imp)
+        self.assertIn('ExifInterface(temp.path)', imp)
+        # Orientation must not be JPEG-exclusive: WebP/PNG can carry EXIF too.
+        self.assertNotIn('if (bounds.outMimeType == "image/jpeg")', imp)
+
+    def test_low_memory_evicts_full_board_textures(self):
+        vm = Path('app/src/main/java/com/example/viewmodel/AcasMainViewModel.kt').read_text()
+        atlas = Path('app/src/main/java/com/example/ui/BoardTextureAtlas.kt').read_text()
+        pressure = vm.split('fun onLowMemoryPressure(', 1)[1].split('\n    fun ', 1)[0]
+        self.assertIn('evictFullBoardCaches()', pressure)
+        self.assertIn('fun evictFullBoardCaches()', atlas)
+        eviction = atlas.split('fun evictFullBoardCaches()', 1)[1]
+        for stale in ('icyBoard = null', 'fullBoardBitmap = null', 'fullBoardKey = null'):
+            self.assertIn(stale, eviction)
 
     def test_live_turn_guard_passes_both_prediction_settings(self):
         source = Path('app/src/main/java/com/example/viewmodel/AcasMainViewModel.kt').read_text()

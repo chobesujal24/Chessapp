@@ -1275,9 +1275,10 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     private fun shouldConserveStudioMemory(playMode: StudioPlayMode = _studioState.value.playMode): Boolean =
         playMode != StudioPlayMode.ANALYZE || _isLiveMatchActive.value || neuralMaia.selected()
 
-    /** Releases cached native engine and GGUF allocations under critical Android memory pressure. */
+    /** Releases cached native engine, GGUF and full-board texture allocations under critical Android memory pressure. */
     fun onLowMemoryPressure() {
         localGgufCoach.close()
+        com.example.ui.BoardTextureAtlas.evictFullBoardCaches()
         if (!_gameReviewState.value.isAnalyzing) {
             engineCoordinator.releaseNativeEngine()
         }
@@ -1362,11 +1363,22 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     // LIVE ARENA (WEBVIEW + COMMLINK + FLOATING HUD)
     // =========================================================================
 
-    fun selectLiveSite(site: LiveChessSite, botPractice: Boolean = false) {
-        neuralLiveJob?.cancel()
+    /**
+     * Cancels every live analysis job (main search, eval bar, neural helper) and forgets
+     * their anchors so a stale in-flight result can never publish over a newer decision.
+     * Every toggle that changes live search policy must call this before restarting.
+     */
+    private fun cancelLiveAnalysisJobs() {
         liveEvalJob?.cancel()
         liveBarJob?.cancel()
+        neuralLiveJob?.cancel()
         liveBarTarget = null
+        neuralLivePredictionFen = null
+        neuralLiveRequestedAnchor = null
+    }
+
+    fun selectLiveSite(site: LiveChessSite, botPractice: Boolean = false) {
+        cancelLiveAnalysisJobs()
         lastLiveEvaluatedPos = null
         lastLiveEvaluatedEval = null
         livePositionHistory.clear()
@@ -1407,12 +1419,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         if (nextKey == prevKey) return false
         activeLiveGameKey = nextKey
         if (prevKey == null) return false
-        neuralLiveJob?.cancel()
-        liveEvalJob?.cancel()
-        liveBarJob?.cancel()
-        liveBarTarget = null
-        neuralLivePredictionFen = null
-        neuralLiveRequestedAnchor = null
+        cancelLiveAnalysisJobs()
         lastLiveEvaluatedPos = null
         lastLiveEvaluatedEval = null
         livePositionHistory.clear()
@@ -1458,16 +1465,11 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         if (_liveAnalysisPaused.value == paused) return
         _liveAnalysisPaused.value = paused
         if (paused) {
-            liveEvalJob?.cancel()
-            liveBarJob?.cancel()
-            neuralLiveJob?.cancel()
+            cancelLiveAnalysisJobs()
             coachStreamJob?.cancel()
             voiceEngine.stop()
             _latestPayload.value = null
             _latestCoachAlert.value = "Live analysis paused."
-            liveBarTarget = null
-            neuralLivePredictionFen = null
-            neuralLiveRequestedAnchor = null
             lastLiveEvaluatedPos = null
             lastLiveEvaluatedEval = null
             livePositionHistory.clear()
@@ -1503,12 +1505,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun disconnectLiveSession() {
-        neuralLiveJob?.cancel()
-        liveEvalJob?.cancel()
-        liveBarJob?.cancel()
-        liveBarTarget = null
-        neuralLivePredictionFen = null
-        neuralLiveRequestedAnchor = null
+        cancelLiveAnalysisJobs()
         _liveState.update { it.clearedForDisconnect() }
     }
 
@@ -1561,8 +1558,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         val selected = Square.fromAlgebraic(square) ?: return
         val pos = com.example.live.liveSearchPosition(observed, selected, false, observed.sideToMove)
         if (pos == null || ChessBoardEngine.generateLegalMoves(pos).none { it.from == selected }) {
-            liveEvalJob?.cancel()
-            neuralLiveJob?.cancel()
+            cancelLiveAnalysisJobs()
             _liveState.update { it.copy(demandSquare = null, evaluation = null, barEvaluation = null, bookMoves = emptyList(), isEvaluating = false) }
             return
         }
@@ -1655,13 +1651,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             )
         }
 
-        liveEvalJob?.cancel()
-        liveBarJob?.cancel()
-        liveBarTarget = null
-        neuralLiveJob?.cancel()
         // A new observed board is a new question for the neural helper.
-        neuralLivePredictionFen = null
-        neuralLiveRequestedAnchor = null
+        cancelLiveAnalysisJobs()
         liveEvalJob = viewModelScope.launch {
             val s = settings.value
             val observed = ChessBoardEngine.fromFen(fen, ChessVariant.STANDARD)
@@ -4176,13 +4167,32 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun setShowPremoveArrow(enabled: Boolean) {
-        viewModelScope.launch { prefsStore.setShowPremoveArrow(enabled) }
+        // Premove arrows gate off-turn live searches (LiveSearchPolicy.shouldSearchLiveTurn),
+        // so the live policy must be re-run: cancel stale jobs first, then restart without
+        // wiping the current overlay (evaluateLiveFen keeps a same-FEN evaluation while
+        // re-searching, and clears it itself when the new policy needs no search).
+        cancelLiveAnalysisJobs()
+        viewModelScope.launch {
+            prefsStore.setShowPremoveArrow(enabled)
+            kotlinx.coroutines.withTimeoutOrNull(1_000) { settings.first { it.showPremoveArrow == enabled } }
+            val live = _liveState.value
+            if (live.boardDetected && live.detectedFen.isNotBlank() && !_liveAnalysisPaused.value)
+                evaluateLiveFen(live.detectedFen, live.orientationWhite, live.detectedHost, speakAlert = false)
+        }
     }
 
     fun setShowOpponentMoveGuess(enabled: Boolean) {
+        // Same policy gate as the premove arrow (opponent-guess also allows off-turn search).
+        cancelLiveAnalysisJobs()
         viewModelScope.launch {
             prefsStore.setShowOpponentMoveGuess(enabled)
             prefsStore.setShowMaiaArrow(enabled)
+            kotlinx.coroutines.withTimeoutOrNull(1_000) {
+                settings.first { it.showOpponentMoveGuess == enabled && it.showMaiaArrow == enabled }
+            }
+            val live = _liveState.value
+            if (live.boardDetected && live.detectedFen.isNotBlank() && !_liveAnalysisPaused.value)
+                evaluateLiveFen(live.detectedFen, live.orientationWhite, live.detectedHost, speakAlert = false)
         }
     }
 
@@ -4195,15 +4205,16 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun setMovesOnDemand(enabled: Boolean) {
-        liveEvalJob?.cancel()
-        neuralLiveJob?.cancel()
+        cancelLiveAnalysisJobs()
         _liveState.update { it.copy(demandSquare = null, evaluation = null, barEvaluation = null, bookMoves = emptyList(), isEvaluating = false) }
         viewModelScope.launch {
             prefsStore.setMovesOnDemand(enabled)
             val live = _liveState.value
             if (!enabled && live.boardDetected && !_liveAnalysisPaused.value) {
                 // Wait for the settings flow to observe the persisted preference before restarting.
-                settings.first { !it.movesOnDemand }
+                // Bounded so a failed preference write can never leak this coroutine; the
+                // restart still reads whatever settings are current at launch.
+                kotlinx.coroutines.withTimeoutOrNull(1_000) { settings.first { !it.movesOnDemand } }
                 evaluateLiveFen(live.detectedFen, live.orientationWhite, live.detectedHost, speakAlert = false)
             }
         }
@@ -4375,11 +4386,11 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun setOnlyCalculateOwnTurn(enabled: Boolean) {
-        liveEvalJob?.cancel()
+        cancelLiveAnalysisJobs()
         _liveState.update { it.copy(evaluation = null, barEvaluation = null, bookMoves = emptyList(), isEvaluating = false) }
         viewModelScope.launch {
             prefsStore.setOnlyCalculateOwnTurn(enabled)
-            settings.first { it.onlyCalculateOwnTurn == enabled }
+            kotlinx.coroutines.withTimeoutOrNull(1_000) { settings.first { it.onlyCalculateOwnTurn == enabled } }
             val live = _liveState.value
             if (live.boardDetected && !_liveAnalysisPaused.value)
                 evaluateLiveFen(live.detectedFen, live.orientationWhite, live.detectedHost, speakAlert = false)
@@ -4387,11 +4398,11 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun setLiveAlwaysMyTurn(enabled: Boolean) {
-        liveEvalJob?.cancel()
+        cancelLiveAnalysisJobs()
         _liveState.update { it.copy(evaluation = null, barEvaluation = null, bookMoves = emptyList(), isEvaluating = false) }
         viewModelScope.launch {
             prefsStore.setLiveAlwaysMyTurn(enabled)
-            settings.first { it.liveAlwaysMyTurn == enabled }
+            kotlinx.coroutines.withTimeoutOrNull(1_000) { settings.first { it.liveAlwaysMyTurn == enabled } }
             val live = _liveState.value
             if (live.boardDetected && !_liveAnalysisPaused.value)
                 evaluateLiveFen(live.detectedFen, live.orientationWhite, live.detectedHost, speakAlert = false)
@@ -4412,8 +4423,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     fun resetBulletPreset() { viewModelScope.launch { prefsStore.resetBulletPreset() } }
 
     fun applyLowLatencyPreset() {
-        liveEvalJob?.cancel()
-        neuralLiveJob?.cancel()
+        cancelLiveAnalysisJobs()
         _liveState.update { it.copy(evaluation = null, barEvaluation = null, demandSquare = null, bookMoves = emptyList(), isEvaluating = false) }
         viewModelScope.launch {
             prefsStore.applyLowLatencyPreset()
@@ -4440,13 +4450,14 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun setLiveOnlyTopMoves(enabled: Boolean) {
-        liveEvalJob?.cancel()
+        cancelLiveAnalysisJobs()
         _liveState.update { it.copy(evaluation = null, barEvaluation = null, isEvaluating = false) }
         viewModelScope.launch {
             prefsStore.setLiveOnlyTopMoves(enabled)
-            val applied = kotlinx.coroutines.withTimeoutOrNull(1_000) { settings.first { it.liveOnlyTopMoves == enabled } }
-                ?: return@launch
-            if (applied.liveOnlyTopMoves != enabled) return@launch
+            // Bounded wait for the persisted value. Even on timeout or a racing write the
+            // analysis must restart: evaluateLiveFen reads the settings current at launch,
+            // and bailing out here would strand a cleared overlay with no evaluation.
+            kotlinx.coroutines.withTimeoutOrNull(1_000) { settings.first { it.liveOnlyTopMoves == enabled } }
             val live = _liveState.value
             if (live.boardDetected && live.detectedFen.isNotBlank() && !_liveAnalysisPaused.value) {
                 _liveState.update { it.copy(evaluation = null) }
@@ -4460,11 +4471,11 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun setReverseSideMode(enabled: Boolean) {
-        liveEvalJob?.cancel()
+        cancelLiveAnalysisJobs()
         _liveState.update { it.copy(evaluation = null, barEvaluation = null, bookMoves = emptyList(), isEvaluating = false) }
         viewModelScope.launch {
             prefsStore.setReverseSideMode(enabled)
-            settings.first { it.reverseSideMode == enabled }
+            kotlinx.coroutines.withTimeoutOrNull(1_000) { settings.first { it.reverseSideMode == enabled } }
             val live = _liveState.value
             if (live.boardDetected && live.detectedFen.isNotBlank()) {
                 val pos = runCatching { ChessBoardEngine.fromFen(live.detectedFen, ChessVariant.STANDARD) }.getOrNull()
