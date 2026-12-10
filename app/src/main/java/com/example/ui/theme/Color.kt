@@ -1209,13 +1209,13 @@ enum class PieceVisualStyle(
 enum class MotionSpeedPreset(
     val id: String,
     val displayName: String,
-    val pieceStiffness: Float,
+    val pieceDurationMs: Int,
     val arrowDurationMs: Int
 ) {
-    INSTANT("instant", "Instant", 5000f, 0),
-    SNAPPY("snappy", "Snappy", 680f, 150),
-    SMOOTH("smooth", "Smooth", 380f, 240),
-    FLUID("fluid", "Fluid", 220f, 340);
+    INSTANT("instant", "Instant", 0, 0),
+    SNAPPY("snappy", "Snappy", 110, 150),
+    SMOOTH("smooth", "Smooth", 180, 240),
+    FLUID("fluid", "Fluid", 250, 340);
 
     companion object {
         fun fromId(id: String): MotionSpeedPreset = entries.firstOrNull { it.id == id } ?: SMOOTH
