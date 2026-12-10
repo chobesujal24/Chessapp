@@ -1552,10 +1552,11 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
 
     fun onWebViewBoardPress(square: String, fen: String) {
         val live = _liveState.value
-        if (!settings.value.movesOnDemand || _liveAnalysisPaused.value || !live.boardDetected ||
-            fen != live.detectedFen) return
+        if (!settings.value.movesOnDemand || _liveAnalysisPaused.value || !live.boardDetected) return
+        val parsed = FenValidation.parse(fen.trim(), ChessVariant.STANDARD) ?: return
+        val observed = FenValidation.reconcileObservedPosition(parsed) ?: return
+        if (observed.toFen() != live.detectedFen) return
         val selected = Square.fromAlgebraic(square) ?: return
-        val observed = runCatching { ChessBoardEngine.fromFen(fen, ChessVariant.STANDARD) }.getOrNull() ?: return
         val pos = com.example.live.liveSearchPosition(observed, selected, false, observed.sideToMove)
         if (pos == null || ChessBoardEngine.generateLegalMoves(pos).none { it.from == selected }) {
             liveEvalJob?.cancel()
@@ -1565,7 +1566,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         }
         _liveState.update { it.copy(demandSquare = selected, demandSequence = it.demandSequence + 1,
             evaluation = null, barEvaluation = null, bookMoves = emptyList()) }
-        evaluateLiveFen(fen, live.orientationWhite, live.detectedHost, speakAlert = false)
+        evaluateLiveFen(live.detectedFen, live.orientationWhite, live.detectedHost, speakAlert = false)
     }
 
     fun evaluateLiveFen(
