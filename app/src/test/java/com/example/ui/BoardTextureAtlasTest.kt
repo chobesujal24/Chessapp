@@ -43,6 +43,13 @@ class BoardTextureAtlasTest {
     }
 
     @Test
+    fun icySeaUsesFrostTexture() {
+        val theme = AcasBoardThemes.first { it.id == "icy_sea" }
+        assertEquals(BoardSurfaceStyle.FROST, theme.surfaceStyle)
+        assertNotNull(BoardTextureAtlas.brushFor(context, theme.surfaceStyle))
+    }
+
+    @Test
     fun woodTileRepeatsWithoutEdgeSeams() {
         val bitmap = BitmapFactory.decodeResource(context.resources, R.drawable.btex_wood)
         assertNotNull(bitmap)

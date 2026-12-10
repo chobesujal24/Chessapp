@@ -76,7 +76,7 @@ def to_u8(rgb: np.ndarray) -> np.ndarray:
 def save_webp(arr: np.ndarray, name: str) -> Path:
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     path = OUT_DIR / f"btex_{name}.webp"
-    Image.fromarray(to_u8(arr), "RGB").save(path, "WEBP", lossless=(name == "wood"), quality=82, method=6)
+    Image.fromarray(to_u8(arr), "RGB").save(path, "WEBP", lossless=(name in {"wood", "frost"}), quality=82, method=6)
     return path
 
 
@@ -101,6 +101,19 @@ def wood(n: int = SIZE) -> np.ndarray:
         rgb[i, :, :] += delta * weight
         rgb[-1 - i, :, :] -= delta * weight
     return np.clip(rgb, 0, 1)
+
+
+def frost(n: int = SIZE) -> np.ndarray:
+    """Original soft cloudy frost, designed for the Icy Sea board, not copied from a reference."""
+    cloud = fbm(n, 3.0, 6, seed=712, gain=0.65)
+    fine = band_noise(n, 35, 140, seed=713)
+    value = 0.23 * cloud + 0.09 * fine
+    rgb = np.array([0.785, 0.835, 0.860]) + value[..., None] * np.array([1.0, 0.85, 0.72])
+    rgb = np.clip(rgb, 0, 1)
+    # Exact edge match keeps the lossless shader tile seamless at every scale.
+    rgb[-1, :, :] = rgb[0, :, :]
+    rgb[:, -1, :] = rgb[:, 0, :]
+    return rgb
 
 
 def marble(n: int = SIZE) -> np.ndarray:
@@ -318,6 +331,7 @@ def newsprint(n: int = SIZE) -> np.ndarray:
 
 MATERIALS = {
     "wood": wood,
+    "frost": frost,
     "marble": marble,
     "metal": metal,
     "cork": cork,

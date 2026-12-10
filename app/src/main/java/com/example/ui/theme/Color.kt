@@ -646,7 +646,7 @@ fun appThemeById(id: String): AcasAppThemePalette =
 // miniboard patterns). Textures are drawn with vector primitives only — no bitmaps, no per-frame
 // allocations — so the 64-square paint loop stays cheap.
 // =========================================================================
-enum class BoardSurfaceStyle { FLAT, WOOD_GRAIN, GLASS_BEVEL, NEWSPRINT, MARBLE, BRUSHED_METAL, CORK, LINEN, STRIPES, DENIM, BASKET_WEAVE, MINIBOARD_CHECK }
+enum class BoardSurfaceStyle { FLAT, FROST, WOOD_GRAIN, GLASS_BEVEL, NEWSPRINT, MARBLE, BRUSHED_METAL, CORK, LINEN, STRIPES, DENIM, BASKET_WEAVE, MINIBOARD_CHECK }
 
 /**
  * Per-material colour accents layered on top of [BoardThemeColors.lightSquare] / [darkSquare].
@@ -678,12 +678,14 @@ val AcasBoardThemes = listOf(
         id = "icy_sea",
         displayName = "Icy Sea",
         category = "Modern",
-        lightSquare = Color(0xFFEAF0F6),
-        darkSquare = Color(0xFF6B89A8),
+        lightSquare = Color(0xFFDDEBEF),
+        darkSquare = Color(0xFF5984A0),
         highlightFrom = Color(0x7874A2FF),
         highlightTo = Color(0x9C4E82E6),
-        coordLight = Color(0xFF53708F),
-        coordDark = Color(0xFFEAF0F6)
+        coordLight = Color(0xFF45677D),
+        coordDark = Color(0xFFEAF0F6),
+        surfaceStyle = BoardSurfaceStyle.FROST,
+        finish = BoardFinishPalette(stroke = Color(0x23617F91), sheen = Color(0x35FFFFFF))
     ),
     BoardThemeColors(
         id = "club_green", displayName = "Club Green", category = "Classic",

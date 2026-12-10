@@ -1,5 +1,10 @@
 package com.example.ui
 
+import android.graphics.BitmapFactory
+import androidx.test.platform.app.InstrumentationRegistry
+import com.example.R
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -8,11 +13,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
@@ -23,6 +29,25 @@ import org.junit.Test
 
 class BoardThemeGalleryTest {
     @get:Rule val compose = createComposeRule()
+
+    @Test fun frostTileHasVariationAndSeamlessEdges() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val bitmap = BitmapFactory.decodeResource(context.resources, R.drawable.btex_frost)
+        var min = 255
+        var max = 0
+        for (y in 0 until bitmap.height) {
+            assertEquals(bitmap.getPixel(0, y), bitmap.getPixel(bitmap.width - 1, y))
+            for (x in 0 until bitmap.width) {
+                val red = (bitmap.getPixel(x, y) shr 16) and 255
+                min = minOf(min, red)
+                max = maxOf(max, red)
+            }
+        }
+        for (x in 0 until bitmap.width) {
+            assertEquals(bitmap.getPixel(x, 0), bitmap.getPixel(x, bitmap.height - 1))
+        }
+        assertTrue("frost texture must not be flat", max - min >= 20)
+    }
 
     @Test fun namesAndSelectionRemainAccessibleOnNarrowGallery() {
         val first = AcasBoardThemes.first()
@@ -35,8 +60,8 @@ class BoardThemeGalleryTest {
                 }
             }
         }
-        compose.onNodeWithTag("board_theme_swatch_${first.id}").performScrollTo().assertIsSelected()
-        compose.onNodeWithText(first.displayName).assertExists()
+        compose.onNodeWithTag("board_theme_swatch_${first.id}").performScrollTo().assertIsSelected().assertWidthIsAtLeast(48.dp)
+        compose.onNodeWithContentDescription(first.displayName).assertExists()
         compose.onNodeWithTag("board_theme_swatch_${second.id}").performScrollTo().assertIsNotSelected().performClick()
         compose.onNodeWithTag("board_theme_swatch_${second.id}").assertIsSelected()
     }

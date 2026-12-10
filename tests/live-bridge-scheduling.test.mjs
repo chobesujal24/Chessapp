@@ -81,3 +81,24 @@ test('SPA game change clears previous position and result history, but same-game
   assert.deepEqual(cancelled, [17]);
   assert.equal(context.window.__ACAS_SETTLE__, null);
 });
+
+test('document changes detect board removal and insertion without scanning unrelated churn', () => {
+  const kotlin = readFileSync('app/src/main/java/com/example/live/AcasWebBridgeScripts.kt', 'utf8');
+  const body = kotlin.match(/function onDocumentBoardChanges\(mutations\) \{([\s\S]*?)\n          \}/)?.[1];
+  assert.ok(body);
+  let scans = 0;
+  let connected = true;
+  const board = {};
+  const context = { activeBoardEl: board, document: { contains: () => connected }, scheduleScan: () => scans++ };
+  const changed = vm.runInNewContext(`(function(mutations) {${body}\n})`, context);
+  changed([{ addedNodes: [] }]);
+  assert.equal(scans, 0);
+  connected = false;
+  changed([{ addedNodes: [] }]);
+  assert.equal(scans, 1, 'removing an ancestor must schedule a scan');
+  context.activeBoardEl = null;
+  changed([{ addedNodes: [{ nodeType: 1, matches: () => false, querySelector: () => null }] }]);
+  assert.equal(scans, 1, 'unrelated page changes must not scan');
+  changed([{ addedNodes: [{ nodeType: 1, matches: () => false, querySelector: () => ({}) }] }]);
+  assert.equal(scans, 2, 'inserting a container with a board must schedule a scan');
+});

@@ -37,6 +37,7 @@ object BoardTextureAtlas {
     const val TEXTURE_DARK_TINT_ALPHA = 0.72f
 
     private val styleToRes = mapOf(
+        BoardSurfaceStyle.FROST to R.drawable.btex_frost,
         BoardSurfaceStyle.WOOD_GRAIN to R.drawable.btex_wood,
         BoardSurfaceStyle.MARBLE to R.drawable.btex_marble,
         BoardSurfaceStyle.BRUSHED_METAL to R.drawable.btex_metal,

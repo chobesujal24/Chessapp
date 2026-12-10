@@ -1,8 +1,5 @@
 package com.example.ui
 
-/** Avoid tiny touch targets when the gallery is shown in a narrow phone or split pane. */
-internal fun boardThemeGalleryColumns(widthDp: Float): Int = when {
-    widthDp < 360f -> 3
-    widthDp < 560f -> 4
-    else -> 5
-}
+/** Keep each visual swatch at least 64dp when space permits, and never below 48dp. */
+internal fun boardThemeGalleryColumns(widthDp: Float): Int =
+    ((widthDp + 8f) / 72f).toInt().coerceIn(1, 5)
