@@ -296,6 +296,7 @@ data class AcasSettings(
     val liveRenderExternal: Boolean = true,
     val liveFutureMoveCount: Int = 0,
     val liveAlwaysMyTurn: Boolean = false,
+    val hasCustomBulletPreset: Boolean = false,
     val moveDisplayDelayMs: Int = 0,
     val concealTrigger: com.example.chess.ConcealTrigger = com.example.chess.ConcealTrigger.DOUBLE_TAP,
     val ttsAnnouncePremove: Boolean = false,
@@ -483,6 +484,7 @@ class AcasPreferencesStore(private val context: Context) {
         val LIVE_RENDER_EXTERNAL = booleanPreferencesKey("live_render_external")
         val LIVE_FUTURE_MOVE_COUNT = intPreferencesKey("live_future_move_count")
         val LIVE_ALWAYS_MY_TURN = booleanPreferencesKey("live_always_my_turn")
+        val CUSTOM_BULLET_PRESET = stringPreferencesKey("custom_bullet_preset")
         val MOVE_DISPLAY_DELAY = intPreferencesKey("move_display_delay_ms")
         val CONCEAL_TRIGGER = stringPreferencesKey("conceal_trigger")
         val TTS_PREMOVE = booleanPreferencesKey("tts_announce_premove")
@@ -567,6 +569,7 @@ class AcasPreferencesStore(private val context: Context) {
             liveRenderExternal = p[Keys.LIVE_RENDER_EXTERNAL] ?: true,
             liveFutureMoveCount = (p[Keys.LIVE_FUTURE_MOVE_COUNT] ?: 0).coerceIn(0, 4),
             liveAlwaysMyTurn = p[Keys.LIVE_ALWAYS_MY_TURN] ?: false,
+            hasCustomBulletPreset = !p[Keys.CUSTOM_BULLET_PRESET].isNullOrBlank(),
             moveDisplayDelayMs = (p[Keys.MOVE_DISPLAY_DELAY] ?: 0).coerceIn(0, 3000),
             concealTrigger = com.example.chess.ConcealTrigger.fromId(p[Keys.CONCEAL_TRIGGER]),
             ttsAnnouncePremove = p[Keys.TTS_PREMOVE] ?: false,
@@ -669,9 +672,54 @@ class AcasPreferencesStore(private val context: Context) {
     suspend fun setLiveFutureMoveCount(count: Int) { context.acasDataStore.edit { it[Keys.LIVE_FUTURE_MOVE_COUNT] = count.coerceIn(0, 4) } }
     suspend fun setLiveAlwaysMyTurn(enabled: Boolean) { context.acasDataStore.edit { it[Keys.LIVE_ALWAYS_MY_TURN] = enabled } }
 
-    /** Applies explicitly requested defaults in one transaction; profile edits also affect Studio. */
+    /** Capture the user's current engine and live controls for the one-tap preset. */
+    suspend fun saveBulletPreset(s: AcasSettings) {
+        val saved = JSONObject().apply {
+            put("profiles", serializeEngineProfiles(s.engineProfiles))
+            put("delay", s.moveDisplayDelayMs)
+            put("arrows", s.maxPvArrows)
+            put("own", s.onlyCalculateOwnTurn)
+            put("premove", s.showPremoveArrow)
+            put("opponent", s.showOpponentMoveGuess)
+            put("finalOnly", s.liveOnlyTopMoves)
+            put("demand", s.movesOnDemand)
+            put("alwaysTurn", s.liveAlwaysMyTurn)
+            put("reverse", s.reverseSideMode)
+            put("future", s.liveFutureMoveCount)
+            put("external", s.liveRenderExternal)
+            put("squares", s.renderMoveAsSquare)
+            put("pieceOnly", s.onlySuggestPiece)
+            put("opacity", s.arrowOpacity.toDouble())
+            put("maia", s.showMaiaArrow)
+        }
+        context.acasDataStore.edit { it[Keys.CUSTOM_BULLET_PRESET] = saved.toString() }
+    }
+
+    suspend fun resetBulletPreset() { context.acasDataStore.edit { it.remove(Keys.CUSTOM_BULLET_PRESET) } }
+
+    /** Applies saved controls, or the default Lite preset, atomically. Profiles also affect Studio. */
     suspend fun applyLowLatencyPreset() {
         context.acasDataStore.edit { prefs ->
+            val custom = prefs[Keys.CUSTOM_BULLET_PRESET]?.let { runCatching { JSONObject(it) }.getOrNull() }
+            if (custom != null && custom.has("profiles")) {
+                prefs[Keys.ENGINE_PROFILES_JSON] = serializeEngineProfiles(parseEngineProfiles(custom.optString("profiles")))
+                prefs[Keys.MOVE_DISPLAY_DELAY] = custom.optInt("delay", 0).coerceIn(0, 3000)
+                prefs[Keys.MAX_PV_ARROWS] = custom.optInt("arrows", 1).coerceIn(1, 3)
+                prefs[Keys.ONLY_OWN_TURN] = custom.optBoolean("own", true)
+                prefs[Keys.SHOW_PREMOVE] = custom.optBoolean("premove", false)
+                prefs[Keys.SHOW_OPP_GUESS] = custom.optBoolean("opponent", false)
+                prefs[Keys.LIVE_ONLY_TOP_MOVES] = custom.optBoolean("finalOnly", false)
+                prefs[Keys.MOVES_ON_DEMAND] = custom.optBoolean("demand", false)
+                prefs[Keys.LIVE_ALWAYS_MY_TURN] = custom.optBoolean("alwaysTurn", false)
+                prefs[Keys.REVERSE_SIDE] = custom.optBoolean("reverse", false)
+                prefs[Keys.LIVE_FUTURE_MOVE_COUNT] = custom.optInt("future", 0).coerceIn(0, 4)
+                prefs[Keys.LIVE_RENDER_EXTERNAL] = custom.optBoolean("external", true)
+                prefs[Keys.RENDER_AS_SQUARE] = custom.optBoolean("squares", false)
+                prefs[Keys.ONLY_SUGGEST_PIECE] = custom.optBoolean("pieceOnly", false)
+                prefs[Keys.ARROW_OPACITY] = custom.optDouble("opacity", 0.9).toFloat().coerceIn(0.35f, 1f)
+                prefs[Keys.SHOW_MAIA] = custom.optBoolean("maia", true)
+                return@edit
+            }
             val profiles = parseEngineProfiles(prefs[Keys.ENGINE_PROFILES_JSON])
             prefs[Keys.ENGINE_PROFILES_JSON] = serializeEngineProfiles(com.example.live.lowLatencyProfiles(profiles))
             prefs[Keys.MOVE_DISPLAY_DELAY] = 0
@@ -680,6 +728,9 @@ class AcasPreferencesStore(private val context: Context) {
             prefs[Keys.SHOW_PREMOVE] = false
             prefs[Keys.SHOW_OPP_GUESS] = false
             prefs[Keys.LIVE_ONLY_TOP_MOVES] = false
+            prefs[Keys.MOVES_ON_DEMAND] = false
+            prefs[Keys.LIVE_ALWAYS_MY_TURN] = false
+            prefs[Keys.LIVE_FUTURE_MOVE_COUNT] = 0
         }
     }
     suspend fun setMoveDisplayDelayMs(delayMs: Int) { context.acasDataStore.edit { it[Keys.MOVE_DISPLAY_DELAY] = delayMs.coerceIn(0, 3000) } }

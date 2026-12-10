@@ -538,7 +538,7 @@ class PersistentUciWsClient(
                     currentSearch = activeSearch
                     connectionState = UciWsConnectionState.SEARCHING
                 }
-                val clampedBudget = moveBudgetMs.coerceIn(150, 15_000)
+                val clampedBudget = moveBudgetMs.coerceIn(0, 15_000)
                 val history = UciPositionHistory.from(pos, positionHistory)
                 val moves = if (history.moves.isEmpty()) "" else " moves ${history.moves.joinToString(" ")}"
                 sendUci(ws, "position fen ${history.rootFen}$moves", wireFormat)
@@ -549,7 +549,7 @@ class PersistentUciWsClient(
 
         if (!ready) return@channelFlow
 
-        val timeoutMs = moveBudgetMs.coerceIn(150, 15_000).toLong() + 1800L
+        val timeoutMs = NativeStockfishClient.computeSearchTimeoutMs(moveBudgetMs, profile.depth, profile.searchNodes)
         val completionWaiter = launch {
             val finishedNormally = withTimeoutOrNull(timeoutMs) {
                 activeSearch.completed.await()

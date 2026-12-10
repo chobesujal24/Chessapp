@@ -4410,13 +4410,23 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { prefsStore.setMoveDisplayDelayMs(delayMs) }
     }
 
+    fun saveBulletPreset() {
+        viewModelScope.launch {
+            prefsStore.saveBulletPreset(settings.value)
+            _statusBanner.value = "Current engine and live controls saved as Bullet preset."
+        }
+    }
+
+    fun resetBulletPreset() { viewModelScope.launch { prefsStore.resetBulletPreset() } }
+
     fun applyLowLatencyPreset() {
+        liveEvalJob?.cancel()
+        neuralLiveJob?.cancel()
+        _liveState.update { it.copy(evaluation = null, barEvaluation = null, demandSquare = null, bookMoves = emptyList(), isEvaluating = false) }
         viewModelScope.launch {
             prefsStore.applyLowLatencyPreset()
-            kotlinx.coroutines.withTimeoutOrNull(1_000) {
-                settings.first { it.moveDisplayDelayMs == 0 && it.onlyCalculateOwnTurn &&
-                    !it.showPremoveArrow && !it.showOpponentMoveGuess && !it.liveOnlyTopMoves }
-            }
+            val applied = prefsStore.settingsFlow.first()
+            kotlinx.coroutines.withTimeoutOrNull(1_000) { settings.first { it == applied } }
             val live = _liveState.value
             if (live.boardDetected && live.detectedFen.isNotBlank() && !_liveAnalysisPaused.value) {
                 _liveState.update { it.copy(evaluation = null) }

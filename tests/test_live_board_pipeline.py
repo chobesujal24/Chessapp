@@ -17,6 +17,26 @@ class LiveAndBoardPipelineTest(unittest.TestCase):
         self.assertIn('|| !settings.liveRenderExternal', screen)
         self.assertIn('liveRenderExternal = p[Keys.LIVE_RENDER_EXTERNAL] ?: true', store)
 
+    def test_remote_uci_respects_zero_and_sub_150ms_caps(self):
+        coordinator = Path('app/src/main/java/com/example/chess/MultiEngineCoordinator.kt').read_text()
+        ws = Path('app/src/main/java/com/example/chess/PersistentUciWsClient.kt').read_text()
+        self.assertIn('wsProfile.moveTimeMs.coerceIn(0, 15_000)', coordinator)
+        self.assertIn('moveBudgetMs.coerceIn(0, 15_000)', ws)
+        self.assertIn('computeSearchTimeoutMs(moveBudgetMs, profile.depth, profile.searchNodes)', ws)
+        self.assertNotIn('moveBudgetMs.coerceIn(150, 15_000)', ws)
+
+    def test_bullet_preset_can_capture_restore_and_reset_controls(self):
+        store = Path('app/src/main/java/com/example/data/AcasPreferencesStore.kt').read_text()
+        ui = Path('app/src/main/java/com/example/ui/AcasToolsScreen.kt').read_text()
+        self.assertIn('suspend fun saveBulletPreset(s: AcasSettings)', store)
+        self.assertIn('serializeEngineProfiles(s.engineProfiles)', store)
+        for key in ('delay', 'arrows', 'own', 'premove', 'opponent', 'finalOnly', 'demand', 'alwaysTurn', 'reverse', 'future'):
+            self.assertIn(f'put("{key}",', store)
+            self.assertIn(f'custom.opt', store)
+        self.assertIn('return@edit', store)
+        self.assertIn('it.remove(Keys.CUSTOM_BULLET_PRESET)', store)
+        self.assertIn('Save current as Bullet', ui)
+
     def test_full_board_image_bypasses_per_square_tints(self):
         board = Path('app/src/main/java/com/example/ui/ChessgroundBoardCanvas.kt').read_text()
         gallery = Path('app/src/main/java/com/example/ui/AcasToolsScreen.kt').read_text()

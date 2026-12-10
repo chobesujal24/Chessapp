@@ -570,10 +570,14 @@ private fun ThemesAndCustomizationModule(viewModel: AcasMainViewModel) {
         )
 
         NeumorphicButton(onClick = { viewModel.applyLowLatencyPreset() }, modifier = Modifier.fillMaxWidth()) {
-            Text("Apply low-latency preset")
+            Text(if (settings.hasCustomBulletPreset) "Apply saved Bullet preset" else "Apply default Bullet preset")
+        }
+        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            NeumorphicPill(label = "Save current as Bullet", selected = false, onClick = { viewModel.saveBulletPreset() })
+            if (settings.hasCustomBulletPreset) NeumorphicPill(label = "Reset preset", selected = false, onClick = { viewModel.resetBulletPreset() })
         }
         Text(
-            "Sets 0 ms reveal delay, one arrow and own-turn only; disables premove and opponent guess. Selects Stockfish Lite when available: 1 thread, 32 MB, 50k nodes and 50 ms (nodes override depth). Profile changes also affect Studio and may limit Fusion's Stockfish search; other enabled engines keep their own settings and may take priority. Edit engine profiles to customize.",
+            "Save your current engine and live controls for one-tap recall, or reset to the default: Lite when available, one thread, 32 MB, 50k nodes, 50 ms, own-turn only and instant reveal. Engine profile changes also affect Studio; other enabled engines can take priority.",
             style = MaterialTheme.typography.bodySmall, color = theme.textMuted
         )
         Text("Hint reveal delay", style = MaterialTheme.typography.labelMedium, color = theme.textSecondary)

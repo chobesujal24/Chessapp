@@ -1060,21 +1060,21 @@ private fun EngineProfileCard(
                 )
                 }
                 NeumorphicSliderRow(
-                    label = if (profile.kind == EngineKind.NATIVE_STOCKFISH_UCI) "Max Move Time (ms; 0 = no cap)" else "Move Time (ms)",
+                    label = if (profile.kind == EngineKind.NATIVE_STOCKFISH_UCI || profile.kind == EngineKind.EXTERNAL_WS) "Max Move Time (ms; 0 = no cap)" else "Move Time (ms)",
                     valueText = "${profile.moveTimeMs} ms",
-                    value = profile.moveTimeMs.toFloat().coerceAtLeast(if (profile.kind == EngineKind.NATIVE_STOCKFISH_UCI) 0f else 150f),
-                    range = if (profile.kind == EngineKind.NATIVE_STOCKFISH_UCI) 0f..15000f else if (profile.kind == EngineKind.FAIRY_VARIANT || profile.kind == EngineKind.WASM_FALLBACK) 150f..6000f else 150f..15000f,
+                    value = profile.moveTimeMs.toFloat().coerceAtLeast(if (profile.kind == EngineKind.NATIVE_STOCKFISH_UCI || profile.kind == EngineKind.EXTERNAL_WS) 0f else 150f),
+                    range = if (profile.kind == EngineKind.NATIVE_STOCKFISH_UCI || profile.kind == EngineKind.EXTERNAL_WS) 0f..15000f else if (profile.kind == EngineKind.FAIRY_VARIANT || profile.kind == EngineKind.WASM_FALLBACK) 150f..6000f else 150f..15000f,
                     steps = 0,
                     onValueChange = {
-                        val native = profile.kind == EngineKind.NATIVE_STOCKFISH_UCI
-                        val increment = if (native) 25f else 100f
-                        val snapped = ((it / increment).roundToInt() * increment).roundToInt().coerceIn(if (native) 0 else 150,
+                        val uci = profile.kind == EngineKind.NATIVE_STOCKFISH_UCI || profile.kind == EngineKind.EXTERNAL_WS
+                        val increment = if (uci) 25f else 100f
+                        val snapped = ((it / increment).roundToInt() * increment).roundToInt().coerceIn(if (uci) 0 else 150,
                             if (profile.kind == EngineKind.FAIRY_VARIANT || profile.kind == EngineKind.WASM_FALLBACK) 6000 else 15000)
                         onUpdate(profile.copy(moveTimeMs = snapped))
                     }
                 )
 
-                if (profile.kind == EngineKind.NATIVE_STOCKFISH_UCI) {
+                if (profile.kind == EngineKind.NATIVE_STOCKFISH_UCI || profile.kind == EngineKind.EXTERNAL_WS) {
                     var customMs by remember(profile.id) { mutableStateOf(profile.moveTimeMs.toString()) }
                     OutlinedTextField(value = customMs, onValueChange = { text ->
                         if (text.length <= 5 && text.all(Char::isDigit)) {

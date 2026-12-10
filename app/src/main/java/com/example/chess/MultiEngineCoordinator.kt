@@ -455,8 +455,8 @@ class MultiEngineCoordinator(
 
         // 1. Prefer Persistent Streaming External UCI WebSocket when enabled & reachable
         if (wsProfile != null && (wsProfile.wsUrl.startsWith("ws://") || wsProfile.wsUrl.startsWith("wss://"))) {
-            val wsBudget = (wsProfile.moveTimeMs.coerceIn(150, 15_000) - moveOverheadMs.coerceIn(0, 300))
-                .coerceAtLeast(120)
+            // Analysis movetime is a cap, not a clock allocation; zero means no cap.
+            val wsBudget = wsProfile.moveTimeMs.coerceIn(0, 15_000)
             var emittedFinalFromWs = false
             val lightCtx = SearchContext(contemptCp = clampedContempt)
 
