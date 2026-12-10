@@ -33,13 +33,14 @@ test('losing the board clears the FEN deduplication key so reconnection is repor
   const body = kotlin.match(/function scanBoard\(\) \{([\s\S]*?)\n          \}\n\n          function extractLiveSanMoves/)?.[1];
   assert.ok(body, 'scanBoard must be present in the shipped injection script');
   const context = {
-    activeBoardEl: null, lastFenSent: 'old fen', pendingBoardPart: 'pending',
+    activeBoardEl: null, lastFenSent: 'old fen', lastReportedPlayerColor: 'w', pendingBoardPart: 'pending',
     document: {}, findBoardElement: () => null, ensureSvgOverlay: () => {},
     postBridge: () => {}, location: { hostname: 'www.chess.com' },
   };
   vm.runInNewContext(`(function scanBoard() {${body}\n})()`, context);
   assert.equal(context.lastFenSent, '');
   assert.equal(context.pendingBoardPart, '');
+  assert.equal(context.lastReportedPlayerColor, '');
 });
 
 test('an explicit rescan re-emits an unchanged board after navigation', () => {

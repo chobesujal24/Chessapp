@@ -1592,6 +1592,7 @@ object AcasWebBridgeScripts {
             activeBoardEl = boardEl;
             // A new DOM board must report its FEN even when it matches the previous one.
             lastFenSent = '';
+            lastReportedPlayerColor = '';
             const target = queryRoot(boardEl);
             boardObserver = new MutationObserver((mutations) => {
               let hasExternal = false;
@@ -1667,6 +1668,7 @@ object AcasWebBridgeScripts {
             if (!boardEl) {
               activeBoardEl = null;
               lastFenSent = '';
+              lastReportedPlayerColor = '';
               pendingBoardPart = '';
               ensureSvgOverlay(null);
               postBridge('boardStatus', { detected: false, host: location.hostname || '', orientation: '' },
