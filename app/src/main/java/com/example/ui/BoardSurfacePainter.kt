@@ -90,7 +90,7 @@ internal fun DrawScope.drawBoardSquareSurface(
     val hairline = (w * 0.012f).coerceAtLeast(0.7f)
 
     when (style) {
-        BoardSurfaceStyle.FLAT -> Unit
+        BoardSurfaceStyle.FLAT, BoardSurfaceStyle.FROST -> Unit
 
         BoardSurfaceStyle.WOOD_GRAIN -> {
             val grain = if (isLight) Color(0x2A5A3A1E) else Color(0x33000000)

@@ -355,7 +355,7 @@ private fun ThemesAndCustomizationModule(viewModel: AcasMainViewModel) {
         }
     }
 
-    // B. Board theme gallery, piece styles and original synthesized sound packs
+    // B. Board theme gallery, piece styles and sound packs
     GlassCard(
         cornerRadius = 24.dp,
         contentPadding = PaddingValues(18.dp),
@@ -739,7 +739,7 @@ private fun AppThemeSwatchCard(
     }
 }
 
-/** Adaptive gallery with readable names and radio-button selection semantics. */
+/** Compact visual gallery; the selected preview shows its name and all swatches have accessible labels. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun BoardThemeGallery(
@@ -758,31 +758,19 @@ internal fun BoardThemeGallery(
             horizontalArrangement = Arrangement.spacedBy(gap),
             verticalArrangement = Arrangement.spacedBy(gap)
         ) {
-            // Category headers span the row; each swatch shows its name.
-            AcasBoardThemes.groupBy { it.category }.forEach { (category, themes) ->
-                Text(
-                    text = category,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 4.dp),
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = LocalAcasTheme.current.textMuted
+            AcasBoardThemes.forEach { bt ->
+                BoardThemeSwatchCard(
+                    boardTheme = bt,
+                    selected = selectedId == bt.id,
+                    onClick = { onSelect(bt.id) },
+                    width = cellWidth
                 )
-                themes.forEach { bt ->
-                    BoardThemeSwatchCard(
-                        boardTheme = bt,
-                        selected = selectedId == bt.id,
-                        onClick = { onSelect(bt.id) },
-                        width = cellWidth
-                    )
-                }
             }
         }
     }
 }
 
-/** Large live preview of the active board finish with showcase pieces and rank coordinates. */
+/** Full live preview with the selected pieces and coordinates. */
 @Composable
 private fun BoardThemePreviewCard(
     boardTheme: BoardThemeColors,
@@ -817,14 +805,12 @@ private fun BoardThemePreviewCard(
                 .clip(RoundedCornerShape(10.dp))
                 .border(0.8.dp, activeTheme.outline, RoundedCornerShape(10.dp))
         ) {
-            // Three-by-three top-left corner zoom (files a-c, ranks 8-6) matching the
-            // reference gallery preview.
-            val cell = size.width / 3f
+            val cell = size.width / 8f
             if (texBrush != null) {
                 drawRect(brush = texBrush, topLeft = Offset.Zero, size = size)
             }
-            for (row in 0 until 3) {
-                for (col in 0 until 3) {
+            for (row in 0 until 8) {
+                for (col in 0 until 8) {
                     val rank = 7 - row
                     val isLight = (col + rank) % 2 == 1
                     val color = if (isLight) boardTheme.lightSquare else boardTheme.darkSquare
@@ -852,13 +838,13 @@ private fun BoardThemePreviewCard(
                             isLight = isLight,
                             finish = boardTheme.finish,
                             bevelStroke = Stroke(0.7f),
-                            seed = rank * 3 + col
+                            seed = rank * 8 + col
                         )
                     }
                 }
             }
             // Rank coordinates in the theme's coordinate colours (green club palette etc.).
-            for (row in 0 until 3) {
+            for (row in 0 until 8) {
                 val rank = 7 - row
                 val onLightFile = rank % 2 == 1 // the a-file square of this row
                 rankPaint.textSize = cell * 0.15f
@@ -871,16 +857,17 @@ private fun BoardThemePreviewCard(
                     rankPaint
                 )
             }
-            // Showcase pieces as in the reference preview: dark minor/major on the top row,
-            // white back-rank pieces on the bottom row.
-            val showcase = listOf(
-                Piece(PieceColor.BLACK, PieceType.BISHOP) to Offset(0.5f, 0.5f),
-                Piece(PieceColor.BLACK, PieceType.QUEEN) to Offset(1.5f, 0.5f),
-                Piece(PieceColor.BLACK, PieceType.PAWN) to Offset(2.5f, 0.5f),
-                Piece(PieceColor.WHITE, PieceType.KNIGHT) to Offset(0.5f, 2.5f),
-                Piece(PieceColor.WHITE, PieceType.KING) to Offset(1.5f, 2.5f),
-                Piece(PieceColor.WHITE, PieceType.ROOK) to Offset(2.5f, 2.5f)
-            )
+            // Starting position, so both sides and the entire board can be judged together.
+            val backRank = listOf(PieceType.ROOK, PieceType.KNIGHT, PieceType.BISHOP,
+                PieceType.QUEEN, PieceType.KING, PieceType.BISHOP, PieceType.KNIGHT, PieceType.ROOK)
+            val showcase = buildList {
+                backRank.forEachIndexed { col, type ->
+                    add(Piece(PieceColor.BLACK, type) to Offset(col + 0.5f, 0.5f))
+                    add(Piece(PieceColor.BLACK, PieceType.PAWN) to Offset(col + 0.5f, 1.5f))
+                    add(Piece(PieceColor.WHITE, PieceType.PAWN) to Offset(col + 0.5f, 6.5f))
+                    add(Piece(PieceColor.WHITE, type) to Offset(col + 0.5f, 7.5f))
+                }
+            }
             for ((piece, cellCenter) in showcase) {
                 val sprite = spriteCache.getSprite(pieceStyle, piece, onlineSpritesEnabled)
                 val center = Offset(cellCenter.x * cell, cellCenter.y * cell)
@@ -1011,13 +998,7 @@ private fun BoardThemeSwatchCard(
                 }
             }
         }
-        Text(
-            text = boardTheme.displayName,
-            style = MaterialTheme.typography.labelSmall,
-            color = activeTheme.textPrimary,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
-        )
+
     }
 }
 
