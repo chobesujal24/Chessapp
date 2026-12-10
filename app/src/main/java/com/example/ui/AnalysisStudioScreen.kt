@@ -823,8 +823,10 @@ fun AnalysisStudioScreen(
                             }
                         }
 
-                        if (activeWorkspace == BoardWorkspaceMode.PLAY && studio.queuedPremove != null) {
-                            QueuedPremoveControl(studio.queuedPremove.uci) { viewModel.clearQueuedPremove() }
+                        if (activeWorkspace == BoardWorkspaceMode.PLAY) {
+                            studio.queuedPremove?.let { premove ->
+                                QueuedPremoveControl(premove.uci) { viewModel.clearQueuedPremove() }
+                            }
                         }
 
                         // Match controls follow the board so transient premove/thinking rows cannot move it.
