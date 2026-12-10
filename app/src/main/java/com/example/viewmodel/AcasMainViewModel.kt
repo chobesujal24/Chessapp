@@ -1410,12 +1410,12 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
      * Tracks full-page and SPA URL transitions inside the Live Arena WebView so switching
      * between live games isolates Coach chat history, live opening state, and move feedback.
      */
-    fun onWebViewUrlChanged(url: String?) {
-        val nextKey = LiveOriginPolicy.extractLiveGameKey(url) ?: return
+    fun onWebViewUrlChanged(url: String?): Boolean {
+        val nextKey = LiveOriginPolicy.extractLiveGameKey(url) ?: return false
         val prevKey = activeLiveGameKey
-        if (nextKey == prevKey) return
+        if (nextKey == prevKey) return false
         activeLiveGameKey = nextKey
-        if (prevKey == null) return
+        if (prevKey == null) return false
         neuralLiveJob?.cancel()
         liveEvalJob?.cancel()
         liveBarJob?.cancel()
@@ -1430,6 +1430,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         clearCoachConversation()
         _liveState.update {
             it.copy(
+                boardDetected = false,
+                detectedFen = "",
                 playerColorWhite = null,
                 evaluation = null,
                 barEvaluation = null,
@@ -1440,6 +1442,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 isEvaluating = false
             )
         }
+        return true
     }
 
     fun setLiveHudExpanded(expanded: Boolean) {

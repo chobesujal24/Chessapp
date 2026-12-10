@@ -1827,7 +1827,9 @@ object AcasWebBridgeScripts {
             }
           }
 
-          window.__ACAS_SCAN_NOW__ = scanBoard;
+          // An explicit native rescan follows navigation/reconnection. Re-emit even if
+          // the new game happens to show the same position as the previous page.
+          window.__ACAS_SCAN_NOW__ = () => { lastFenSent = ''; scanBoard(); };
           window.__ACAS_SYNC_OVERLAY__ = scheduleOverlaySync;
           // Capturing scroll listener catches scrolling inside nested containers too (rAF-throttled)
           document.addEventListener('scroll', scheduleOverlaySync, { passive: true, capture: true });

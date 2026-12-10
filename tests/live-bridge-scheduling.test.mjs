@@ -41,3 +41,15 @@ test('losing the board clears the FEN deduplication key so reconnection is repor
   assert.equal(context.lastFenSent, '');
   assert.equal(context.pendingBoardPart, '');
 });
+
+test('an explicit rescan re-emits an unchanged board after navigation', () => {
+  const kotlin = readFileSync('app/src/main/java/com/example/live/AcasWebBridgeScripts.kt', 'utf8');
+  const assignment = kotlin.match(/window\.__ACAS_SCAN_NOW__ = \(\) => \{[^\n]+\};/)?.[0];
+  assert.ok(assignment, 'explicit rescan handler must be present');
+  let scans = 0;
+  const context = { window: {}, lastFenSent: 'same fen', scanBoard: () => { scans++; } };
+  vm.runInNewContext(assignment, context);
+  context.window.__ACAS_SCAN_NOW__();
+  assert.equal(context.lastFenSent, '');
+  assert.equal(scans, 1);
+});
