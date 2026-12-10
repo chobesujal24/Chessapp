@@ -23,8 +23,7 @@ import com.example.ui.theme.BoardSurfaceStyle
  *
  * The board draws the tile once across the whole board, then lays the theme's light/dark
  * colours over each square at [TEXTURE_LIGHT_TINT_ALPHA] / [TEXTURE_DARK_TINT_ALPHA], so
- * the checkerboard still reads as the selected theme while the material grain runs
- * continuously underneath — the same technique chess.com uses for its wood/marble sets.
+ * the checkerboard still reads as the selected theme while the grain runs continuously.
  *
  * Styles without a tile (or a failed decode) return null and callers keep the procedural
  * painter as the fallback, so no board can ever render blank.
