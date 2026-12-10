@@ -566,6 +566,9 @@ private fun ThemesAndCustomizationModule(viewModel: AcasMainViewModel) {
             onValueChange = { viewModel.setMoveDisplayDelayMs((it / 50f).roundToInt() * 50) }
         )
 
+        SettingToggleRow("Only final live moves", "Wait for the engine's final result instead of showing progressive updates; book and Maia behavior can differ.", settings.liveOnlyTopMoves) {
+            viewModel.setLiveOnlyTopMoves(!settings.liveOnlyTopMoves)
+        }
         SettingToggleRow("A.C.A.S Premove Arrow (⚡ PM)", "Compute & display verified next-turn premove in magenta", settings.showPremoveArrow) {
             viewModel.setShowPremoveArrow(!settings.showPremoveArrow)
         }

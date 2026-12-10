@@ -11,3 +11,6 @@ internal fun shouldSearchLiveTurn(
 /** Automatic suspension must never override a user's manual pause on return. */
 internal fun shouldPauseLive(manual: Boolean, hostActive: Boolean, gameFinished: Boolean): Boolean =
     manual || !hostActive || gameFinished
+
+/** Final-only affects publication, not how many variations the engine searches. */
+internal fun shouldPublishLiveEngineUpdate(finalOnly: Boolean, isFinal: Boolean): Boolean = !finalOnly || isFinal

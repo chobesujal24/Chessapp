@@ -5,6 +5,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LiveSearchPolicyTest {
+    @Test fun finalOnlySuppressesIntermediateUpdatesWithoutReducingMultiPv() {
+        assertTrue(shouldPublishLiveEngineUpdate(false, false))
+        assertTrue(shouldPublishLiveEngineUpdate(false, true))
+        assertFalse(shouldPublishLiveEngineUpdate(true, false))
+        assertTrue(shouldPublishLiveEngineUpdate(true, true))
+    }
+
     @Test fun pauseCombinesIndependentReasons() {
         assertFalse(shouldPauseLive(false, true, false))
         assertTrue(shouldPauseLive(true, true, false))

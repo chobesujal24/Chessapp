@@ -1847,7 +1847,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 _liveState.update {
                     if (it.detectedFen != fen) it
                     else it.copy(
-                        evaluation = eval.withCachedNeuralArrow(pos, perspective, sampleFusion = update.isFinal),
+                        evaluation = if (com.example.live.shouldPublishLiveEngineUpdate(s.liveOnlyTopMoves, update.isFinal))
+                            eval.withCachedNeuralArrow(pos, perspective, sampleFusion = update.isFinal) else null,
                         isEvaluating = !update.isFinal,
                         barEvaluation = if (liveBarSharesMain && NativeStockfishClient.isFullBarSnapshot(eval)) eval else it.barEvaluation
                     )
@@ -4285,6 +4286,20 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
 
     fun setMoveDisplayDelayMs(delayMs: Int) {
         viewModelScope.launch { prefsStore.setMoveDisplayDelayMs(delayMs) }
+    }
+
+    fun setLiveOnlyTopMoves(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsStore.setLiveOnlyTopMoves(enabled)
+            val applied = kotlinx.coroutines.withTimeoutOrNull(1_000) { settings.first { it.liveOnlyTopMoves == enabled } }
+                ?: return@launch
+            if (applied.liveOnlyTopMoves != enabled) return@launch
+            val live = _liveState.value
+            if (live.boardDetected && live.detectedFen.isNotBlank() && !_liveAnalysisPaused.value) {
+                _liveState.update { it.copy(evaluation = null) }
+                evaluateLiveFen(live.detectedFen, live.orientationWhite, live.detectedHost, speakAlert = false)
+            }
+        }
     }
 
     fun setTtsAnnouncePremove(enabled: Boolean) {
