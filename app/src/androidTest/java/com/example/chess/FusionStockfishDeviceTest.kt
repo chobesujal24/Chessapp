@@ -26,6 +26,12 @@ class FusionStockfishDeviceTest {
             val first = withTimeout(180_000) { client.searchStream(white, profile).toList().last() }
             assertTrue(first.isFinal)
             assertTrue(first.pvLines.size >= 2)
+            val restricted = withTimeout(180_000) {
+                client.searchStream(white, profile.copy(searchMoves = listOf("e2e4"))).toList().last()
+            }
+            assertTrue(restricted.isFinal)
+            assertTrue(restricted.pvLines.isNotEmpty())
+            assertTrue(restricted.pvLines.all { it.movesUci.firstOrNull() == "e2e4" })
             val interrupted = launch { client.searchStream(white, profile.copy(depth = 0, moveTimeMs = 8_000)).collect {} }
             delay(150)
             interrupted.cancelAndJoin()

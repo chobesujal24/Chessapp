@@ -34,6 +34,13 @@ class StockfishDeviceTest {
                 assertTrue(final.evaluation.pvLines.isNotEmpty())
                 assertTrue(ChessBoardEngine.generateLegalMoves(start).any { it.uci == final.evaluation.pvLines.first().movesUci.first() })
             }
+            val restricted = EngineProfile(StockfishProfiles.LITE_ID, StockfishProfiles.LITE_NAME,
+                EngineKind.NATIVE_STOCKFISH_UCI, multiPv = 2, depth = 3, threads = 1, hashMb = 16,
+                moveTimeMs = 1000, searchMoves = listOf("e2e3", "e2e4"))
+            val demand = withTimeout(180_000) { coordinator.evaluatePositionStream(start, listOf(restricted)).toList().last() }
+            assertTrue(demand.isFinal)
+            assertTrue(demand.evaluation.pvLines.isNotEmpty())
+            assertTrue(demand.evaluation.pvLines.all { it.movesUci.firstOrNull() in restricted.searchMoves })
             // Review must keep Full even after the last arrow engine was Lite.
             val lite = EngineProfile(StockfishProfiles.LITE_ID, StockfishProfiles.LITE_NAME,
                 EngineKind.NATIVE_STOCKFISH_UCI, multiPv = 1, depth = 3, threads = 1, hashMb = 16, moveTimeMs = 1000)
