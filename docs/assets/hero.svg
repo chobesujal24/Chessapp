@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" role="img" aria-label="A.C.A.S Chess — animated hero banner">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b1220"/>
+      <stop offset="0.55" stop-color="#0e1a2b"/>
+      <stop offset="1" stop-color="#0a1626"/>
+    </linearGradient>
+    <radialGradient id="orb1" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#14b8a6" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#14b8a6" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="orb2" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#6366f1" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#6366f1" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="title" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#5eead4"/>
+      <stop offset="0.5" stop-color="#a5f3fc">
+        <animate attributeName="stop-color" values="#a5f3fc;#f0abfc;#a5f3fc" dur="7s" repeatCount="indefinite"/>
+      </stop>
+      <stop offset="1" stop-color="#818cf8"/>
+    </linearGradient>
+    <linearGradient id="pieceG" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#e2e8f0"/>
+      <stop offset="1" stop-color="#94a3b8"/>
+    </linearGradient>
+  </defs>
+
+  <style>
+    .drift1 { animation: drift1 14s ease-in-out infinite alternate; }
+    .drift2 { animation: drift2 18s ease-in-out infinite alternate; }
+    .twinkle { animation: twinkle 3.2s ease-in-out infinite; }
+    .hop { animation: hop 5s ease-in-out infinite; }
+    @keyframes drift1 { from { transform: translate(0,0); } to { transform: translate(60px,-26px); } }
+    @keyframes drift2 { from { transform: translate(0,0); } to { transform: translate(-52px,22px); } }
+    @keyframes twinkle { 0%,100% { opacity: 0.15; } 50% { opacity: 0.9; } }
+    @keyframes hop { 0%,100% { transform: translate(0,0); } 50% { transform: translate(26px,-14px); } }
+    @media (prefers-reduced-motion: reduce) {
+      .drift1, .drift2, .twinkle, .hop { animation: none; }
+    }
+  </style>
+
+  <rect width="1200" height="320" rx="18" fill="url(#bg)"/>
+
+  <!-- drifting aurora orbs -->
+  <g class="drift1"><circle cx="220" cy="120" r="190" fill="url(#orb1)"/></g>
+  <g class="drift2"><circle cx="1010" cy="210" r="220" fill="url(#orb2)"/></g>
+
+  <!-- twinkling stars -->
+  <g fill="#e2e8f0">
+    <circle class="twinkle" cx="140" cy="60" r="2.2"/>
+    <circle class="twinkle" cx="320" cy="42" r="1.8" style="animation-delay:.7s"/>
+    <circle class="twinkle" cx="520" cy="70" r="2.4" style="animation-delay:1.3s"/>
+    <circle class="twinkle" cx="860" cy="52" r="1.9" style="animation-delay:.4s"/>
+    <circle class="twinkle" cx="1080" cy="84" r="2.3" style="animation-delay:1.9s"/>
+    <circle class="twinkle" cx="700" cy="36" r="1.6" style="animation-delay:2.5s"/>
+  </g>
+
+  <!-- faint board grid -->
+  <g opacity="0.16" stroke="#5eead4" stroke-width="1">
+    <path d="M820 96 h256 M820 128 h256 M820 160 h256 M820 192 h256 M820 224 h256"/>
+    <path d="M820 96 v128 M852 96 v128 M884 96 v128 M916 96 v128 M948 96 v128 M980 96 v128 M1012 96 v128 M1044 96 v128 M1076 96 v128"/>
+  </g>
+
+  <!-- hopping knight -->
+  <g class="hop">
+    <text x="912" y="208" font-family="Georgia, 'Times New Roman', serif" font-size="112" fill="url(#pieceG)" text-anchor="middle">♞</text>
+    <text x="912" y="208" font-family="Georgia, 'Times New Roman', serif" font-size="112" fill="#5eead4" opacity="0.25" text-anchor="middle" transform="translate(3,-3)">♞</text>
+  </g>
+
+  <!-- sliding title -->
+  <text x="72" y="150" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="64" font-weight="800" fill="url(#title)" letter-spacing="2">A.C.A.S CHESS</text>
+  <text x="74" y="196" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="25" fill="#94a3b8">Your board · every engine · real coaching — on-device</text>
+  <g font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="600">
+    <rect x="74" y="226" rx="12" width="128" height="34" fill="#14b8a6" opacity="0.16"/>
+    <text x="88" y="248" fill="#5eead4">Stockfish 19</text>
+    <rect x="214" y="226" rx="12" width="122" height="34" fill="#6366f1" opacity="0.18"/>
+    <text x="228" y="248" fill="#a5b4fc">Neural Maia</text>
+    <rect x="348" y="226" rx="12" width="112" height="34" fill="#f59e0b" opacity="0.16"/>
+    <text x="362" y="248" fill="#fcd34d">Fusion α</text>
+    <rect x="472" y="226" rx="12" width="126" height="34" fill="#f472b6" opacity="0.16"/>
+    <text x="486" y="248" fill="#f9a8d4">LFM3 Coach</text>
+  </g>
+</svg>
