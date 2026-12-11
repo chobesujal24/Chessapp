@@ -127,6 +127,7 @@ import com.example.chess.formatMaiaWinProb
 import com.example.coach.CoachToolAction
 import com.example.ui.ChessPieceRenderer.drawChessComPiece
 import com.example.ui.components.FloatingDockReservedHeight
+import com.example.ui.components.floatingDockBottomClearance
 import com.example.ui.components.PastelBentoCard
 import com.example.ui.components.PastelCardTone
 import com.example.ui.components.StatusDotPill
@@ -258,7 +259,7 @@ fun AnalysisStudioScreen(
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
-                                color = Color.White,
+                                color = if (palette.isDark) palette.surfaceHigh else Color.White,
                                 border = BorderStroke(
                                     1.dp,
                                     if (palette.isDark) palette.outlineSubtle else Color(0x180F172A)
@@ -1400,7 +1401,7 @@ fun AnalysisStudioScreen(
                             }
                         }
 
-                        Spacer(Modifier.height(FloatingDockReservedHeight + 28.dp).navigationBarsPadding())
+                        Spacer(Modifier.floatingDockBottomClearance(28.dp))
                             }
                         }
                     }

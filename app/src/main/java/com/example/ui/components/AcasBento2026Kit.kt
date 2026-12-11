@@ -479,6 +479,16 @@ data class FloatingSvgDockItem(
 val FloatingDockReservedHeight: Dp = 80.dp
 
 /**
+ * Bottom reservation for scrollable screens: the floating dock occupies
+ * [FloatingDockReservedHeight] *above* the system navigation bar, so the
+ * reservation must add the navigation-bar inset on top of the dock height.
+ * (Note the modifier order: `height(...).navigationBarsPadding()` caps the
+ * total at a fixed height and swallows the inset.)
+ */
+fun Modifier.floatingDockBottomClearance(extra: Dp = 24.dp): Modifier =
+    navigationBarsPadding().height(FloatingDockReservedHeight + extra)
+
+/**
  * Compact 4-Tab Soft Glassmorphism Floating Dock.
  * Centered translucent frosted-glass capsule with luminous top specular highlight,
  * soft frosted active pill well, and crisp custom rounded SVGs (Board • Live • Engines • Tools).

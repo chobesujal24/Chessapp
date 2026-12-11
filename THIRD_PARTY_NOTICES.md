@@ -111,3 +111,48 @@ Wikimedia Commons standard chess pieces as vendored by `lichess-org/lila`
 (`public/piece/cburnett/`, GPL-2.0-or-later). It is used here under the GPL-2+
 terms, which are compatible with this repository's GPL-3.0 license. Piece fills
 and strokes are unmodified; pieces are placed via `<symbol>`/`<use>` embedding.
+
+## Starfield background GIF (docs/assets/hero.svg)
+
+The animated starfield embedded in the README banner is the project-supplied
+`giphy.gif` (480x480, 27 frames, PI-SLICES), used as a background layer via a
+data URI. The source watermark region is cropped out by the layout clip; the
+gif itself is unmodified and unredistributed outside the hero SVG.
+
+## Poppins ExtraBold (docs/assets/hero.svg wordmark outlines)
+
+The A.C.A.S CHESS wordmark is drawn as outlines from Poppins ExtraBold
+(Copyright 2020 The Poppins Project Authors, SIL Open Font License 1.1;
+license text in `docs/assets/build/fonts/OFL.txt`). Only the glyph outlines
+for the wordmark string are embedded; the font file itself is used by the
+asset builder and is redistributed under the OFL terms.
+
+## Vendor logo marks (docs/assets/build/logos/)
+
+The hero chip logos are unmodified vector marks from two open collections,
+stored under `docs/assets/build/logos/`:
+
+- `android.svg`, `kotlin.svg` — from **devicon** (https://github.com/devicons/devicon),
+  MIT License, Copyright (c) 2015 Gil Barbara.
+- `jetpackcompose.svg`, `lichess.svg`, `chessdotcom.svg`, `onnx.svg`,
+  `webassembly.svg`, `ollama.svg` — from **Simple Icons**
+  (https://github.com/simple-icons/simple-icons), CC0 1.0 Universal
+  (public domain dedication). Brand names and marks belong to their
+  respective owners; their use here is descriptive (identifying the
+  platforms and formats the app supports).
+
+Stockfish, Neural Maia, Fusion α and the LFM3 Coach use the project's own
+simplified marks (`engineMarks()` in the asset builder); no official vector
+mark was available for them in the sources above.
+
+## README asset pipeline (docs/assets/build/)
+
+`docs/assets/build/` contains the generator for `hero.svg` and
+`board-eval.svg`: `build.cjs` composes the Cburnett pieces (`pieces/`),
+Poppins outlines (`fonts/`), vendor logos (`logos/`) and the starfield gif
+(`starfield.gif`) into the final SVGs. The hero's game animation (1.e4 e5
+2.Nf3 Nc6 3.Bc4) is driven by one phase table that emits both the CSS
+keyframes and frozen snapshots (`node build.cjs --frame <t>`), which
+`render.cjs` rasterizes to PNG for the visual verification gate. The gif is
+the project-supplied `giphy.gif` (PI-SLICES), used as an embedded background
+layer with its watermark region cropped by the layout clip.
