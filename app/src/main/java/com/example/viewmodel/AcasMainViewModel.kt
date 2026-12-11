@@ -259,6 +259,7 @@ data class EloEyeRunState(
     val progressMoves: Int = 0,
     val totalMoves: Int = 8,
     val liveEstimatedElo: Int = 1520,
+    val hasResult: Boolean = false,
     val statusLine: String = "Ready for a heuristic sparring benchmark."
 )
 
@@ -4609,6 +4610,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 progressMoves = completedPlies,
                 totalMoves = totalPlies,
                 liveEstimatedElo = finalElo,
+                hasResult = true,
                 statusLine = "Simulation complete: score $finalElo (heuristic tier $tierElo; not a player rating)."
             )
             _statusBanner.value = "EloEye simulation logged: score $finalElo (not a player rating)"

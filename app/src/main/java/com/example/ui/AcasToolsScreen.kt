@@ -64,6 +64,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -361,6 +362,34 @@ private fun ThemesAndCustomizationModule(viewModel: AcasMainViewModel) {
                     onClick = { viewModel.selectAppTheme(appTheme.id) }
                 )
             }
+        }
+
+        // Android Dynamic Color (moved from Board Overlays & Options — app theming
+        // does not belong in gameplay overlays).
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Icon(Icons.Filled.Palette, contentDescription = null, tint = theme.accentBright, modifier = Modifier.size(20.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Android Dynamic Color",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = theme.textPrimary
+                )
+                Text(
+                    text = "Adapt Material 3 tones from system wallpaper (Android 12+)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = theme.textSecondary
+                )
+            }
+            Switch(
+                checked = settings.useDynamicColor,
+                onCheckedChange = { viewModel.setUseDynamicColor(it) },
+                modifier = Modifier.testTag("studio_dynamic_color_switch")
+            )
         }
     }
 
@@ -1470,6 +1499,7 @@ private fun CoachProfilesGalleryModule(viewModel: AcasMainViewModel) {
 // =========================================================================
 // 3. ELOEYE, DOPPELMAIA, BOOKSMITH & ARCHIVE MODULES
 // =========================================================================
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EloEyeModule(viewModel: AcasMainViewModel) {
     val runState by viewModel.eloEyeState.collectAsStateWithLifecycle()
@@ -1497,9 +1527,10 @@ private fun EloEyeModule(viewModel: AcasMainViewModel) {
             }
         }
 
-        Row(
-            modifier = Modifier.horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             tiers.forEach { tier ->
                 NeumorphicPill(
@@ -1524,9 +1555,9 @@ private fun EloEyeModule(viewModel: AcasMainViewModel) {
                 ) {
                     Text("Simulation score (not a rating)", style = MaterialTheme.typography.labelMedium, color = theme.textSecondary)
                     Text(
-                        "${runState.liveEstimatedElo}",
+                        if (runState.isRunning || runState.hasResult) "${runState.liveEstimatedElo}" else "\u2014",
                         style = MaterialTheme.typography.headlineSmall,
-                        color = theme.accentBright
+                        color = if (runState.isRunning || runState.hasResult) theme.accentBright else theme.textMuted
                     )
                 }
                 if (runState.isRunning) {
