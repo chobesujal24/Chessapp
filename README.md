@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/hero.svg" alt="A.C.A.S Chess — animated starfield banner with a gradient wordmark, engine chips (Stockfish, Fusion α, Neural Maia, LFM3 Coach) and a chessboard with a knight developing to f3" width="100%"/>
+  <img src="docs/assets/hero.svg" alt="A.C.A.S Chess — animated banner: a chessboard plays 1.e4 e5 2.Nf3 Nc6 3.Bc4 with drawn arrows, gliding pieces, a live eval bar and move readout, beside platform and engine logos" width="100%"/>
 </p>
 
 <p align="center">
