@@ -160,7 +160,8 @@ class FloatingHudService : Service() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), dp(10), dp(12), dp(10))
             background = GradientDrawable().apply {
-                setColor(Color.argb(235, 16, 21, 27))
+                // Fully opaque so site text never bleeds through the card.
+                setColor(Color.argb(255, 16, 21, 27))
                 cornerRadius = dp(16).toFloat()
                 setStroke(dp(1), Color.rgb(16, 185, 129))
             }
@@ -229,7 +230,9 @@ class FloatingHudService : Service() {
         ).apply {
             gravity = Gravity.TOP or Gravity.START
             x = dp(18)
-            y = dp(96)
+            // Docked below the typical in-app bar + site header so Chess.com /
+            // Lichess menu, search and sign-in controls stay reachable.
+            y = dp(156)
         }
         layoutParams = params
 
