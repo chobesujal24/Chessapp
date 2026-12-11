@@ -80,9 +80,11 @@ class LiveAndBoardPipelineTest(unittest.TestCase):
         pressure = vm.split('fun onLowMemoryPressure(', 1)[1].split('\n    fun ', 1)[0]
         self.assertIn('evictFullBoardCaches()', pressure)
         self.assertIn('fun evictFullBoardCaches()', atlas)
-        eviction = atlas.split('fun evictFullBoardCaches()', 1)[1]
-        for stale in ('icyBoard = null', 'fullBoardBitmap = null', 'fullBoardKey = null'):
-            self.assertIn(stale, eviction)
+        self.assertIn('fullBoards.evictStrongReferences()', atlas)
+        cache = Path('app/src/main/java/com/example/ui/ReusableImageCache.kt').read_text()
+        self.assertIn('WeakReference', cache)
+        self.assertIn('strongValue = null', cache)
+        self.assertNotIn('.recycle()', cache)
 
     def test_live_turn_guard_passes_both_prediction_settings(self):
         source = Path('app/src/main/java/com/example/viewmodel/AcasMainViewModel.kt').read_text()

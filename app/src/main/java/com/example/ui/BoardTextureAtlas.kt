@@ -55,38 +55,24 @@ object BoardTextureAtlas {
     )
 
     private val cache = HashMap<BoardSurfaceStyle, ShaderBrush>()
-    private var fullBoardKey: String? = null
-    private var fullBoardBitmap: ImageBitmap? = null
-    private var icyBoard: ImageBitmap? = null
+    private val fullBoards = ReusableImageCache<String, ImageBitmap>()
 
     /** Complete board images must be drawn once at board size, without checker tints. */
-    @Synchronized
     fun fullBoardImage(context: Context, themeId: String, customFile: String): ImageBitmap? {
         if (themeId == "icy_sea") {
-            if (icyBoard == null) icyBoard = BitmapFactory.decodeResource(context.applicationContext.resources, R.drawable.board_icy_sea)?.asImageBitmap()
-            return icyBoard
+            return fullBoards.getOrLoad("icy_sea") {
+                BitmapFactory.decodeResource(context.applicationContext.resources, R.drawable.board_icy_sea)?.asImageBitmap()
+            }
         }
         if (themeId != "custom_image" || !customFile.matches(Regex("board_[a-zA-Z0-9_-]+\\.webp"))) return null
-        if (fullBoardKey != customFile) {
-            fullBoardKey = customFile
+        return fullBoards.getOrLoad("custom:$customFile") {
             val file = java.io.File(java.io.File(context.applicationContext.filesDir, "custom_board"), customFile)
-            fullBoardBitmap = BitmapFactory.decodeFile(file.path)?.asImageBitmap()
+            BitmapFactory.decodeFile(file.path)?.asImageBitmap()
         }
-        return fullBoardBitmap
     }
 
-    /**
-     * Drops the large full-board bitmaps (Icy Sea ~10 MB, custom imports up to ~16 MB each)
-     * under critical memory pressure so WebView + native engine survive. Next draw lazily
-     * re-decodes. Tile brushes are small and kept. Callers must not recycle the returned
-     * bitmaps; in-flight draws may still reference them.
-     */
-    @Synchronized
-    fun evictFullBoardCaches() {
-        icyBoard = null
-        fullBoardBitmap = null
-        fullBoardKey = null
-    }
+    /** Release cache ownership; active Compose draws retain their image until disposed. */
+    fun evictFullBoardCaches() = fullBoards.evictStrongReferences()
 
     /** True when this style ships a generated texture tile. */
     fun hasTexture(style: BoardSurfaceStyle): Boolean = style in styleToRes
@@ -112,7 +98,7 @@ object BoardTextureAtlas {
 
 /**
  * [BoardTextureAtlas.brushFor] in composition, re-decoding only when the style changes.
- * The underlying bitmaps live in the atlas cache for the process lifetime.
+ * Active compositions hold their images; the atlas only keeps a bounded strong cache.
  */
 @Composable
 fun rememberFullBoardImage(themeId: String, customFile: String = ""): ImageBitmap? {
