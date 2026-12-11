@@ -15,6 +15,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -84,6 +86,7 @@ import com.example.ui.theme.LocalAcasTheme
  * verified pack fallback, and verifies every move with the on-device Stockfish-class engine
  * (supporting alternative winning lines, exact refutation arrows, and 2-tier progressive hints).
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TacticalPuzzleWorkspace(
     puzzleState: TacticalPuzzleUiState,
@@ -121,12 +124,10 @@ fun TacticalPuzzleWorkspace(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .horizontalScroll(rememberScrollState()),
+            FlowRow(
+                modifier = Modifier.weight(1f),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 PuzzleSource.entries.forEach { source ->
                     val selected = puzzleState.selectedSource == source
@@ -356,7 +357,7 @@ fun TacticalPuzzleWorkspace(
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
-                                text = "Elo ${puzzleState.puzzleRating}",
+                                text = "Your Elo ${puzzleState.puzzleRating}",
                                 style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                                 fontWeight = FontWeight.Bold,
                                 color = cs.onPrimaryContainer
@@ -404,7 +405,7 @@ fun TacticalPuzzleWorkspace(
                                     .border(1.dp, cs.outline, CircleShape)
                             )
                             Text(
-                                text = "${activePuzzle.solverColor.displayName()} to move • Puzzle ${activePuzzle.rating} Elo",
+                                text = "${activePuzzle.solverColor.displayName()} to move • Puzzle ${activePuzzle.rating}",
                                 style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
                                 color = cs.onSurfaceVariant,
                                 maxLines = 1,

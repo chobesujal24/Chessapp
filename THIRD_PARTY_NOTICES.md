@@ -141,7 +141,12 @@ stored under `docs/assets/build/logos/`:
   respective owners; their use here is descriptive (identifying the
   platforms and formats the app supports).
 
-Stockfish, Neural Maia, Fusion α and the LFM3 Coach use the project's own
+The Stockfish chip uses the Stockfish project's fish logo silhouette
+(flat single-colour rendering of the artwork from the macOS Stockfish app
+icon SVG, distributed in the `lucky-yoolk/icons-flat-osx` collection). It is
+reproduced here only to identify the Stockfish engine the app bundles;
+Stockfish is GPL-3.0-or-later and the name and mark belong to the Stockfish
+project. Neural Maia, Fusion α and the LFM3 Coach use the project's own
 simplified marks (`engineMarks()` in the asset builder); no official vector
 mark was available for them in the sources above.
 

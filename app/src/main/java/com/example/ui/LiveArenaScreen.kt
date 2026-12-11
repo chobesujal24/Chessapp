@@ -1701,21 +1701,9 @@ fun LiveArenaScreen(
                 }
 
                 AnimatedVisibility(visible = live.isHudExpanded) {
-                    val drawerUseMaiaBar = neuralMaiaSelection.isSelected && settings.evalBarSource == EvalBarSource.MAIA_WIN_PROB
-                    val drawerMaiaWin = if (drawerUseMaiaBar && live.evaluation?.fen == live.detectedFen) {
-                        live.evaluation?.maiaWinProbWhite
-                    } else null
-                    val drawerEval = live.barEvaluation?.takeIf { it.fen == live.detectedFen }
-                    val isFreshDrawerEval = if (drawerUseMaiaBar) drawerMaiaWin != null else drawerEval != null
+                    // Note: no second eval bar here — the live session renders exactly one
+                    // (top strip / vertical rail). The drawer focuses on the coach advice row.
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        HorizontalEvalBar(
-                            scoreCpWhite = drawerEval?.scoreCpWhite ?: 0,
-                            mateIn = drawerEval?.mateIn,
-                            isEvalFresh = isFreshDrawerEval,
-                            maxPawnsScale = settings.engineBoardTweaks.evalBarMaxPawns,
-                            winProbWhite = drawerMaiaWin
-                        )
-
                         NeumorphicWell(
                             cornerRadius = 16.dp,
                             contentPadding = PaddingValues(10.dp),

@@ -3,6 +3,8 @@ package com.example.ui
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -47,6 +49,7 @@ import com.example.ui.theme.LocalAcasTheme
  * On-demand 2026 Soft Bento Live Arena Launcher shown before any Chromium WebView is instantiated,
  * eliminating cold-start renderer crashes and keeping RAM usage near zero until connected.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun LiveArenaLauncherCard(
     activeSite: LiveChessSite,
@@ -124,11 +127,10 @@ fun LiveArenaLauncherCard(
                     color = cs.onSurfaceVariant
                 )
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     LiveChessSite.entries.forEach { site ->
                         val label = if (site == LiveChessSite.LICHESS) "${site.displayName} • Fast" else site.displayName

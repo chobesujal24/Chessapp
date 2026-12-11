@@ -109,7 +109,9 @@ function logoSymbols() {
     let inner = src.slice(open, src.lastIndexOf('</svg>')).trim();
     inner = inner.replace(/<title>[\s\S]*?<\/title>/g, '');
     if (s.fill) inner = inner.replace(/<path /g, `<path fill="${s.fill}" `);
-    out += `<symbol id="${s.id}" viewBox="0 0 24 24">${inner}</symbol>\n`;
+    // Respect the source art's own viewBox (devicons are 128-grid, simple-icons 24).
+    const vb = (src.match(/viewBox="([^"]+)"/) || [])[1] || '0 0 24 24';
+    out += `<symbol id="${s.id}" viewBox="${vb}">${inner}</symbol>\n`;
   }
   return out;
 }
@@ -118,8 +120,10 @@ function logoSymbols() {
 function engineMarks() {
   return `
 <symbol id="mark-sf" viewBox="0 0 24 24">
-  <path fill="${C.indigo}" d="M2.8 12c2.9-5.2 9.3-7.2 14.2-3.7l.8-.8c.5-.5 1.4-.1 1.4.6v7.8c0 .7-.9 1.1-1.4.6l-.8-.8c-4.9 3.5-11.3 1.5-14.2-3.7z"/>
-  <circle cx="7.6" cy="11" r="1.45" fill="${C.canvas}"/>
+  <g transform="matrix(0.03150 0 0 0.03150 -4.45471 -4.87214)" fill="${C.indigo}">
+    <path d="M755.15,445.15 Q751.35,441.7 747.35,438.3 C745.4,436.65 743.45,435.05 741.5,433.5 732.85,426.55 723.4,419.85 713.25,413.3 689.55,398.1 664.15,385.55 637,375.7 631.95,373.85 626.9,372.15 621.75,370.5 619.15,369.65 616.2,368.75 613.25,367.85 577.15,357.05 538.2,350.7 496.2,348.7 488.05,348.3 479.65,348.1 470.9,348 469.8,348 468.5,348 467.2,348 457.45,348 447.85,348.2 438.2,348.7 411.75,349.95 386.3,352.95 361.95,357.8 342.8,361.6 324.35,366.5 306.65,372.45 275.95,382.8 247.45,396.4 221.1,413.3 194.05,430.65 172.35,449.45 156.1,469.65 153.25,473.2 150.55,476.75 148.05,480.35 143.6,488.15 141.4,496.85 141.4,506.5 141.4,508.35 141.5,510.2 141.7,512 L141.675,512 L141.7,512 803.75,512 C800.9,505.15 797.5,498.4 793.65,491.8 788.95,483.8 783.5,476 777.2,468.3 773.3,463.5 769,458.7 764.15,453.85 762.55,452.2 760.7,450.35 758.8,448.55 757.6,447.4 756.4,446.3 755.15,445.15z"/>
+    <path d="M755.15,579.15 C752.6,581.45 750,583.75 747.35,586 745.4,587.65 743.45,589.25 741.5,590.8 732.85,597.75 723.4,604.45 713.25,611 692.35,624.4 670.1,635.75 646.4,645.1 L702,663 C717.7,666.15 727.9,663.95 732.65,656.4 L768.95,598.4 C771.8,592.8 770.65,583.2 765.4,569.2 763.3,571.4 761.1,573.6 758.8,575.75 757.6,576.9 756.4,578 755.15,579.15z M651.4,707.4 C659.05,704.4 659.7,698.4 653.4,689.4 L624.4,653 C620.85,654.1 617.05,655.3 613.25,656.45 571.5,668.9 525.95,675.5 476.45,676.25 L518.4,706.4 C539.75,722.75 584.05,723.1 651.4,707.4z M903.2,512.1 C903.2,512.05 903.2,512.05 903.2,512 L803.75,512 C803.75,512.05 803.75,512.1 803.8,512.15 801.15,518.65 797.65,525.7 793.65,532.5 788.95,540.5 783.5,548.3 777.2,556 781.55,551.6 785.85,551.6 790.2,556 L853.2,619 C885.75,653.1 902.45,617.5 903.2,512.2 L902.5,512.15 903.2,512.1z"/>
+  </g>
 </symbol>
 <symbol id="mark-fusion" viewBox="0 0 24 24">
   <path d="M5 6c2.6 2.2 4.6 4.4 7 6.6M19 6c-2.6 2.2-4.6 4.4-7 6.6M12 12.6c0 2.4.6 4.4 1.8 6.2" fill="none" stroke="${C.mint}" stroke-width="2.6" stroke-linecap="round"/>
@@ -323,9 +327,9 @@ const GAME = (() => {
   };
   // arrow group opacity (each fades as the next begins; C holds)
   const arr = {
-    a: [[0, 0], [0.35, 0, 'draw'], [0.45, 1, 'step'], [2.95, 1, 'soft'], [3.25, 0, 'step'], [LOOP, 0]],
-    b: [[0, 0], [3.30, 0, 'draw'], [3.40, 1, 'step'], [6.05, 1, 'soft'], [6.30, 0, 'step'], [LOOP, 0]],
-    c: [[0, 0], [6.35, 0, 'draw'], [6.45, 1, 'step'], [LOOP, 1]],
+    a: [[0, 0], [0.35, 0, 'draw'], [0.45, 1, 'step'], [1.95, 1, 'soft'], [2.25, 0, 'step'], [SNAPT - 0.005, 0, 'step'], [SNAPT, 0], [LOOP, 0]],
+    b: [[0, 0], [3.30, 0, 'draw'], [3.40, 1, 'step'], [4.95, 1, 'soft'], [5.25, 0, 'step'], [SNAPT - 0.005, 0, 'step'], [SNAPT, 0], [LOOP, 0]],
+    c: [[0, 0], [6.35, 0, 'draw'], [6.45, 1, 'step'], [8.05, 1, 'soft'], [8.35, 0, 'step'], [SNAPT - 0.005, 0, 'step'], [SNAPT, 0], [LOOP, 0]],
   };
   // dash draw-on: L px offsets are filled in at build time (line length)
   const dr = {
@@ -335,9 +339,9 @@ const GAME = (() => {
   };
   // arrow heads
   const hd = {
-    a: [[0, 0], [0.85, 0, 'soft'], [1.15, 1, 'step'], [2.95, 1, 'soft'], [3.25, 0, 'step'], [LOOP, 0]],
-    b: [[0, 0], [3.80, 0, 'soft'], [4.10, 1, 'step'], [6.05, 1, 'soft'], [6.30, 0, 'step'], [LOOP, 0]],
-    c: [[0, 0], [6.85, 0, 'soft'], [7.15, 1, 'step'], [LOOP, 1]],
+    a: [[0, 0], [0.85, 0, 'soft'], [1.15, 1, 'step'], [1.95, 1, 'soft'], [2.25, 0, 'step'], [SNAPT - 0.005, 0, 'step'], [SNAPT, 0], [LOOP, 0]],
+    b: [[0, 0], [3.80, 0, 'soft'], [4.10, 1, 'step'], [4.95, 1, 'soft'], [5.25, 0, 'step'], [SNAPT - 0.005, 0, 'step'], [SNAPT, 0], [LOOP, 0]],
+    c: [[0, 0], [6.85, 0, 'soft'], [7.15, 1, 'step'], [8.05, 1, 'soft'], [8.35, 0, 'step'], [SNAPT - 0.005, 0, 'step'], [SNAPT, 0], [LOOP, 0]],
   };
   // square highlights: origin flash during glide, dest flash then settle, retire on next move
   const hi = {
@@ -350,7 +354,7 @@ const GAME = (() => {
     b8o: [[0, 0], [5.30, 0, 'soft'], [5.50, 0.13, 'step'], [5.95, 0.13, 'soft'], [6.35, 0, 'step'], [LOOP, 0]],
     c6d: [[0, 0], [5.80, 0, 'soft'], [6.05, 0.30, 'soft'], [6.55, 0.20, 'step'], [7.35, 0.20, 'soft'], [7.65, 0, 'step'], [LOOP, 0]],
     f1o: [[0, 0], [7.25, 0, 'soft'], [7.45, 0.13, 'step'], [7.95, 0.13, 'soft'], [8.60, 0, 'step'], [LOOP, 0]],
-    c4d: [[0, 0], [7.80, 0, 'soft'], [8.05, 0.32, 'soft'], [8.60, 0.22, 'step'], [LOOP, 0.22]],
+    c4d: [[0, 0], [7.80, 0, 'soft'], [8.05, 0.32, 'soft'], [8.60, 0.22, 'step'], [SNAPT - 0.005, 0.22, 'step'], [SNAPT, 0], [LOOP, 0]],
   };
   // eval bar white share (scaleY anchored bottom)
   const evalS = [[0, 0.50], [1.85, 0.50, 'soft'], [2.20, 0.552, 'soft'], [2.90, 0.552, 'soft'], [3.30, 0.518, 'soft'], [4.85, 0.518, 'soft'], [5.30, 0.543, 'soft'], [5.95, 0.543, 'soft'], [6.40, 0.522, 'soft'], [7.95, 0.522, 'soft'], [8.50, 0.560, 'step'], [SNAPT - 0.005, 0.560, 'step'], [SNAPT, 0.50], [LOOP, 0.50]];
@@ -365,11 +369,11 @@ const GAME = (() => {
   };
   // move pills: appear -> activate -> settle, all retire under the dip
   const pill = {
-    p1: [[0, 0], [1.05, 0, 'soft'], [1.30, 1, 'step'], [LOOP, 1]],
-    p2: [[0, 0], [2.15, 0, 'soft'], [2.40, 1, 'step'], [LOOP, 1]],
-    p3: [[0, 0], [4.05, 0, 'soft'], [4.30, 1, 'step'], [LOOP, 1]],
-    p4: [[0, 0], [5.15, 0, 'soft'], [5.40, 1, 'step'], [LOOP, 1]],
-    p5: [[0, 0], [7.10, 0, 'soft'], [7.35, 1, 'step'], [LOOP, 1]],
+    p1: [[0, 0], [1.05, 0, 'soft'], [1.30, 1, 'step'], [SNAPT - 0.005, 1, 'step'], [SNAPT, 0], [LOOP, 0]],
+    p2: [[0, 0], [2.15, 0, 'soft'], [2.40, 1, 'step'], [SNAPT - 0.005, 1, 'step'], [SNAPT, 0], [LOOP, 0]],
+    p3: [[0, 0], [4.05, 0, 'soft'], [4.30, 1, 'step'], [SNAPT - 0.005, 1, 'step'], [SNAPT, 0], [LOOP, 0]],
+    p4: [[0, 0], [5.15, 0, 'soft'], [5.40, 1, 'step'], [SNAPT - 0.005, 1, 'step'], [SNAPT, 0], [LOOP, 0]],
+    p5: [[0, 0], [7.10, 0, 'soft'], [7.35, 1, 'step'], [SNAPT - 0.005, 1, 'step'], [SNAPT, 0], [LOOP, 0]],
     // active-state glow layers (one per pill), lit while its move plays
     a1: [[0, 0], [1.25, 0, 'soft'], [1.40, 1, 'step'], [1.95, 1, 'soft'], [2.35, 0, 'step'], [LOOP, 0]],
     a2: [[0, 0], [2.30, 0, 'soft'], [2.45, 1, 'step'], [3.00, 1, 'soft'], [3.40, 0, 'step'], [LOOP, 0]],
@@ -553,12 +557,12 @@ function buildHero(t) {
       ['mv-e4', 'k-mv-e4', ''], ['mv-e5', 'k-mv-e5', ''],
       ['mv-nf3', 'k-mv-nf3', ''], ['mv-nc6', 'k-mv-nc6', ''],
       ['mv-bc4', 'k-mv-bc4', ''],
-      ['ar-a', 'k-ar-a', 'opacity:0;'], ['ar-b', 'k-ar-b', 'opacity:0;'], ['ar-c', 'k-ar-c', 'opacity:1;'],
-      ['hd-a', 'k-hd-a', 'opacity:0;'], ['hd-b', 'k-hd-b', 'opacity:0;'], ['hd-c', 'k-hd-c', 'opacity:1;'],
+      ['ar-a', 'k-ar-a', 'opacity:0;'], ['ar-b', 'k-ar-b', 'opacity:0;'], ['ar-c', 'k-ar-c', 'opacity:0;'],
+      ['hd-a', 'k-hd-a', 'opacity:0;'], ['hd-b', 'k-hd-b', 'opacity:0;'], ['hd-c', 'k-hd-c', 'opacity:0;'],
       ['hi-e2o', 'k-hi-e2o', 'opacity:0;'], ['hi-e4d', 'k-hi-e4d', 'opacity:0;'], ['hi-e7o', 'k-hi-e7o', 'opacity:0;'],
       ['hi-e5d', 'k-hi-e5d', 'opacity:0;'], ['hi-g1o', 'k-hi-g1o', 'opacity:0;'], ['hi-f3d', 'k-hi-f3d', 'opacity:0;'],
       ['hi-b8o', 'k-hi-b8o', 'opacity:0;'], ['hi-c6d', 'k-hi-c6d', 'opacity:0;'], ['hi-f1o', 'k-hi-f1o', 'opacity:0;'],
-      ['hi-c4d', 'k-hi-c4d', 'opacity:0.22;'],
+      ['hi-c4d', 'k-hi-c4d', 'opacity:0;'],
       ['evFill', 'k-evFill', 'transform-box:fill-box;transform-origin:bottom;'],
       ['dip', 'k-dip', 'opacity:1;'],
       ['evn-zero', 'k-evn-zero', 'opacity:0;'], ['evn-n25', 'k-evn-n25', 'opacity:0;'], ['evn-n15', 'k-evn-n15', 'opacity:0;'],

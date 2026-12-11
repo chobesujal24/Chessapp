@@ -88,6 +88,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -100,6 +101,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -887,7 +889,7 @@ fun AnalysisStudioScreen(
                                         modifier = Modifier.weight(1f)
                                     )
                                     Text(
-                                        text = if (freshEval.premoveIsSafe) "SAFE" else "SPEC",
+                                        text = if (freshEval.premoveIsSafe) "Premove safe" else "Premove risky",
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold,
                                         color = cs.onTertiaryContainer
@@ -1616,10 +1618,22 @@ private fun PlayMatchControlCard(
             }
 
             if (studio.playMode == StudioPlayMode.PLAY_BOT) {
+                // Bring the selected bot into view when the selection changes.
+                val botScrollState = rememberScrollState()
+                var botRowRootX by remember { mutableStateOf(0f) }
+                var selectedBotContentX by remember { mutableStateOf(-1f) }
+                LaunchedEffect(studio.selectedBotId) {
+                    withFrameNanos { }
+                    val target = selectedBotContentX
+                    if (target >= 0f) {
+                        botScrollState.animateScrollTo((target - 12f).coerceAtLeast(0f).toInt())
+                    }
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                        .onGloballyPositioned { botRowRootX = it.positionInWindow().x }
+                        .horizontalScroll(botScrollState),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     // First-class offline Neural Maia / DoppelMaia opponent card
@@ -1684,6 +1698,12 @@ private fun PlayMatchControlCard(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(16.dp))
                                 .clickable { onSelectBot(bot.id) }
+                                .onGloballyPositioned { c ->
+                                    if (isSel) {
+                                        selectedBotContentX =
+                                            c.positionInWindow().x - botRowRootX + botScrollState.value
+                                    }
+                                }
                                 .testTag("studio_bot_${bot.id}")
                         ) {
                             Row(
@@ -1751,14 +1771,22 @@ private fun PlayMatchControlCard(
                             .size(34.dp)
                             .clip(RoundedCornerShape(10.dp))
                     )
-                    Text(
-                        text = activeBot.description,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = cs.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = activeBot.name,
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = cs.onSurface,
+                            maxLines = 1
+                        )
+                        Text(
+                            text = activeBot.description,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = cs.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
 
@@ -2168,31 +2196,32 @@ private fun FullscreenStudioBoard(
                     if (assistanceConcealed) {
                         IconButton(
                             onClick = { viewModel.setAssistanceConcealed(false) },
-                            modifier = Modifier.testTag("studio_fullscreen_reveal_concealed")
+                            modifier = Modifier.size(38.dp).testTag("studio_fullscreen_reveal_concealed")
                         ) {
-                            Icon(Icons.Filled.Visibility, contentDescription = "Reveal Concealed Hints", tint = cs.primary)
+                            Icon(Icons.Filled.Visibility, contentDescription = "Reveal Concealed Hints", tint = cs.primary, modifier = Modifier.size(20.dp))
                         }
                     }
-                    IconButton(onClick = { viewModel.playRecommendedTopMove() }) {
-                        Icon(Icons.Filled.PlayArrow, contentDescription = "Play Best Move", tint = cs.primary)
+                    IconButton(onClick = { viewModel.playRecommendedTopMove() }, modifier = Modifier.size(38.dp)) {
+                        Icon(Icons.Filled.PlayArrow, contentDescription = "Play Best Move", tint = cs.primary, modifier = Modifier.size(20.dp))
                     }
-                    IconButton(onClick = { viewModel.undoStudioMove() }) {
-                        Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "Undo")
+                    IconButton(onClick = { viewModel.undoStudioMove() }, modifier = Modifier.size(38.dp)) {
+                        Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "Undo", modifier = Modifier.size(20.dp))
                     }
-                    IconButton(onClick = { viewModel.flipStudioBoard() }) {
-                        Icon(Icons.Filled.FlipCameraAndroid, contentDescription = "Flip")
+                    IconButton(onClick = { viewModel.flipStudioBoard() }, modifier = Modifier.size(38.dp)) {
+                        Icon(Icons.Filled.FlipCameraAndroid, contentDescription = "Flip", modifier = Modifier.size(20.dp))
                     }
-                    IconButton(onClick = { viewModel.toggleGhostMode() }) {
+                    IconButton(onClick = { viewModel.toggleGhostMode() }, modifier = Modifier.size(38.dp)) {
                         Icon(
                             if (settings.ghostMode) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                            contentDescription = locale.ghostMode
+                            contentDescription = locale.ghostMode,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
                     IconButton(
                         onClick = { viewModel.setFullscreen(false) },
-                        modifier = Modifier.testTag("studio_exit_fullscreen")
+                        modifier = Modifier.size(38.dp).testTag("studio_exit_fullscreen")
                     ) {
-                        Icon(Icons.Filled.FullscreenExit, contentDescription = "Exit Fullscreen")
+                        Icon(Icons.Filled.FullscreenExit, contentDescription = "Exit Fullscreen", modifier = Modifier.size(20.dp))
                     }
                 }
             }

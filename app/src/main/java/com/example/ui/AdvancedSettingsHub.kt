@@ -1,6 +1,8 @@
 package com.example.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.ui.text.style.TextOverflow
+import com.example.BuildConfig
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -8,6 +10,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -76,6 +80,7 @@ import kotlin.math.roundToInt
  * 4. Voice & TTS Studio (Voice enumeration, rate, pitch, audio focus ducking, live test)
  * 5. Engine, Board & In-App Update Controls + Reset All Defaults
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AdvancedSettingsHub(
     viewModel: AcasMainViewModel,
@@ -139,11 +144,10 @@ fun AdvancedSettingsHub(
             testTag = "adv_card_coach_backend"
         ) {
             Text("Coach Runtime Mode", style = MaterialTheme.typography.labelMedium, color = theme.textSecondary)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 listOf(
                     "hybrid_auto" to "Hybrid Auto",
@@ -165,11 +169,10 @@ fun AdvancedSettingsHub(
             )
 
             Text("Gemini Cloud Model", style = MaterialTheme.typography.labelMedium, color = theme.textSecondary)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 listOf(
                     "gemini-4-hydrogen" to "Gemini 4 Hydrogen",
@@ -621,9 +624,9 @@ fun AdvancedSettingsHub(
         }
 
         // -----------------------------------------------------------------
-        // 6. Developer Diagnostics (Compose Recomposition Overlay)
+        // 6. Developer Diagnostics (Compose Recomposition Overlay) — debug builds only
         // -----------------------------------------------------------------
-        CollapsibleHubCard(
+        if (BuildConfig.DEBUG) CollapsibleHubCard(
             title = "Developer Diagnostics",
             subtitle = if (settings.showRecompositionOverlay) "Recomposition overlay ACTIVE" else "Live Compose recomposition profiler",
             icon = Icons.Filled.BugReport,
@@ -740,7 +743,7 @@ private fun CollapsibleHubCard(
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, color = theme.textPrimary)
-                Text(subtitle, style = MaterialTheme.typography.labelSmall, color = theme.textSecondary, maxLines = 1)
+                Text(subtitle, style = MaterialTheme.typography.labelSmall, color = theme.textSecondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
             NeumorphicIconButton(
                 icon = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
