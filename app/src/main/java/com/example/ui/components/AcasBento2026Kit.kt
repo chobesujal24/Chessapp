@@ -481,7 +481,7 @@ val FloatingDockReservedHeight: Dp = 80.dp
 /**
  * Compact 4-Tab Soft Glassmorphism Floating Dock.
  * Centered translucent frosted-glass capsule with luminous top specular highlight,
- * soft frosted active pill well, and crisp custom rounded SVGs (Board • Live • AI Lab • Tools).
+ * soft frosted active pill well, and crisp custom rounded SVGs (Board • Live • Engines • Tools).
  */
 @Composable
 fun FloatingPillBottomDock(

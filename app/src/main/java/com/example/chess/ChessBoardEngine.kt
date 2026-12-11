@@ -607,6 +607,18 @@ object ChessBoardEngine {
     }
 
     fun isSquareAttacked(pos: ChessPosition, target: Square, byColor: PieceColor): Boolean {
+        if (pos.variant == ChessVariant.ATOMIC) {
+            // Ground truth: chessops Atomic.kingAttackers (the lichess rules engine).
+            // A side with no king attacks nothing, and if the attacking side's king
+            // stands next to the target, any capture there would explode their own
+            // king too — so the square is not actually attacked. This is what lets
+            // atomic kings stand adjacent to each other and to enemy pieces.
+            val attackerKing = findKing(pos, byColor) ?: return false
+            if (abs(attackerKing.file - target.file) <= 1 && abs(attackerKing.rank - target.rank) <= 1) {
+                return false
+            }
+            return countAttackers(pos, target, byColor, includeKing = false) > 0
+        }
         return countAttackers(pos, target, byColor) > 0
     }
 
@@ -617,7 +629,7 @@ object ChessBoardEngine {
     private val DIAGONAL_ATTACK_DELTAS = arrayOf(-1 to -1, -1 to 1, 1 to -1, 1 to 1)
     private val ORTHOGONAL_ATTACK_DELTAS = arrayOf(-1 to 0, 1 to 0, 0 to -1, 0 to 1)
 
-    fun countAttackers(pos: ChessPosition, target: Square, byColor: PieceColor): Int {
+    fun countAttackers(pos: ChessPosition, target: Square, byColor: PieceColor, includeKing: Boolean = true): Int {
         var count = 0
         val pawnRank = if (byColor == PieceColor.WHITE) target.rank - 1 else target.rank + 1
         if (pawnRank in 0..7) {
@@ -633,11 +645,13 @@ object ChessBoardEngine {
             val p = pos.pieceAt(target.file + df, target.rank + dr)
             if (p != null && p.color == byColor && p.type == PieceType.KNIGHT) count++
         }
-        for (df in -1..1) {
-            for (dr in -1..1) {
-                if (df == 0 && dr == 0) continue
-                val p = pos.pieceAt(target.file + df, target.rank + dr)
-                if (p != null && p.color == byColor && p.type == PieceType.KING) count++
+        if (includeKing) {
+            for (df in -1..1) {
+                for (dr in -1..1) {
+                    if (df == 0 && dr == 0) continue
+                    val p = pos.pieceAt(target.file + df, target.rank + dr)
+                    if (p != null && p.color == byColor && p.type == PieceType.KING) count++
+                }
             }
         }
         for ((df, dr) in DIAGONAL_ATTACK_DELTAS) {
@@ -978,7 +992,7 @@ object ChessBoardEngine {
             return GameStatus(GameTermination.THREEFOLD_REPETITION, null, "Draw by threefold repetition", "1/2-1/2")
         }
 
-        if ((pos.variant == ChessVariant.STANDARD || pos.variant == ChessVariant.CHESS960) && isInsufficientMaterial(pos)) {
+        if (isInsufficientMaterial(pos)) {
             return GameStatus(GameTermination.INSUFFICIENT_MATERIAL, null, "Draw by insufficient material", "1/2-1/2")
         }
 
@@ -1001,6 +1015,121 @@ object ChessBoardEngine {
     }
 
     private fun isInsufficientMaterial(pos: ChessPosition): Boolean {
+        return when (pos.variant) {
+            ChessVariant.STANDARD, ChessVariant.CHESS960 -> standardInsufficientMaterial(pos)
+            ChessVariant.THREE_CHECK -> {
+                // chessops ThreeCheck.hasInsufficientMaterial: a draw only when both
+                // sides hold nothing but their king (checks can never reach three).
+                (0 until 64).all { idx -> pos.board[idx]?.type == null || pos.board[idx]!!.type == PieceType.KING }
+            }
+            ChessVariant.ANTICHESS ->
+                antichessInsufficient(pos, PieceColor.WHITE) && antichessInsufficient(pos, PieceColor.BLACK)
+            ChessVariant.ATOMIC ->
+                atomicInsufficient(pos, PieceColor.WHITE) && atomicInsufficient(pos, PieceColor.BLACK)
+            ChessVariant.CRAZYHOUSE -> crazyhouseInsufficient(pos)
+            // KOTH and Racing Kings never adjudicate insufficient material (chessops).
+            // Horde's dead-position table is not ported; 50-move/threefold still draw it.
+            else -> false
+        }
+    }
+
+    private fun squaresOf(pos: ChessPosition, color: PieceColor): List<Square> {
+        val out = mutableListOf<Square>()
+        for (idx in 0 until 64) {
+            val p = pos.board[idx] ?: continue
+            if (p.color == color) out.add(Square.fromIndex(idx))
+        }
+        return out
+    }
+
+    private fun isLight(sq: Square): Boolean = (sq.file + sq.rank) % 2 == 1
+
+    /** chessops Antichess.hasInsufficientMaterial — verbatim semantics. */
+    private fun antichessInsufficient(pos: ChessPosition, color: PieceColor): Boolean {
+        val our = squaresOf(pos, color)
+        if (our.isEmpty()) return false
+        if (squaresOf(pos, color.opposite()).isEmpty()) return true
+        val bishops = mutableListOf<Square>()
+        val knights = mutableListOf<Square>()
+        var onlyBishopsOrKnights = true
+        for (idx in 0 until 64) {
+            val p = pos.board[idx] ?: continue
+            when (p.type) {
+                PieceType.BISHOP -> bishops.add(Square.fromIndex(idx))
+                PieceType.KNIGHT -> knights.add(Square.fromIndex(idx))
+                else -> onlyBishopsOrKnights = false
+            }
+        }
+        if (onlyBishopsOrKnights && bishops.size == pos.board.count { it != null }) {
+            val weSomeOnLight = our.any { isLight(it) }
+            val weSomeOnDark = our.any { !isLight(it) }
+            val their = squaresOf(pos, color.opposite())
+            val theyAllOnDark = their.none { isLight(it) }
+            val theyAllOnLight = their.none { !isLight(it) }
+            return (weSomeOnLight && theyAllOnDark) || (weSomeOnDark && theyAllOnLight)
+        }
+        if (onlyBishopsOrKnights && bishops.isEmpty() && knights.size == 2) {
+            val whiteSq = squaresOf(pos, PieceColor.WHITE).first()
+            val blackSq = squaresOf(pos, PieceColor.BLACK).first()
+            val whiteOnLight = isLight(whiteSq)
+            val blackOnDark = !isLight(blackSq)
+            return (whiteOnLight != blackOnDark) != (pos.sideToMove == color)
+        }
+        return false
+    }
+
+    /** chessops Atomic.hasInsufficientMaterial — verbatim semantics. */
+    private fun atomicInsufficient(pos: ChessPosition, color: PieceColor): Boolean {
+        if (findKing(pos, color.opposite()) == null) return false
+        val ourNonKings = squaresOf(pos, color).count { pos.pieceAt(it)?.type != PieceType.KING }
+        if (ourNonKings == 0) return true
+        val theirNonKings = squaresOf(pos, color.opposite()).count { pos.pieceAt(it)?.type != PieceType.KING }
+        if (theirNonKings > 0) {
+            // Unless there are only bishops that cannot explode each other.
+            val allBishopsOrKings = (0 until 64).all { idx ->
+                val p = pos.board[idx] ?: return@all true
+                p.type == PieceType.BISHOP || p.type == PieceType.KING
+            }
+            if (allBishopsOrKings) {
+                val whiteBishops = squaresOf(pos, PieceColor.WHITE).filter { pos.pieceAt(it)?.type == PieceType.BISHOP }
+                val blackBishops = squaresOf(pos, PieceColor.BLACK).filter { pos.pieceAt(it)?.type == PieceType.BISHOP }
+                if (whiteBishops.none { isLight(it) }) return blackBishops.none { !isLight(it) }
+                if (whiteBishops.none { !isLight(it) }) return blackBishops.none { isLight(it) }
+            }
+            return false
+        }
+        // Enemy is a bare king: queen or pawn can mate; single minor/rook cannot;
+        // only knights needs more than two.
+        val anyQueenOrPawn = (0 until 64).any { idx ->
+            pos.board[idx]?.type == PieceType.QUEEN || pos.board[idx]?.type == PieceType.PAWN
+        }
+        if (anyQueenOrPawn) return false
+        val singleMinorOrRook = (0 until 64).count { idx ->
+            pos.board[idx]?.type in listOf(PieceType.KNIGHT, PieceType.BISHOP, PieceType.ROOK)
+        } == 1
+        if (singleMinorOrRook) return true
+        val onlyKnightsAndKings = (0 until 64).all { idx ->
+            val p = pos.board[idx] ?: return@all true
+            p.type == PieceType.KNIGHT || p.type == PieceType.KING
+        }
+        if (onlyKnightsAndKings) {
+            return (0 until 64).count { pos.board[it]?.type == PieceType.KNIGHT } <= 2
+        }
+        return false
+    }
+
+    /** chessops Crazyhouse.hasInsufficientMaterial — verbatim semantics. */
+    private fun crazyhouseInsufficient(pos: ChessPosition): Boolean {
+        val pocket = pos.whitePocket + pos.blackPocket
+        val promotedOnBoard = (0 until 64).any { pos.board[it]?.promoted == true }
+        val rookOrQueenOnBoard = (0 until 64).any { pos.board[it]?.type in listOf(PieceType.ROOK, PieceType.QUEEN) }
+        val pawnOnBoard = (0 until 64).any { pos.board[it]?.type == PieceType.PAWN }
+        return pos.board.count { it != null } + pocket.size <= 3 &&
+            !pawnOnBoard && !promotedOnBoard && !rookOrQueenOnBoard &&
+            PieceType.PAWN !in pocket && PieceType.ROOK !in pocket && PieceType.QUEEN !in pocket
+    }
+
+    private fun standardInsufficientMaterial(pos: ChessPosition): Boolean {
         val nonKings = mutableListOf<Pair<Square, Piece>>()
         for (idx in 0 until 64) {
             val p = pos.board[idx] ?: continue
