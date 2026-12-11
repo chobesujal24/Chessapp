@@ -1,0 +1,13 @@
+{
+  "name": "chessapp-readme-art",
+  "private": true,
+  "description": "Builds the README hero and board-eval SVGs from canonical Cburnett pieces, Poppins outlines, and the starfield GIF.",
+  "scripts": {
+    "build": "node build.cjs",
+    "render": "node render.cjs"
+  },
+  "dependencies": {
+    "@resvg/resvg-js": "^2.6.2",
+    "opentype.js": "^1.3.4"
+  }
+}

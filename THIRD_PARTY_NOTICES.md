@@ -118,3 +118,20 @@ The animated starfield embedded in the README banner is the project-supplied
 `giphy.gif` (480x480, 27 frames, PI-SLICES), used as a background layer via a
 data URI. The source watermark region is cropped out by the layout clip; the
 gif itself is unmodified and unredistributed outside the hero SVG.
+
+## Poppins ExtraBold (docs/assets/hero.svg wordmark outlines)
+
+The A.C.A.S CHESS wordmark is drawn as outlines from Poppins ExtraBold
+(Copyright 2020 The Poppins Project Authors, SIL Open Font License 1.1;
+license text in `docs/assets/build/fonts/OFL.txt`). Only the glyph outlines
+for the wordmark string are embedded; the font file itself is used by the
+asset builder and is redistributed under the OFL terms.
+
+## README asset pipeline (docs/assets/build/)
+
+`docs/assets/build/` contains the generator for `hero.svg` and
+`board-eval.svg`: `build.cjs` composes the Cburnett pieces (`pieces/`),
+Poppins outlines (`fonts/`) and the starfield gif (`starfield.gif`) into the
+final SVGs; `render.cjs` rasterizes them for visual verification. The gif is
+the project-supplied `giphy.gif` (PI-SLICES), used as an embedded background
+layer with its watermark region cropped by the layout clip.
