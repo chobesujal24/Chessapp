@@ -590,6 +590,9 @@ class ChessSoundEngine(private val context: Context? = null) {
                     feltMix = 0.52,
                     masterGain = 0.70
                 )
+                SoundPackPreset.LICHESS_SFX, SoundPackPreset.LICHESS_NES,
+                SoundPackPreset.LICHESS_PIANO, SoundPackPreset.LICHESS_FUTURISTIC ->
+                    forPack(SoundPackPreset.WOOD_CLASSIC)
                 SoundPackPreset.SILENT -> forPack(SoundPackPreset.WOOD_CLASSIC)
             }
         }

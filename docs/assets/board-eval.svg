@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 330" role="img" aria-label="Board with evaluation bar and a Fusion alpha suggestion arrow">
+  <defs>
+    <style>
+      .label { font-family: ui-sans-serif, -apple-system, 'Segoe UI', Inter, Helvetica, Arial, sans-serif; font-size: 12px; font-weight: 600; fill: #8b949e; }
+      .mono { font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace; font-size: 12px; fill: #e6edf3; }
+      .evalwhite { animation: evalShift 6s cubic-bezier(.65,0,.35,1) infinite alternate; }
+      @keyframes evalShift { from { height: 128px; y: 172px; } to { height: 176px; y: 124px; } }
+      .chip { fill: #0d1117; stroke: #30363d; }
+      .arrowGlow { stroke-dasharray: 220; stroke-dashoffset: 220; animation: drawA 5s cubic-bezier(.65,0,.35,1) infinite; }
+      .arrowLine { stroke-dasharray: 220; stroke-dashoffset: 220; animation: drawA 5s cubic-bezier(.65,0,.35,1) infinite; }
+      @keyframes drawA {
+        0% { stroke-dashoffset: 220; opacity: 0; }
+        15% { opacity: 1; }
+        55% { stroke-dashoffset: 0; opacity: 1; }
+        85% { stroke-dashoffset: 0; opacity: 1; }
+        100% { stroke-dashoffset: 0; opacity: 0; }
+      }
+      .pulseBox { animation: pb 5s ease-in-out infinite; }
+      @keyframes pb { 0%,25% { opacity: 0; } 55%,85% { opacity: .5; } 100% { opacity: 0; } }
+      @media (prefers-reduced-motion: reduce) {
+        .evalwhite { animation: none; }
+        .arrowGlow, .arrowLine { stroke-dashoffset: 0; animation: none; opacity: 1; }
+        .pulseBox { animation: none; opacity: .35; }
+      }
+    </style>
+    <marker id="bArrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#2dd4bf"/>
+    </marker>
+    <filter id="bGlow" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="4"/></filter>
+    <clipPath id="bClip"><rect x="120" y="24" width="280" height="280" rx="8"/></clipPath>
+    <clipPath id="barClip"><rect x="48" y="24" width="28" height="280" rx="8"/></clipPath>
+  </defs>
+
+  <rect width="960" height="330" rx="14" fill="#0b0e14"/>
+  <rect x="0.5" y="0.5" width="959" height="329" rx="14" fill="none" stroke="#21262d"/>
+  <text x="36" y="42" class="label" font-size="15" fill="#e6edf3">Board &amp; Eval Bar — live Fusion α suggestion</text>
+
+  <!-- eval bar -->
+  <g clip-path="url(#barClip)">
+    <rect x="48" y="24" width="28" height="280" fill="#242a33"/>
+    <rect class="evalwhite" x="48" y="172" width="28" height="128" fill="#e6edf3"/>
+  </g>
+  <rect x="48.5" y="24.5" width="27" height="279" rx="8" fill="none" stroke="#30363d"/>
+  <text x="62" y="18" class="mono" text-anchor="middle" font-size="11" fill="#8b949e">+0.42</text>
+
+  <!-- board -->
+  <g clip-path="url(#bClip)">
+    <g fill="#161b22">
+      <rect x="120" y="24" width="35" height="35"/><rect x="190" y="24" width="35" height="35"/><rect x="260" y="24" width="35" height="35"/><rect x="330" y="24" width="35" height="35"/>
+      <rect x="155" y="59" width="35" height="35"/><rect x="225" y="59" width="35" height="35"/><rect x="295" y="59" width="35" height="35"/><rect x="365" y="59" width="35" height="35"/>
+      <rect x="120" y="94" width="35" height="35"/><rect x="190" y="94" width="35" height="35"/><rect x="260" y="94" width="35" height="35"/><rect x="330" y="94" width="35" height="35"/>
+      <rect x="155" y="129" width="35" height="35"/><rect x="225" y="129" width="35" height="35"/><rect x="295" y="129" width="35" height="35"/><rect x="365" y="129" width="35" height="35"/>
+      <rect x="120" y="164" width="35" height="35"/><rect x="190" y="164" width="35" height="35"/><rect x="260" y="164" width="35" height="35"/><rect x="330" y="164" width="35" height="35"/>
+      <rect x="155" y="199" width="35" height="35"/><rect x="225" y="199" width="35" height="35"/><rect x="295" y="199" width="35" height="35"/><rect x="365" y="199" width="35" height="35"/>
+      <rect x="120" y="234" width="35" height="35"/><rect x="190" y="234" width="35" height="35"/><rect x="260" y="234" width="35" height="35"/><rect x="330" y="234" width="35" height="35"/>
+      <rect x="155" y="269" width="35" height="35"/><rect x="225" y="269" width="35" height="35"/><rect x="295" y="269" width="35" height="35"/><rect x="365" y="269" width="35" height="35"/>
+    </g>
+    <g fill="#1c2330">
+      <rect x="155" y="24" width="35" height="35"/><rect x="225" y="24" width="35" height="35"/><rect x="295" y="24" width="35" height="35"/><rect x="365" y="24" width="35" height="35"/>
+      <rect x="120" y="59" width="35" height="35"/><rect x="190" y="59" width="35" height="35"/><rect x="260" y="59" width="35" height="35"/><rect x="330" y="59" width="35" height="35"/>
+      <rect x="155" y="94" width="35" height="35"/><rect x="225" y="94" width="35" height="35"/><rect x="295" y="94" width="35" height="35"/><rect x="365" y="94" width="35" height="35"/>
+      <rect x="120" y="129" width="35" height="35"/><rect x="190" y="129" width="35" height="35"/><rect x="260" y="129" width="35" height="35"/><rect x="330" y="129" width="35" height="35"/>
+      <rect x="155" y="164" width="35" height="35"/><rect x="225" y="164" width="35" height="35"/><rect x="295" y="164" width="35" height="35"/><rect x="365" y="164" width="35" height="35"/>
+      <rect x="120" y="199" width="35" height="35"/><rect x="190" y="199" width="35" height="35"/><rect x="260" y="199" width="35" height="35"/><rect x="330" y="199" width="35" height="35"/>
+      <rect x="155" y="234" width="35" height="35"/><rect x="225" y="234" width="35" height="35"/><rect x="295" y="234" width="35" height="35"/><rect x="365" y="234" width="35" height="35"/>
+      <rect x="120" y="269" width="35" height="35"/><rect x="190" y="269" width="35" height="35"/><rect x="260" y="269" width="35" height="35"/><rect x="330" y="269" width="35" height="35"/>
+    </g>
+
+    <!-- suggestion target square d4 pulse -->
+    <rect class="pulseBox" x="225" y="129" width="35" height="35" fill="#2dd4bf"/>
+
+    <!-- sparse flat pieces -->
+    <g fill="#e6edf3">
+      <!-- white king g1 -->
+      <path d="M354 288 h13 v-5 h5 v5 h5 v7 h-5 v5 h-5 v-5 h-13 v-5 h5 v-7 z" transform="translate(0,14)"/>
+      <!-- white queen d1 -->
+      <path d="M228 296 l4 -12 4 12 z" />
+      <circle cx="242" cy="284" r="5.5"/>
+    </g>
+    <g fill="#8b949e">
+      <!-- black king g8 -->
+      <path d="M354 36 h13 v-5 h5 v5 h5 v7 h-5 v5 h-5 v-5 h-13 v-5 h5 v-7 z" transform="translate(0,10)"/>
+      <!-- black pawn d7 -->
+      <circle cx="242" cy="82" r="5.5"/>
+      <path d="M234 104 q8 -11 16 0 z"/>
+    </g>
+
+    <!-- animated suggestion arrow: queen d1 → d4 -->
+    <path class="arrowGlow" d="M242 278 L242 152" stroke="#2dd4bf" stroke-width="8" stroke-linecap="round" opacity=".25" filter="url(#bGlow)"/>
+    <path class="arrowLine" d="M242 278 L242 152" stroke="#2dd4bf" stroke-width="2.5" stroke-linecap="round" marker-end="url(#bArrow)"/>
+  </g>
+  <rect x="120.5" y="24.5" width="279" height="279" rx="8" fill="none" stroke="#30363d"/>
+
+  <!-- readout -->
+  <rect class="chip" x="470" y="96" rx="10" width="330" height="52"/>
+  <text x="492" y="118" class="label" fill="#7ee7c7">FUSION α</text>
+  <text x="492" y="137" class="mono">Qd1–d4! · +0.42 · depth 18 · Nf3 line</text>
+
+  <rect class="chip" x="470" y="164" rx="10" width="330" height="52"/>
+  <text x="492" y="186" class="label" fill="#a5b4fc">MAIA PRIOR</text>
+  <text x="492" y="205" class="mono">human-like 1650 · 34% play rate</text>
+
+  <rect class="chip" x="470" y="232" rx="10" width="330" height="52"/>
+  <text x="492" y="254" class="label" fill="#f0abfc">COACH</text>
+  <text x="492" y="273" class="mono">"Claim the center while his king is loose"</text>
+</svg>

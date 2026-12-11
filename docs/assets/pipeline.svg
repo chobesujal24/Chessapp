@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 300" role="img" aria-label="Live engine and Fusion alpha pipeline: live board to bridge to Stockfish and Neural Maia to Fusion blender to hints and coach">
+  <defs>
+    <marker id="pArrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#3d444d"/>
+    </marker>
+    <style>
+      .node { fill: #0d1117; stroke: #30363d; }
+      .title { font-family: ui-sans-serif, -apple-system, 'Segoe UI', Inter, Helvetica, Arial, sans-serif; font-size: 15px; font-weight: 700; fill: #e6edf3; }
+      .sub { font-family: ui-sans-serif, -apple-system, 'Segoe UI', Inter, Helvetica, Arial, sans-serif; font-size: 11px; font-weight: 500; fill: #8b949e; }
+      .wire { stroke: #3d444d; stroke-width: 1.5; fill: none; marker-end: url(#pArrow); }
+      .pulse { stroke: #2dd4bf; stroke-width: 2; fill: none; stroke-dasharray: 4 26; stroke-linecap: round; animation: travel 2.8s linear infinite; }
+      .pulse.b { animation-delay: .9s; }
+      .pulse.c { animation-delay: 1.8s; }
+      @keyframes travel { to { stroke-dashoffset: -60; } }
+      .ring { animation: ring 2.8s ease-in-out infinite; }
+      @keyframes ring { 0%,100% { opacity: .25; } 50% { opacity: .8; } }
+      @media (prefers-reduced-motion: reduce) { .pulse, .ring { animation: none; } .pulse { stroke-dasharray: none; opacity: .5; } }
+    </style>
+  </defs>
+
+  <rect width="1200" height="300" rx="14" fill="#0b0e14"/>
+  <rect x="0.5" y="0.5" width="1199" height="299" rx="14" fill="none" stroke="#21262d"/>
+  <text x="36" y="42" class="title" font-size="17">Live Engine &amp; Fusion α Pipeline</text>
+  <text x="36" y="62" class="sub">Every suggestion keeps the Maia policy mandatory — never raw Stockfish alone</text>
+
+  <!-- node 1: Live board -->
+  <rect class="node" x="36" y="110" rx="10" width="176" height="88"/>
+  <text x="124" y="146" class="title" text-anchor="middle">Live Board</text>
+  <text x="124" y="168" class="sub" text-anchor="middle">chess.com · lichess</text>
+  <text x="124" y="186" class="sub" text-anchor="middle">SPA-safe observer</text>
+
+  <!-- node 2: Bridge -->
+  <rect class="node" x="268" y="110" rx="10" width="176" height="88"/>
+  <text x="356" y="146" class="title" text-anchor="middle">Bridge &amp; State</text>
+  <text x="356" y="168" class="sub" text-anchor="middle">FEN sync · reveal delay</text>
+  <text x="356" y="186" class="sub" text-anchor="middle">pause &amp; conceal guards</text>
+
+  <!-- node 3a: Stockfish -->
+  <rect class="node" x="500" y="72" rx="10" width="184" height="76"/>
+  <text x="592" y="104" class="title" text-anchor="middle" fill="#a5b4fc">Stockfish 19</text>
+  <text x="592" y="126" class="sub" text-anchor="middle">native alpha-beta · NNUE</text>
+  <text x="592" y="142" class="sub" text-anchor="middle">tactical safety</text>
+
+  <!-- node 3b: Maia -->
+  <rect class="node" x="500" y="162" rx="10" width="184" height="76"/>
+  <text x="592" y="194" class="title" text-anchor="middle" fill="#7ee7c7">Neural Maia</text>
+  <text x="592" y="216" class="sub" text-anchor="middle">WASM policy · Elo-matched</text>
+  <text x="592" y="232" class="sub" text-anchor="middle">human-like priors</text>
+
+  <!-- node 4: Fusion -->
+  <rect class="node" x="740" y="110" rx="10" width="184" height="88"/>
+  <rect class="ring" x="736" y="106" rx="12" width="192" height="96" fill="none" stroke="#2dd4bf" stroke-width="1.5"/>
+  <text x="832" y="146" class="title" text-anchor="middle">Fusion α</text>
+  <text x="832" y="168" class="sub" text-anchor="middle">blender · top-p sampling</text>
+  <text x="832" y="186" class="sub" text-anchor="middle">11 personalities</text>
+
+  <!-- node 5: Output -->
+  <rect class="node" x="980" y="110" rx="10" width="184" height="88"/>
+  <text x="1072" y="146" class="title" text-anchor="middle">Hints &amp; Coach</text>
+  <text x="1072" y="168" class="sub" text-anchor="middle">arrows · banter · review</text>
+  <text x="1072" y="186" class="sub" text-anchor="middle">LFM3 commentary</text>
+
+  <!-- wires -->
+  <g>
+    <path class="wire" d="M212 154 L262 154"/>
+    <path class="pulse" d="M212 154 L262 154"/>
+
+    <path class="wire" d="M444 154 C 472 154, 472 110, 494 110"/>
+    <path class="pulse b" d="M444 154 C 472 154, 472 110, 494 110"/>
+    <path class="wire" d="M444 154 C 472 154, 472 200, 494 200"/>
+    <path class="pulse c" d="M444 154 C 472 154, 472 200, 494 200"/>
+
+    <path class="wire" d="M684 110 C 712 110, 712 154, 734 154"/>
+    <path class="pulse c" d="M684 110 C 712 110, 712 154, 734 154"/>
+    <path class="wire" d="M684 200 C 712 200, 712 154, 734 154"/>
+    <path class="pulse b" d="M684 200 C 712 200, 712 154, 734 154"/>
+
+    <path class="wire" d="M924 154 L974 154"/>
+    <path class="pulse" d="M924 154 L974 154"/>
+  </g>
+</svg>

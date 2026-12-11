@@ -9,10 +9,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -33,12 +34,14 @@ import androidx.compose.material.icons.filled.Backspace
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.FlipCameraAndroid
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Undo
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -46,12 +49,15 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -61,6 +67,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -81,6 +89,7 @@ import com.example.chess.Square
 import com.example.ui.ChessPieceRenderer.drawChessComPiece
 import com.example.ui.theme.AcasBoardThemes
 import com.example.ui.theme.PieceVisualStyle
+import kotlinx.coroutines.delay
 
 private val EDITOR_PIECE_ORDER = listOf(
     PieceType.KING,
@@ -91,10 +100,24 @@ private val EDITOR_PIECE_ORDER = listOf(
     PieceType.PAWN
 )
 
+/** One reversible editor state for the undo stack. */
+private data class EditorSnapshot(
+    val board: Array<Piece?>,
+    val side: PieceColor,
+    val castling: String,
+    val epFile: Int?,
+    val half: Int,
+    val full: Int
+)
+
 /**
  * Full-screen Material 3 Visual Board Editor for building custom Standard positions
  * with live Stockfish 19 legality diagnostics and one-tap Analyze or Play From Here actions.
+ *
+ * Craft contract: ≥48dp touch targets, undo history, paste-FEN import, halfmove /
+ * fullmove counters, and no nested horizontal scroll traps on compact screens.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun BoardEditorDialog(
     initialPosition: ChessPosition,
@@ -119,10 +142,51 @@ fun BoardEditorDialog(
     var sideToMove by remember { mutableStateOf(initialPosition.sideToMove) }
     var castlingRaw by remember { mutableStateOf(initialPosition.castlingRights) }
     var enPassantFile by remember { mutableStateOf(initialPosition.enPassantSquare?.file) }
+    var halfMoveClock by remember { mutableIntStateOf(initialPosition.halfMoveClock) }
+    var fullMoveNumber by remember { mutableIntStateOf(initialPosition.fullMoveNumber) }
     var flipped by remember { mutableStateOf(false) }
     // null brush means Erase square
     var selectedBrush by remember { mutableStateOf<Piece?>(Piece(PieceColor.WHITE, PieceType.QUEEN)) }
     var copiedNotice by remember { mutableStateOf(false) }
+    var showLoadDialog by remember { mutableStateOf(false) }
+    var fenInput by remember { mutableStateOf("") }
+    var fenError by remember { mutableStateOf<String?>(null) }
+    val undoStack = remember { mutableStateListOf<EditorSnapshot>() }
+
+    fun snapshot(): EditorSnapshot = EditorSnapshot(
+        board = boardArray.copyOf(),
+        side = sideToMove,
+        castling = castlingRaw,
+        epFile = enPassantFile,
+        half = halfMoveClock,
+        full = fullMoveNumber
+    )
+
+    fun pushUndo() {
+        undoStack.add(snapshot())
+        if (undoStack.size > 60) undoStack.removeAt(0)
+    }
+
+    fun undo() {
+        if (undoStack.isEmpty()) return
+        val s = undoStack.removeAt(undoStack.lastIndex)
+        boardArray = s.board
+        sideToMove = s.side
+        castlingRaw = s.castling
+        enPassantFile = s.epFile
+        halfMoveClock = s.half
+        fullMoveNumber = s.full
+        boardVersion++
+        copiedNotice = false
+    }
+
+    // "Copied" confirmation reverts on its own so the button label never sticks.
+    LaunchedEffect(copiedNotice) {
+        if (copiedNotice) {
+            delay(1600)
+            copiedNotice = false
+        }
+    }
 
     val safeCastling = remember(boardVersion, castlingRaw) {
         FenValidation.sanitizeCastlingRights(boardArray, castlingRaw)
@@ -132,14 +196,14 @@ fun BoardEditorDialog(
         val rank = if (sideToMove == PieceColor.WHITE) 5 else 2 // rank 6 or rank 3 (0-indexed)
         Square(f, rank)
     }
-    val currentPos = remember(boardVersion, sideToMove, safeCastling, epSquare) {
+    val currentPos = remember(boardVersion, sideToMove, safeCastling, epSquare, halfMoveClock, fullMoveNumber) {
         ChessPosition(
             board = boardArray.copyOf(),
             sideToMove = sideToMove,
             castlingRights = safeCastling,
             enPassantSquare = epSquare,
-            halfMoveClock = 0,
-            fullMoveNumber = 1,
+            halfMoveClock = halfMoveClock,
+            fullMoveNumber = fullMoveNumber,
             variant = ChessVariant.STANDARD
         )
     }
@@ -162,7 +226,29 @@ fun BoardEditorDialog(
 
     fun toggleCastlingFlag(flag: Char) {
         val current = safeCastling.replace("-", "")
+        pushUndo()
         castlingRaw = if (flag in current) current.replace(flag.toString(), "") else current + flag
+    }
+
+    fun applyFenFromInput() {
+        val text = fenInput.trim()
+        val err = validateEditorFen(text)
+        if (err != null) {
+            fenError = err
+            return
+        }
+        val pos = ChessBoardEngine.fromFen(text, ChessVariant.STANDARD)
+        pushUndo()
+        boardArray = pos.board.copyOf()
+        sideToMove = pos.sideToMove
+        castlingRaw = pos.castlingRights
+        enPassantFile = pos.enPassantSquare?.file
+        halfMoveClock = pos.halfMoveClock
+        fullMoveNumber = pos.fullMoveNumber
+        boardVersion++
+        copiedNotice = false
+        fenError = null
+        showLoadDialog = false
     }
 
     Dialog(
@@ -184,28 +270,45 @@ fun BoardEditorDialog(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .padding(horizontal = 6.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     IconButton(onClick = onDismiss, modifier = Modifier.testTag("board_editor_close")) {
                         Icon(Icons.Filled.Close, contentDescription = "Close Board Editor")
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Visual Board Editor (Standard)",
+                            text = "Board Editor",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Standard rules; using this position switches the board to Standard.",
+                            text = "Standard rules · edits switch the board to Standard",
                             style = MaterialTheme.typography.labelSmall,
                             color = cs.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    IconButton(onClick = { flipped = !flipped }) {
+                    IconButton(
+                        onClick = { undo() },
+                        enabled = undoStack.isNotEmpty(),
+                        modifier = Modifier.testTag("board_editor_undo")
+                    ) {
+                        Icon(
+                            Icons.Filled.Undo,
+                            contentDescription = "Undo",
+                            tint = if (undoStack.isNotEmpty()) cs.onSurface else cs.onSurface.copy(alpha = 0.35f)
+                        )
+                    }
+                    IconButton(
+                        onClick = { fenInput = currentFen; fenError = null; showLoadDialog = true },
+                        modifier = Modifier.testTag("board_editor_load_fen")
+                    ) {
+                        Icon(Icons.Filled.ContentPaste, contentDescription = "Load FEN")
+                    }
+                    IconButton(onClick = { flipped = !flipped }, modifier = Modifier.testTag("board_editor_flip")) {
                         Icon(Icons.Filled.FlipCameraAndroid, contentDescription = "Flip Board")
                     }
                 }
@@ -226,7 +329,7 @@ fun BoardEditorDialog(
                         onSelect = { selectedBrush = it }
                     )
 
-                    // Interactive 8x8 Board Canvas
+                    // Interactive 8x8 Board Canvas with coordinates
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -261,13 +364,22 @@ fun BoardEditorDialog(
                                         }
                                         next[idx] = brush
                                     }
-                                    boardArray = next
-                                    boardVersion++
-                                    copiedNotice = false
+                                    if (!next.contentEquals(boardArray)) {
+                                        pushUndo()
+                                        boardArray = next
+                                        boardVersion++
+                                        copiedNotice = false
+                                    }
                                 }
                             }
                             .testTag("board_editor_canvas")
                     ) {
+                        val coordPaint = remember {
+                            android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                                isAntiAlias = true
+                                typeface = android.graphics.Typeface.DEFAULT_BOLD
+                            }
+                        }
                         Canvas(modifier = Modifier.fillMaxSize()) {
                             val sqSize = size.width / 8f
                             for (row in 0..7) {
@@ -291,6 +403,35 @@ fun BoardEditorDialog(
                                     }
                                 }
                             }
+                            // File letters along the bottom, rank numbers along the left,
+                            // painted on each square's own colour pair (crisp on both tones).
+                            coordPaint.textSize = sqSize * 0.17f
+                            for (col in 0..7) {
+                                val file = if (flipped) 7 - col else col
+                                val rankBottom = if (flipped) 7 else 0
+                                val isLightBottom = (file + rankBottom) % 2 == 1
+                                coordPaint.color =
+                                    (if (isLightBottom) boardColors.darkSquare else boardColors.lightSquare).toArgb()
+                                drawContext.canvas.nativeCanvas.drawText(
+                                    "${'a' + file}",
+                                    col * sqSize + sqSize * 0.80f,
+                                    7 * sqSize + sqSize * 0.92f,
+                                    coordPaint
+                                )
+                            }
+                            for (row in 0..7) {
+                                val rank = if (flipped) row else 7 - row
+                                val fileLeft = if (flipped) 7 else 0
+                                val isLightLeft = (fileLeft + rank) % 2 == 1
+                                coordPaint.color =
+                                    (if (isLightLeft) boardColors.darkSquare else boardColors.lightSquare).toArgb()
+                                drawContext.canvas.nativeCanvas.drawText(
+                                    "${rank + 1}",
+                                    sqSize * 0.05f,
+                                    row * sqSize + sqSize * 0.22f,
+                                    coordPaint
+                                )
+                            }
                         }
                     }
 
@@ -310,11 +451,14 @@ fun BoardEditorDialog(
                     ) {
                         OutlinedButton(
                             onClick = {
+                                pushUndo()
                                 val start = ChessBoardEngine.initialPosition(ChessVariant.STANDARD)
                                 boardArray = start.board.copyOf()
                                 sideToMove = PieceColor.WHITE
                                 castlingRaw = "KQkq"
                                 enPassantFile = null
+                                halfMoveClock = 0
+                                fullMoveNumber = 1
                                 boardVersion++
                                 copiedNotice = false
                             },
@@ -327,12 +471,15 @@ fun BoardEditorDialog(
                         }
                         OutlinedButton(
                             onClick = {
+                                pushUndo()
                                 val empty = arrayOfNulls<Piece>(64)
                                 empty[4] = Piece(PieceColor.WHITE, PieceType.KING)
                                 empty[60] = Piece(PieceColor.BLACK, PieceType.KING)
                                 boardArray = empty
                                 castlingRaw = ""
                                 enPassantFile = null
+                                halfMoveClock = 0
+                                fullMoveNumber = 1
                                 boardVersion++
                                 copiedNotice = false
                             },
@@ -349,7 +496,7 @@ fun BoardEditorDialog(
                                 copiedNotice = true
                             },
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f).testTag("board_editor_copy_fen")
                         ) {
                             Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
@@ -357,83 +504,157 @@ fun BoardEditorDialog(
                         }
                     }
 
-                    // Side to Move
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    // Position setup card: turn, castling, en passant, move counters.
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = cs.surfaceContainerLow,
+                        border = BorderStroke(1.dp, cs.outlineVariant),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Turn:", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
-                        FilterChip(
-                            selected = sideToMove == PieceColor.WHITE,
-                            onClick = { sideToMove = PieceColor.WHITE; enPassantFile = null },
-                            label = { Text("White to move") },
-                            modifier = Modifier.testTag("board_editor_turn_white")
-                        )
-                        FilterChip(
-                            selected = sideToMove == PieceColor.BLACK,
-                            onClick = { sideToMove = PieceColor.BLACK; enPassantFile = null },
-                            label = { Text("Black to move") },
-                            modifier = Modifier.testTag("board_editor_turn_black")
-                        )
-                    }
-
-                    // Castling Rights
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text("Castling:", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
-                        FilterChip(
-                            selected = 'K' in safeCastling,
-                            enabled = canCastleWK,
-                            onClick = { toggleCastlingFlag('K') },
-                            label = { Text("W O-O") }
-                        )
-                        FilterChip(
-                            selected = 'Q' in safeCastling,
-                            enabled = canCastleWQ,
-                            onClick = { toggleCastlingFlag('Q') },
-                            label = { Text("W O-O-O") }
-                        )
-                        FilterChip(
-                            selected = 'k' in safeCastling,
-                            enabled = canCastleBK,
-                            onClick = { toggleCastlingFlag('k') },
-                            label = { Text("B O-O") }
-                        )
-                        FilterChip(
-                            selected = 'q' in safeCastling,
-                            enabled = canCastleBQ,
-                            onClick = { toggleCastlingFlag('q') },
-                            label = { Text("B O-O-O") }
-                        )
-                    }
-
-                    // En Passant target file
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        val epRankLabel = if (sideToMove == PieceColor.WHITE) "6" else "3"
-                        Text("En passant:", style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
-                        FilterChip(
-                            selected = enPassantFile == null,
-                            onClick = { enPassantFile = null },
-                            label = { Text("None") }
-                        )
-                        for (f in 0..7) {
-                            FilterChip(
-                                selected = enPassantFile == f,
-                                onClick = { enPassantFile = if (enPassantFile == f) null else f },
-                                label = { Text("${'a' + f}$epRankLabel") }
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Position setup",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = cs.onSurface
                             )
+
+                            // Side to Move
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    "Turn",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = cs.onSurfaceVariant,
+                                    modifier = Modifier.width(56.dp)
+                                )
+                                FilterChip(
+                                    selected = sideToMove == PieceColor.WHITE,
+                                    onClick = { pushUndo(); sideToMove = PieceColor.WHITE; enPassantFile = null },
+                                    label = { Text("White to move") },
+                                    modifier = Modifier.testTag("board_editor_turn_white")
+                                )
+                                FilterChip(
+                                    selected = sideToMove == PieceColor.BLACK,
+                                    onClick = { pushUndo(); sideToMove = PieceColor.BLACK; enPassantFile = null },
+                                    label = { Text("Black to move") },
+                                    modifier = Modifier.testTag("board_editor_turn_black")
+                                )
+                            }
+
+                            // Castling Rights
+                            Row(
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    "Castling",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = cs.onSurfaceVariant,
+                                    modifier = Modifier.width(56.dp)
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    FilterChip(
+                                        selected = 'K' in safeCastling,
+                                        enabled = canCastleWK,
+                                        onClick = { toggleCastlingFlag('K') },
+                                        label = { Text("White O-O") },
+                                        modifier = Modifier.testTag("board_editor_castle_wk")
+                                    )
+                                    FilterChip(
+                                        selected = 'Q' in safeCastling,
+                                        enabled = canCastleWQ,
+                                        onClick = { toggleCastlingFlag('Q') },
+                                        label = { Text("White O-O-O") },
+                                        modifier = Modifier.testTag("board_editor_castle_wq")
+                                    )
+                                    FilterChip(
+                                        selected = 'k' in safeCastling,
+                                        enabled = canCastleBK,
+                                        onClick = { toggleCastlingFlag('k') },
+                                        label = { Text("Black O-O") },
+                                        modifier = Modifier.testTag("board_editor_castle_bk")
+                                    )
+                                    FilterChip(
+                                        selected = 'q' in safeCastling,
+                                        enabled = canCastleBQ,
+                                        onClick = { toggleCastlingFlag('q') },
+                                        label = { Text("Black O-O-O") },
+                                        modifier = Modifier.testTag("board_editor_castle_bq")
+                                    )
+                                }
+                            }
+
+                            // En Passant target file — wraps instead of a nested scroll row.
+                            Row(
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                val epRankLabel = if (sideToMove == PieceColor.WHITE) "6" else "3"
+                                Text(
+                                    "En passant",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = cs.onSurfaceVariant,
+                                    modifier = Modifier.width(56.dp)
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    FilterChip(
+                                        selected = enPassantFile == null,
+                                        onClick = { pushUndo(); enPassantFile = null },
+                                        label = { Text("None") },
+                                        modifier = Modifier.testTag("board_editor_ep_none")
+                                    )
+                                    for (f in 0..7) {
+                                        FilterChip(
+                                            selected = enPassantFile == f,
+                                            onClick = {
+                                                pushUndo()
+                                                enPassantFile = if (enPassantFile == f) null else f
+                                            },
+                                            label = { Text("${'a' + f}$epRankLabel") },
+                                            modifier = Modifier.testTag("board_editor_ep_${'a' + f}")
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Move counters — real values flow into the FEN and 50-move rule.
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    "Counters",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = cs.onSurfaceVariant,
+                                    modifier = Modifier.width(56.dp)
+                                )
+                                EditorStepperRow(
+                                    label = "Halfmove",
+                                    value = halfMoveClock,
+                                    range = 0..999,
+                                    testTagPrefix = "board_editor_halfmove",
+                                    onChange = { pushUndo(); halfMoveClock = it }
+                                )
+                                EditorStepperRow(
+                                    label = "Fullmove",
+                                    value = fullMoveNumber,
+                                    range = 1..999,
+                                    testTagPrefix = "board_editor_fullmove",
+                                    onChange = { pushUndo(); fullMoveNumber = it }
+                                )
+                            }
                         }
                     }
 
@@ -467,6 +688,7 @@ fun BoardEditorDialog(
                             if (canFixByFlippingTurn) {
                                 TextButton(
                                     onClick = {
+                                        pushUndo()
                                         sideToMove = sideToMove.opposite()
                                         enPassantFile = null
                                     },
@@ -538,6 +760,60 @@ fun BoardEditorDialog(
             }
         }
     }
+
+    if (showLoadDialog) {
+        Dialog(onDismissRequest = { showLoadDialog = false }) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = cs.surfaceContainerHigh,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .testTag("board_editor_load_dialog")
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        "Load FEN",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = cs.onSurface
+                    )
+                    Text(
+                        "Paste a FEN string to load it into the editor. Board, turn, castling rights, en passant and counters are imported.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = fenInput,
+                        onValueChange = { fenInput = it; fenError = null },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("board_editor_load_fen_input"),
+                        placeholder = { Text("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1") },
+                        isError = fenError != null,
+                        supportingText = fenError?.let { { Text(it) } },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace)
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
+                    ) {
+                        TextButton(onClick = { showLoadDialog = false }) { Text("Cancel") }
+                        Button(
+                            onClick = { applyFenFromInput() },
+                            modifier = Modifier.testTag("board_editor_load_fen_apply")
+                        ) {
+                            Text("Load")
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -566,9 +842,10 @@ private fun EditorPiecePaletteRow(
                 ),
                 modifier = Modifier
                     .weight(1f)
-                    .height(44.dp)
+                    .height(48.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .clickable { onSelect(piece) }
+                    .testTag("board_editor_palette_${color.name.lowercase()}_${type.name.lowercase()}")
             ) {
                 Canvas(modifier = Modifier.fillMaxSize().padding(3.dp)) {
                     val side = minOf(size.width, size.height)
@@ -591,8 +868,7 @@ private fun EditorPiecePaletteRow(
                     color = if (selected) cs.error else cs.outlineVariant
                 ),
                 modifier = Modifier
-                    .width(46.dp)
-                    .height(44.dp)
+                    .size(48.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .clickable { onSelect(null) }
                     .testTag("board_editor_eraser")
@@ -608,4 +884,80 @@ private fun EditorPiecePaletteRow(
             }
         }
     }
+}
+
+/** Compact −/+ stepper with a stable 48dp touch target per control. */
+@Composable
+private fun EditorStepperRow(
+    label: String,
+    value: Int,
+    range: IntRange,
+    testTagPrefix: String,
+    onChange: (Int) -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier.testTag(testTagPrefix)
+    ) {
+        Text(label, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+        IconButton(
+            onClick = { onChange((value - 1).coerceIn(range)) },
+            enabled = value > range.first,
+            modifier = Modifier.size(36.dp).testTag("${testTagPrefix}_minus")
+        ) {
+            Text("−", style = MaterialTheme.typography.titleMedium, color = if (value > range.first) cs.onSurface else cs.onSurface.copy(alpha = 0.35f))
+        }
+        Text(
+            "$value",
+            style = MaterialTheme.typography.labelLarge.copy(fontFamily = FontFamily.Monospace),
+            fontWeight = FontWeight.Bold,
+            color = cs.onSurface,
+            modifier = Modifier.width(30.dp),
+            maxLines = 1
+        )
+        IconButton(
+            onClick = { onChange((value + 1).coerceIn(range)) },
+            enabled = value < range.last,
+            modifier = Modifier.size(36.dp).testTag("${testTagPrefix}_plus")
+        ) {
+            Text("+", style = MaterialTheme.typography.titleMedium, color = if (value < range.last) cs.onSurface else cs.onSurface.copy(alpha = 0.35f))
+        }
+    }
+}
+
+/**
+ * Structural FEN validation for the Load dialog. The engine parser is lenient by
+ * design, so the editor validates rank counts, piece characters, turn and the
+ * optional fields up front and reports a precise error instead of loading garbage.
+ */
+internal fun validateEditorFen(text: String): String? {
+    if (text.isBlank()) return "Paste a FEN string first."
+    val parts = text.trim().split(Regex("\\s+"))
+    if (parts.size < 2) return "FEN needs at least a board and a turn field."
+    val ranks = parts[0].split('/')
+    if (ranks.size != 8) return "Board must have 8 ranks separated by '/'."
+    for ((idx, rank) in ranks.withIndex()) {
+        var squares = 0
+        for (ch in rank) {
+            when {
+                ch in '1'..'8' -> squares += ch - '0'
+                ch == '~' -> Unit
+                ch in "pnbrqkPNBRQK" -> squares += 1
+                else -> return "Unexpected character '$ch' in rank ${8 - idx}."
+            }
+        }
+        if (squares != 8) return "Rank ${8 - idx} covers $squares squares, expected 8."
+    }
+    if (parts[1] !in listOf("w", "b")) return "Turn field must be 'w' or 'b'."
+    val castling = parts.getOrNull(2)
+    if (castling != null && castling != "-" && castling.any { it !in "KQkqAHah" }) {
+        return "Castling field may only contain KQkq or rook files."
+    }
+    val ep = parts.getOrNull(3)
+    if (ep != null && ep != "-" && !Regex("^[a-h][36]$").matches(ep)) {
+        return "En passant field must look like 'e3', 'e6' or '-'."
+    }
+    return null
 }
