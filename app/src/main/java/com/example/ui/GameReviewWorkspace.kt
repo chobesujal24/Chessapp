@@ -349,7 +349,7 @@ fun GameReviewWorkspace(
                 ) {
                     Icon(
                         imageVector = Icons.Filled.PlayCircle,
-                        contentDescription = "Auto-Play From This Position",
+                        contentDescription = "Play Against Bot From This Position",
                         tint = cs.primary
                     )
                 }
