@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/hero.svg" alt="A.C.A.S Chess — your board, every engine, real coaching, on-device" width="100%"/>
+  <img src="docs/assets/hero.svg" alt="A.C.A.S Chess — animated starfield banner with a gradient wordmark, engine chips (Stockfish, Fusion α, Neural Maia, LFM3 Coach) and a chessboard with a knight developing to f3" width="100%"/>
 </p>
 
 <p align="center">

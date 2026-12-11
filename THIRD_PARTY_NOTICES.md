@@ -111,3 +111,10 @@ Wikimedia Commons standard chess pieces as vendored by `lichess-org/lila`
 (`public/piece/cburnett/`, GPL-2.0-or-later). It is used here under the GPL-2+
 terms, which are compatible with this repository's GPL-3.0 license. Piece fills
 and strokes are unmodified; pieces are placed via `<symbol>`/`<use>` embedding.
+
+## Starfield background GIF (docs/assets/hero.svg)
+
+The animated starfield embedded in the README banner is the project-supplied
+`giphy.gif` (480x480, 27 frames, PI-SLICES), used as a background layer via a
+data URI. The source watermark region is cropped out by the layout clip; the
+gif itself is unmodified and unredistributed outside the hero SVG.
