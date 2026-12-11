@@ -130,7 +130,19 @@ fun BoardOverlaysSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = cs.surfaceContainerLow,
-        contentColor = cs.onSurface
+        contentColor = cs.onSurface,
+        dragHandle = {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                HorizontalDivider(
+                    modifier = Modifier.width(36.dp),
+                    thickness = 4.dp,
+                    color = cs.outlineVariant
+                )
+            }
+        }
     ) {
         Column(
             modifier = Modifier
@@ -141,12 +153,28 @@ fun BoardOverlaysSheet(
                 .padding(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Text(
-                text = "Board Overlays & Options",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                color = cs.onSurface
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Board Overlays & Options",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = cs.onSurface,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.size(40.dp).testTag("overlay_close_button")
+                ) {
+                    Icon(
+                        Icons.Filled.Close,
+                        contentDescription = "Close Board Overlays & Options",
+                        tint = cs.onSurfaceVariant
+                    )
+                }
+            }
 
             // Overlays section
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -576,35 +604,6 @@ fun BoardOverlaysSheet(
                 if (!bookError.isNullOrBlank()) {
                     Text(bookError!!, style = MaterialTheme.typography.bodySmall, color = cs.error)
                 }
-            }
-
-            HorizontalDivider(color = cs.outlineVariant)
-
-            // Dynamic Color toggle
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Icon(Icons.Filled.Palette, contentDescription = null, tint = cs.primary)
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Android Dynamic Color",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = cs.onSurface
-                    )
-                    Text(
-                        text = "Adapt Material 3 tones from system wallpaper (Android 12+)",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = cs.onSurfaceVariant
-                    )
-                }
-                Switch(
-                    checked = settings.useDynamicColor,
-                    onCheckedChange = onToggleDynamicColor,
-                    modifier = Modifier.testTag("studio_dynamic_color_switch")
-                )
             }
 
             HorizontalDivider(color = cs.outlineVariant)
