@@ -375,7 +375,7 @@ fun BoardEditorDialog(
                             .testTag("board_editor_canvas")
                     ) {
                         val coordPaint = remember {
-                            android.graphics.TextPaint().apply {
+                            android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
                                 isAntiAlias = true
                                 typeface = android.graphics.Typeface.DEFAULT_BOLD
                             }

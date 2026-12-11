@@ -229,6 +229,7 @@ fun LiveArenaScreen(
     val live by viewModel.liveState.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val isFullscreen by viewModel.isFullscreen.collectAsStateWithLifecycle()
+    val isLiveMatchActive by viewModel.isLiveMatchActive.collectAsStateWithLifecycle()
     val coachAlert by viewModel.latestCoachAlert.collectAsStateWithLifecycle()
     val isMuted by viewModel.isVoiceMuted.collectAsStateWithLifecycle()
     val overlaySnap by viewModel.overlayHudSnapshot.collectAsStateWithLifecycle()
