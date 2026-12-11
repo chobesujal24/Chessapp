@@ -100,3 +100,14 @@ GPL-3.0-or-later. Its binary hashes, exact upstream source, build files and Lite
 network provenance are documented in `third_party/stockfish18-wasm/PROVENANCE.md`;
 the GPL text is in `third_party/stockfish18-wasm/Copying.txt`. Fusion uses these
 assets through a dedicated WebView worker; Android device validation is pending.
+
+# README artwork
+
+## Cburnett chess piece vectors (docs/assets/hero.svg, docs/assets/board-eval.svg)
+
+The chess piece geometry embedded in the README banner and analysis diagram is
+the canonical Cburnett SVG chess piece set by Colin M.L. Burnett, taken from the
+Wikimedia Commons standard chess pieces as vendored by `lichess-org/lila`
+(`public/piece/cburnett/`, GPL-2.0-or-later). It is used here under the GPL-2+
+terms, which are compatible with this repository's GPL-3.0 license. Piece fills
+and strokes are unmodified; pieces are placed via `<symbol>`/`<use>` embedding.
