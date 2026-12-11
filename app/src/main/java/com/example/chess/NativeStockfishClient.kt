@@ -379,7 +379,6 @@ internal class NativeStockfishClient(private val context: Context?) {
                 val engineName = StockfishProfiles.name(profile)
                 var lastDepth = 0
                 var lastEmitMs = 0L
-                var lastBoundedLine: String? = null
                 var criticalError: String? = null
                 synchronized(active) {
                     if (cancelled.get()) return@execute
@@ -413,11 +412,6 @@ internal class NativeStockfishClient(private val context: Context?) {
                             val best = normalizeBestMove(rawBest, legal)
                             val finalSnap = if (best != null) {
                                 tracker.finalSnapshot(best)
-                                    ?: lastBoundedLine?.let { bounded ->
-                                        PersistentUciWsClient.parseUciInfoLine(bounded, pos, engineName, legal)?.let { p ->
-                                            UciStreamSnapshot(p.depth, p.nodes, listOf(p.pvLine), isFinal = true)
-                                        }
-                                    }
                             } else {
                                 null
                             }
@@ -435,9 +429,7 @@ internal class NativeStockfishClient(private val context: Context?) {
                         return@execute
                     }
                     if (line.startsWith("info ") && engine.search.accepts(searchId, cancelled.get())) {
-                        if (line.contains(" lowerbound") || line.contains(" upperbound")) {
-                            if (line.contains(" pv ")) lastBoundedLine = line
-                        } else {
+                        if (!line.contains(" lowerbound") && !line.contains(" upperbound")) {
                             val parsed = PersistentUciWsClient.parseUciInfoLine(line, pos, engineName, legal)
                             if (parsed != null && tracker.accept(line, parsed)) tracker.snapshot()?.let { snapshot ->
                                 val now = System.nanoTime() / 1_000_000
