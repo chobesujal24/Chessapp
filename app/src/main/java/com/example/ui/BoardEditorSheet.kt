@@ -197,15 +197,7 @@ fun BoardEditorDialog(
         Square(f, rank)
     }
     val currentPos = remember(boardVersion, sideToMove, safeCastling, epSquare, halfMoveClock, fullMoveNumber) {
-        ChessPosition(
-            board = boardArray.copyOf(),
-            sideToMove = sideToMove,
-            castlingRights = safeCastling,
-            enPassantSquare = epSquare,
-            halfMoveClock = halfMoveClock,
-            fullMoveNumber = fullMoveNumber,
-            variant = ChessVariant.STANDARD
-        )
+        editorPosition(boardArray, sideToMove, castlingRaw, enPassantFile, halfMoveClock, fullMoveNumber)
     }
     val currentFen = remember(currentPos) { currentPos.toFen() }
     val diagnostic = remember(currentPos) { FenValidation.diagnoseForStockfish(currentPos) }
@@ -237,7 +229,7 @@ fun BoardEditorDialog(
             fenError = err
             return
         }
-        val pos = ChessBoardEngine.fromFen(text, ChessVariant.STANDARD)
+        val pos = checkNotNull(parseEditorFen(text))
         pushUndo()
         boardArray = pos.board.copyOf()
         sideToMove = pos.sideToMove
@@ -935,7 +927,7 @@ private fun EditorStepperRow(
 internal fun validateEditorFen(text: String): String? {
     if (text.isBlank()) return "Paste a FEN string first."
     val parts = text.trim().split(Regex("\\s+"))
-    if (parts.size < 2) return "FEN needs at least a board and a turn field."
+    if (parts.size !in 2..6) return "FEN needs a board, turn and at most four optional fields."
     val ranks = parts[0].split('/')
     if (ranks.size != 8) return "Board must have 8 ranks separated by '/'."
     for ((idx, rank) in ranks.withIndex()) {
@@ -943,7 +935,6 @@ internal fun validateEditorFen(text: String): String? {
         for (ch in rank) {
             when {
                 ch in '1'..'8' -> squares += ch - '0'
-                ch == '~' -> Unit
                 ch in "pnbrqkPNBRQK" -> squares += 1
                 else -> return "Unexpected character '$ch' in rank ${8 - idx}."
             }
@@ -952,12 +943,42 @@ internal fun validateEditorFen(text: String): String? {
     }
     if (parts[1] !in listOf("w", "b")) return "Turn field must be 'w' or 'b'."
     val castling = parts.getOrNull(2)
-    if (castling != null && castling != "-" && castling.any { it !in "KQkqAHah" }) {
-        return "Castling field may only contain KQkq or rook files."
+    if (castling != null && castling != "-" &&
+        (castling.isEmpty() || castling.any { it !in "KQkq" } || castling.toSet().size != castling.length)) {
+        return "Standard castling rights must use KQkq; Chess960 rook-file rights are not supported."
     }
     val ep = parts.getOrNull(3)
-    if (ep != null && ep != "-" && !Regex("^[a-h][36]$").matches(ep)) {
-        return "En passant field must look like 'e3', 'e6' or '-'."
+    if (ep != null && ep != "-" &&
+        (!Regex("^[a-h][36]$").matches(ep) || ep[1] != (if (parts[1] == "w") '6' else '3'))) {
+        return "En passant rank must match the side to move."
+    }
+    val half = parts.getOrNull(4)
+    if (half != null && (!half.matches(Regex("[0-9]+")) || half.toIntOrNull()?.let { it in 0..32767 } != true))
+        return "Halfmove clock must be an integer from 0 to 32767."
+    val full = parts.getOrNull(5)
+    if (full != null && (!full.matches(Regex("[0-9]+")) || full.toIntOrNull()?.let { it in 1..100000 } != true))
+        return "Fullmove number must be an integer from 1 to 100000."
+    if (castling != null && castling != "-") {
+        val parsed = ChessBoardEngine.fromFen(text, ChessVariant.STANDARD)
+        val supported = FenValidation.sanitizeCastlingRights(parsed.board, castling)
+        if (supported.toSet() != castling.toSet()) return "Castling rights require the king and rook on their home squares."
     }
     return null
+}
+
+/** Reconstruct exactly as the editor does after loading, including normalized rights and EP rank. */
+internal fun editorPosition(
+    board: Array<Piece?>, side: PieceColor, castling: String, epFile: Int?, half: Int, full: Int
+): ChessPosition = ChessPosition(
+    board = board.copyOf(), sideToMove = side,
+    castlingRights = FenValidation.sanitizeCastlingRights(board, castling),
+    enPassantSquare = epFile?.let { Square(it, if (side == PieceColor.WHITE) 5 else 2) },
+    halfMoveClock = half, fullMoveNumber = full, variant = ChessVariant.STANDARD
+)
+
+internal fun parseEditorFen(text: String): ChessPosition? {
+    if (validateEditorFen(text) != null) return null
+    val parsed = ChessBoardEngine.fromFen(text, ChessVariant.STANDARD)
+    return editorPosition(parsed.board, parsed.sideToMove, parsed.castlingRights,
+        parsed.enPassantSquare?.file, parsed.halfMoveClock, parsed.fullMoveNumber)
 }
