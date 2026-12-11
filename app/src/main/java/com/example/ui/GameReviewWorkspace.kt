@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.LastPage
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.UploadFile
@@ -347,8 +348,8 @@ fun GameReviewWorkspace(
                     modifier = Modifier.testTag("review_play_from_here")
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.PlayArrow,
-                        contentDescription = "Play From This Position",
+                        imageVector = Icons.Filled.PlayCircle,
+                        contentDescription = "Auto-Play From This Position",
                         tint = cs.primary
                     )
                 }
@@ -1235,7 +1236,8 @@ private fun GameReviewSummaryOverview(
                     }
                 }
             }
-            Spacer(Modifier.height(6.dp))
+            // Bottom clearance so the opening card can scroll fully clear above the sticky CTA.
+            Spacer(Modifier.height(40.dp))
         }
 
         // Sticky 2026 Tactile Pill CTA ("Start Review") positioned cleanly above the floating dock
@@ -1475,7 +1477,7 @@ private fun GameReviewEmptyState(
             }
 
             SegmentedTickProgressBar(
-                progress = if (hasCurrentBoardMoves) 0.72f else 0.35f,
+                progress = if (hasCurrentBoardMoves) 0.72f else 0f,
                 label = if (hasCurrentBoardMoves) "Current Board Ready" else "Import a Game to Begin",
                 activeColor = cs.primary,
                 valueTextOverride = if (hasCurrentBoardMoves) "Ready" else "Idle",

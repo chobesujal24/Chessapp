@@ -291,6 +291,23 @@ fun InteractiveAdvantageGraph(
     val midLineColor = cs.outline.copy(alpha = 0.48f)
     val dotHaloColor = cs.surface
 
+    // Chart context: title + honest readout of what the curve shows.
+    val balancedGame = reviewedMoves.size >= 4 && run {
+        var lo = Float.MAX_VALUE
+        var hi = -Float.MAX_VALUE
+        reviewedMoves.forEach { mv ->
+            val w = mv.winPctAfterWhite.toFloat()
+            if (w < lo) lo = w
+            if (w > hi) hi = w
+        }
+        (hi - lo) < 12f
+    }
+    val graphContext = when {
+        reviewedMoves.isEmpty() -> "No game loaded"
+        balancedGame -> "Balanced game \u00b7 eval stayed level"
+        else -> "Tap or drag to jump to a move"
+    }
+
     Surface(
         shape = RoundedCornerShape(18.dp),
         color = graphTrackBg,
@@ -300,9 +317,32 @@ fun InteractiveAdvantageGraph(
             .height(height)
             .testTag("review_advantage_graph")
     ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 12.dp, top = 7.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Advantage",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = cs.onSurfaceVariant
+            )
+            Spacer(Modifier.weight(1f))
+            Text(
+                text = graphContext,
+                style = MaterialTheme.typography.labelSmall,
+                color = cs.onSurfaceVariant.copy(alpha = 0.85f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
         Box(
             modifier = Modifier
-                .fillMaxSize()
+                .weight(1f)
+                .fillMaxWidth()
                 .pointerInput(reviewedMoves.size) {
                     if (reviewedMoves.isEmpty()) return@pointerInput
                     detectTapGestures { offset ->
@@ -412,6 +452,26 @@ fun InteractiveAdvantageGraph(
                     drawCircle(color = dotHaloColor, radius = 2.8f, center = activePt)
                 }
             }
+            // Eval axis labels: White advantage on top, equality mid, Black below.
+            Text(
+                text = "+",
+                style = MaterialTheme.typography.labelSmall,
+                color = cs.onSurfaceVariant.copy(alpha = 0.55f),
+                modifier = Modifier.align(Alignment.TopStart).padding(start = 7.dp, top = 1.dp)
+            )
+            Text(
+                text = "0",
+                style = MaterialTheme.typography.labelSmall,
+                color = cs.onSurfaceVariant.copy(alpha = 0.55f),
+                modifier = Modifier.align(Alignment.CenterStart).padding(start = 7.dp)
+            )
+            Text(
+                text = "\u2212",
+                style = MaterialTheme.typography.labelSmall,
+                color = cs.onSurfaceVariant.copy(alpha = 0.55f),
+                modifier = Modifier.align(Alignment.BottomStart).padding(start = 7.dp, bottom = 1.dp)
+            )
+        }
         }
     }
 }
