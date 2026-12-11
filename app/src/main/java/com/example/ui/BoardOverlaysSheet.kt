@@ -5,6 +5,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -63,6 +64,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.chess.ChessVariant
 import com.example.chess.ConcealTrigger
 import com.example.chess.EvalBarSource
@@ -643,6 +645,7 @@ fun BoardOverlaysSheet(
                         onDismiss()
                         onOpenBoardEditor()
                     },
+                    contentPadding = PaddingValues(horizontal = 10.dp),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("studio_open_board_editor")
@@ -656,6 +659,7 @@ fun BoardOverlaysSheet(
                         onDismiss()
                         onPlayFromHere()
                     },
+                    contentPadding = PaddingValues(horizontal = 10.dp),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("studio_play_from_here")
@@ -674,39 +678,42 @@ fun BoardOverlaysSheet(
                         onDismiss()
                         onOpenImportPgnFen()
                     },
+                    contentPadding = PaddingValues(horizontal = 10.dp),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("studio_fen_pgn")
                 ) {
-                    Icon(Icons.Filled.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("PGN / FEN", maxLines = 1)
+                    Icon(Icons.Filled.UploadFile, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text("PGN / FEN", maxLines = 1, fontSize = 13.5.sp, overflow = TextOverflow.Ellipsis)
                 }
                 OutlinedButton(
                     onClick = {
                         onSaveGame()
                         onDismiss()
                     },
+                    contentPadding = PaddingValues(horizontal = 10.dp),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("studio_save_game")
                 ) {
-                    Icon(Icons.Filled.BookmarkAdd, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Save")
+                    Icon(Icons.Filled.BookmarkAdd, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text("Save", maxLines = 1, fontSize = 13.5.sp, overflow = TextOverflow.Ellipsis)
                 }
                 OutlinedButton(
                     onClick = {
                         onResetBoard()
                         onDismiss()
                     },
+                    contentPadding = PaddingValues(horizontal = 10.dp),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("studio_reset")
                 ) {
-                    Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Reset")
+                    Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text("Reset", maxLines = 1, fontSize = 13.5.sp, overflow = TextOverflow.Ellipsis)
                 }
             }
             Spacer(Modifier.height(4.dp))

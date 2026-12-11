@@ -107,6 +107,7 @@ import com.example.R
 import com.example.coach.NpcPersona
 import com.example.data.AcasSettings
 import com.example.ui.components.FloatingDockReservedHeight
+import com.example.ui.components.floatingDockBottomClearance
 import com.example.ui.components.PastelBentoCard
 import com.example.ui.components.PastelCardTone
 import com.example.ui.components.SegmentedTickProgressBar
@@ -964,7 +965,8 @@ private fun GameReviewSummaryOverview(
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     color = cs.onSurface,
-                                    maxLines = 2,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 4,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
@@ -1224,7 +1226,7 @@ private fun GameReviewSummaryOverview(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = cs.onSurfaceVariant,
                                     textAlign = TextAlign.Center,
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.fillMaxWidth()
                                 )
@@ -1539,6 +1541,6 @@ private fun GameReviewEmptyState(
             )
         }
 
-        Spacer(Modifier.height(FloatingDockReservedHeight + 28.dp).navigationBarsPadding())
+        Spacer(Modifier.floatingDockBottomClearance(28.dp))
     }
 }

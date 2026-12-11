@@ -495,7 +495,7 @@ fun GameReviewCoachBar(
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = cs.onSurfaceVariant,
-                                maxLines = 2,
+                                maxLines = 3,
                                 overflow = TextOverflow.Ellipsis
                             )
                         } else if (subMode == GameReviewSubMode.RETRY_ATTEMPT) {

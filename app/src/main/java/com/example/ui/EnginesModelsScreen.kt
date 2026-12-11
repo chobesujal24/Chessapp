@@ -75,6 +75,7 @@ import com.example.maia.MaiaAvailability
 import com.example.maia.NeuralMaia
 import com.example.maia.NeuralMaiaSelection
 import com.example.ui.components.FloatingDockReservedHeight
+import com.example.ui.components.floatingDockBottomClearance
 import com.example.ui.components.GlassCard
 import com.example.ui.components.GlassTextField
 import com.example.ui.components.NeumorphicButton
@@ -578,7 +579,7 @@ fun EnginesModelsScreen(
                 }
             }
 
-            Spacer(Modifier.height(FloatingDockReservedHeight + 32.dp).navigationBarsPadding())
+            Spacer(Modifier.floatingDockBottomClearance(32.dp))
         }
     }
 

@@ -112,6 +112,7 @@ import com.example.chess.SoundPackPreset
 import com.example.coach.CoachDetailLevel
 import com.example.ui.ChessPieceRenderer.drawChessComPiece
 import com.example.ui.components.FloatingDockReservedHeight
+import com.example.ui.components.floatingDockBottomClearance
 import com.example.ui.components.GlassCard
 import com.example.ui.components.GlassTextField
 import com.example.ui.components.NeumorphicButton
@@ -285,7 +286,7 @@ fun AcasToolsScreen(
                         AcasToolTab.BOOK_SMITH -> BookSmithModule(viewModel)
                         AcasToolTab.ARCHIVE -> MatchArchiveModule(viewModel, onOpenLoadedPositionInStudio)
                     }
-                    Spacer(Modifier.height(FloatingDockReservedHeight + 32.dp).navigationBarsPadding())
+                    Spacer(Modifier.floatingDockBottomClearance(32.dp))
                 }
             }
         }
@@ -1609,10 +1610,10 @@ private fun DoppelMaiaTab(viewModel: AcasMainViewModel, modifier: Modifier = Mod
             Column(modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 DoppelMaiaHeuristicModule(viewModel)
-                Spacer(Modifier.height(FloatingDockReservedHeight + 32.dp).navigationBarsPadding())
+                Spacer(Modifier.floatingDockBottomClearance(32.dp))
             }
         } else {
-            MaiaTrainerPane(viewModel, Modifier.weight(1f).padding(bottom = FloatingDockReservedHeight + 8.dp).navigationBarsPadding())
+            MaiaTrainerPane(viewModel, Modifier.weight(1f).floatingDockBottomClearance(8.dp))
         }
     }
 }
