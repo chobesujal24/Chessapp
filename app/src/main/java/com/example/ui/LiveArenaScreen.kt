@@ -359,9 +359,6 @@ fun LiveArenaScreen(
                         }
                     }
                 }
-                if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) {
-                    viewModel.onLowMemoryPressure()
-                }
             }
 
             override fun onConfigurationChanged(newConfig: Configuration) = Unit
@@ -374,7 +371,6 @@ fun LiveArenaScreen(
                         runCatching { wv.clearCache(false) }
                     }
                 }
-                viewModel.onLowMemoryPressure()
             }
         }
         context.applicationContext.registerComponentCallbacks(memCallback)

@@ -73,6 +73,21 @@ internal object FenValidation {
         return pos
     }
 
+    /** En passant describes the preceding double pawn push, even if no capture is available. */
+    fun enPassantProblem(pos: ChessPosition): String? {
+        val ep = pos.enPassantSquare ?: return null
+        val direction = if (pos.sideToMove == PieceColor.WHITE) 1 else -1
+        if (ep.rank != (if (direction == 1) 5 else 2)) return "En passant rank does not match the side to move."
+        if (pos.pieceAt(ep) != null) return "En passant target must be empty."
+        if (pos.pieceAt(ep.file, ep.rank - direction) != Piece(pos.sideToMove.opposite(), PieceType.PAWN)) {
+            return "En passant requires the opposing pawn beside the target."
+        }
+        if (pos.pieceAt(ep.file, ep.rank + direction) != null) {
+            return "En passant requires the pawn's starting square to be empty."
+        }
+        return null
+    }
+
     /**
      * Returns null when [pos] passes every structural check enforced by Stockfish 19's
      * Position::set(), or a clear user-facing diagnostic message explaining why it is invalid.
@@ -81,6 +96,7 @@ internal object FenValidation {
         if (pos.variant != ChessVariant.STANDARD && pos.variant != ChessVariant.CHESS960) {
             return "Stockfish only supports Standard chess and Chess960."
         }
+        enPassantProblem(pos)?.let { return it }
         var total = 0
         var wKing = 0; var bKing = 0
         var wPawn = 0; var bPawn = 0

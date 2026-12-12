@@ -58,6 +58,8 @@ class ChessImportAndNotationRegressionTest {
         assertFalse(ep("4k3/8/8/4P3/8/8/8/4K3 w - d6 0 1"))
         assertFalse(ep("4k3/8/3N4/3pP3/8/8/8/4K3 w - d6 0 1"))
         assertFalse(ep("4k3/8/8/3rP3/8/8/8/4K3 w - d6 0 1"))
+        // A pawn blocking the double-pushed pawn's starting square invalidates the FEN right.
+        assertFalse(ep("4k3/3p4/8/3pP3/8/8/8/4K3 w - d6 0 1"))
         // Horde pawns may start on rank one and can be captured en passant on rank two.
         val hordeFen = "4k3/8/8/8/8/1pP5/8/8 b - c2 0 1"
         val horde = FenValidation.parse(hordeFen, ChessVariant.HORDE)!!

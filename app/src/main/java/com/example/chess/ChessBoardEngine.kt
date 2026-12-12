@@ -305,7 +305,10 @@ object ChessBoardEngine {
                                 (target.rank == (if (side == PieceColor.WHITE) 5 else 2) ||
                                     (pos.variant == ChessVariant.HORDE && side == PieceColor.BLACK && target.rank == 1))) {
                                 val captured = pos.pieceAt(nf, from.rank)
-                                if (captured == Piece(side.opposite(), PieceType.PAWN)) {
+                                // The double-pushed pawn's original square must be vacant;
+                                // otherwise this is not a possible en-passant right.
+                                if (captured == Piece(side.opposite(), PieceType.PAWN) &&
+                                    pos.pieceAt(nf, target.rank + dir) == null) {
                                     moves.add(ChessMove(from, target, isEnPassant = true))
                                 }
                             }

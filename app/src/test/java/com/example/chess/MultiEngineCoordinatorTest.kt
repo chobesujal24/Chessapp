@@ -11,6 +11,15 @@ import org.junit.Test
 
 class MultiEngineCoordinatorTest {
 
+    @Test fun incompleteRestrictedSearchIsExplicitAndNeverAFinalScore() {
+        val pos = ChessBoardEngine.initialPosition()
+        val failure = incompleteRestrictedSearch(pos, "Stockfish")
+        assertFalse(failure.isFinal)
+        assertNotNull(failure.failureReason)
+        assertTrue(failure.evaluation.pvLines.isEmpty())
+        assertEquals(pos.toFen(), failure.evaluation.fen)
+    }
+
     @Test fun localSearchHonorsRootRestrictionsWithoutRestrictingReplies() = kotlinx.coroutines.runBlocking {
         val coordinator = MultiEngineCoordinator()
         try {

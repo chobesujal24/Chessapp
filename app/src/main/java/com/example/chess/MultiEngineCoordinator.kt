@@ -28,8 +28,18 @@ data class MaiaPersonalityConfig(
 
 data class StreamingEvalUpdate(
     val evaluation: EngineEvaluation,
-    val isFinal: Boolean
+    val isFinal: Boolean,
+    /** Non-null when a restricted search ended without an exact final result. */
+    val failureReason: String? = null
 )
+
+internal fun incompleteRestrictedSearch(pos: ChessPosition, source: String): StreamingEvalUpdate =
+    StreamingEvalUpdate(
+        EngineEvaluation(fen = pos.toFen(), variant = pos.variant, depth = 0,
+            nodesEvaluated = 0, scoreCpWhite = 0, activeEngineNames = listOf(source)),
+        isFinal = false,
+        failureReason = "Restricted analysis did not complete. Please retry."
+    )
 
 class MultiEngineCoordinator(
     private val context: android.content.Context? = null,
@@ -483,7 +493,9 @@ class MultiEngineCoordinator(
                 }
             }
 
-            if (emittedFinalFromWs || wsProfile.searchMoves.isNotEmpty()) {
+            if (emittedFinalFromWs) return@flow
+            if (wsProfile.searchMoves.isNotEmpty()) {
+                emit(incompleteRestrictedSearch(pos, wsProfile.name))
                 return@flow
             }
             // Unconfirmed / timed-out WS output cannot be treated as a completed search.
@@ -524,7 +536,11 @@ class MultiEngineCoordinator(
                 emit(StreamingEvalUpdate(evaluation = eval, isFinal = snap.isFinal))
                 if (snap.isFinal) nativeFinal = true
             }
-            if (nativeFinal || stockfishProfile.searchMoves.isNotEmpty()) return@flow
+            if (nativeFinal) return@flow
+            if (stockfishProfile.searchMoves.isNotEmpty()) {
+                emit(incompleteRestrictedSearch(pos, StockfishProfiles.name(stockfishProfile)))
+                return@flow
+            }
         }
 
         // 2. Local Progressive Iterative Deepening Search
@@ -719,6 +735,7 @@ class MultiEngineCoordinator(
             premoveSafetyThresholdCp = premoveSafetyThresholdCp,
             positionHistory = positionHistory
         ).lastOrNull()
+        last?.failureReason?.let { error(it) }
         return last?.evaluation ?: EngineEvaluation(
             fen = pos.toFen(),
             variant = pos.variant,
