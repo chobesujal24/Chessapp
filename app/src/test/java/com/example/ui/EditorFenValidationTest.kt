@@ -65,4 +65,22 @@ class EditorFenValidationTest {
         }
         assertEquals("$prefix 32767 100000", parseEditorFen("$prefix 32767 100000")!!.toFen())
     }
+    @Test fun countersStepAcrossFormer999LimitAndClampAtRealBounds() {
+        assertEquals(1499, stepEditorCounter(1500, -1, EDITOR_FULLMOVE_RANGE))
+        assertEquals(1000, stepEditorCounter(999, 1, EDITOR_FULLMOVE_RANGE))
+        assertEquals(32767, stepEditorCounter(32767, 1, EDITOR_HALFMOVE_RANGE))
+        assertEquals(0, stepEditorCounter(0, -1, EDITOR_HALFMOVE_RANGE))
+        assertEquals(100000, stepEditorCounter(100000, 1, EDITOR_FULLMOVE_RANGE))
+        assertEquals(99999, stepEditorCounter(100000, -1, EDITOR_FULLMOVE_RANGE))
+    }
+
+    @Test fun enPassantImportRequiresPossiblePreviousPush() {
+        assertNull(parseEditorFen("4k3/3p4/8/3pP3/8/8/8/4K3 w - d6 0 1"))
+        assertNull(parseEditorFen("4k3/8/8/4P3/8/8/8/4K3 w - d6 0 1"))
+        assertNull(parseEditorFen("4k3/8/3N4/3pP3/8/8/8/4K3 w - d6 0 1"))
+        val valid = "4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1"
+        assertEquals(valid, parseEditorFen(valid)!!.toFen())
+        // FEN may record a double push even when no opposing pawn can capture.
+        assertNotNull(parseEditorFen("4k3/8/8/3p4/8/8/8/4K3 w - d6 0 1"))
+    }
 }

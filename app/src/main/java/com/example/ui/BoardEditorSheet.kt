@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -635,14 +636,14 @@ fun BoardEditorDialog(
                                 EditorStepperRow(
                                     label = "Halfmove",
                                     value = halfMoveClock,
-                                    range = 0..999,
+                                    range = EDITOR_HALFMOVE_RANGE,
                                     testTagPrefix = "board_editor_halfmove",
                                     onChange = { pushUndo(); halfMoveClock = it }
                                 )
                                 EditorStepperRow(
                                     label = "Fullmove",
                                     value = fullMoveNumber,
-                                    range = 1..999,
+                                    range = EDITOR_FULLMOVE_RANGE,
                                     testTagPrefix = "board_editor_fullmove",
                                     onChange = { pushUndo(); fullMoveNumber = it }
                                 )
@@ -878,7 +879,12 @@ private fun EditorPiecePaletteRow(
     }
 }
 
-/** Compact −/+ stepper with a stable 48dp touch target per control. */
+internal val EDITOR_HALFMOVE_RANGE = 0..32767
+internal val EDITOR_FULLMOVE_RANGE = 1..100000
+internal fun stepEditorCounter(value: Int, delta: Int, range: IntRange): Int =
+    (value.toLong() + delta).coerceIn(range.first.toLong(), range.last.toLong()).toInt()
+
+/** Compact −/+ stepper. */
 @Composable
 private fun EditorStepperRow(
     label: String,
@@ -895,7 +901,7 @@ private fun EditorStepperRow(
     ) {
         Text(label, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
         IconButton(
-            onClick = { onChange((value - 1).coerceIn(range)) },
+            onClick = { onChange(stepEditorCounter(value, -1, range)) },
             enabled = value > range.first,
             modifier = Modifier.size(36.dp).testTag("${testTagPrefix}_minus")
         ) {
@@ -906,11 +912,11 @@ private fun EditorStepperRow(
             style = MaterialTheme.typography.labelLarge.copy(fontFamily = FontFamily.Monospace),
             fontWeight = FontWeight.Bold,
             color = cs.onSurface,
-            modifier = Modifier.width(30.dp),
+            modifier = Modifier.widthIn(min = 30.dp),
             maxLines = 1
         )
         IconButton(
-            onClick = { onChange((value + 1).coerceIn(range)) },
+            onClick = { onChange(stepEditorCounter(value, 1, range)) },
             enabled = value < range.last,
             modifier = Modifier.size(36.dp).testTag("${testTagPrefix}_plus")
         ) {
@@ -953,13 +959,14 @@ internal fun validateEditorFen(text: String): String? {
         return "En passant rank must match the side to move."
     }
     val half = parts.getOrNull(4)
-    if (half != null && (!half.matches(Regex("[0-9]+")) || half.toIntOrNull()?.let { it in 0..32767 } != true))
+    if (half != null && (!half.matches(Regex("[0-9]+")) || half.toIntOrNull()?.let { it in EDITOR_HALFMOVE_RANGE } != true))
         return "Halfmove clock must be an integer from 0 to 32767."
     val full = parts.getOrNull(5)
-    if (full != null && (!full.matches(Regex("[0-9]+")) || full.toIntOrNull()?.let { it in 1..100000 } != true))
+    if (full != null && (!full.matches(Regex("[0-9]+")) || full.toIntOrNull()?.let { it in EDITOR_FULLMOVE_RANGE } != true))
         return "Fullmove number must be an integer from 1 to 100000."
+    val parsed = ChessBoardEngine.fromFen(text, ChessVariant.STANDARD)
+    FenValidation.enPassantProblem(parsed)?.let { return it }
     if (castling != null && castling != "-") {
-        val parsed = ChessBoardEngine.fromFen(text, ChessVariant.STANDARD)
         val supported = FenValidation.sanitizeCastlingRights(parsed.board, castling)
         if (supported.toSet() != castling.toSet()) return "Castling rights require the king and rook on their home squares."
     }
