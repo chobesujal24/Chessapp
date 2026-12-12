@@ -292,16 +292,10 @@ fun InteractiveAdvantageGraph(
     val dotHaloColor = cs.surface
 
     // Chart context: title + honest readout of what the curve shows.
-    val balancedGame = reviewedMoves.size >= 4 && run {
-        var lo = Float.MAX_VALUE
-        var hi = -Float.MAX_VALUE
-        reviewedMoves.forEach { mv ->
-            val w = mv.winPctAfterWhite.toFloat()
-            if (w < lo) lo = w
-            if (w > hi) hi = w
-        }
-        (hi - lo) < 12f
-    }
+    val balancedGame = isBalancedReview(
+        reviewedMoves.firstOrNull()?.winPctBeforeWhite,
+        reviewedMoves.map { it.winPctAfterWhite }
+    )
     val graphContext = when {
         reviewedMoves.isEmpty() -> "No game loaded"
         balancedGame -> "Balanced game \u00b7 eval stayed level"

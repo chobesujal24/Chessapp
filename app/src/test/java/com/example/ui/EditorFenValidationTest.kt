@@ -41,8 +41,28 @@ class EditorFenValidationTest {
         assertNotNull(validateEditorFen("8/8/8/8/8/8/8/8 w - zz 0 1"))
     }
 
-    @Test fun acceptsRookFileCastlingAndPromotedMarker() {
-        assertNull(validateEditorFen("8/8/8/8/8/8/8/8 w AHah - 0 1"))
-        assertNull(validateEditorFen("8/8/8/8/8/8/8/P~7 w - - 0 1"))
+    @Test fun rejectsUnsupportedOrInconsistentRights() {
+        val board = "r3k2r/8/8/8/8/8/8/R3K2R"
+        assertNull(parseEditorFen("$board w AHah - 0 1"))
+        assertNull(parseEditorFen("4k3/8/8/8/8/8/8/4K3 w K - 0 1"))
+        assertNull(parseEditorFen("$board w KK - 0 1"))
+        assertNull(parseEditorFen("8/8/8/8/8/8/8/P~7 w - - 0 1"))
+    }
+
+    @Test fun importRoundTripsRightsEnPassantAndCounters() {
+        val fen = "r3k2r/8/8/8/3pP3/8/8/R3K2R b KQkq e3 97 49"
+        assertEquals(fen, parseEditorFen(fen)!!.toFen())
+        val compact = parseEditorFen("4k3/8/8/8/8/8/8/4K3 w")!!
+        assertEquals("4k3/8/8/8/8/8/8/4K3 w - - 0 1", compact.toFen())
+        assertNull(parseEditorFen("4k3/8/8/8/8/8/8/4K3 w - e3 0 1"))
+    }
+
+    @Test fun rejectsMalformedOrOutOfRangeCounters() {
+        val prefix = "4k3/8/8/8/8/8/8/4K3 w - -"
+        for (tail in listOf("invalid 1", "-1 1", "32768 1", "0 nope", "0 0", "0 100001", "999999999999 1", "0 1 extra")) {
+            assertNotNull(tail, validateEditorFen("$prefix $tail"))
+            assertNull(parseEditorFen("$prefix $tail"))
+        }
+        assertEquals("$prefix 32767 100000", parseEditorFen("$prefix 32767 100000")!!.toFen())
     }
 }

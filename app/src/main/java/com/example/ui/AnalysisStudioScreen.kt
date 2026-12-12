@@ -88,7 +88,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -102,6 +103,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -113,6 +115,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import com.example.R
 import com.example.chess.BotTimeControl
 import com.example.chess.ChessBoardEngine
@@ -1621,13 +1625,11 @@ private fun PlayMatchControlCard(
                 // Bring the selected bot into view when the selection changes.
                 val botScrollState = rememberScrollState()
                 var botRowRootX by remember { mutableStateOf(0f) }
-                var selectedBotContentX by remember { mutableStateOf(-1f) }
+                val botPositions = remember { mutableStateMapOf<String, Float>() }
                 LaunchedEffect(studio.selectedBotId) {
-                    withFrameNanos { }
-                    val target = selectedBotContentX
-                    if (target >= 0f) {
-                        botScrollState.animateScrollTo((target - 12f).coerceAtLeast(0f).toInt())
-                    }
+                    // Wait for this card's own layout, never reuse another selection's coordinate.
+                    val target = snapshotFlow { botPositions[studio.selectedBotId] }.filterNotNull().first()
+                    botScrollState.animateScrollTo((target - 12f).coerceAtLeast(0f).toInt())
                 }
                 Row(
                     modifier = Modifier
@@ -1647,6 +1649,10 @@ private fun PlayMatchControlCard(
                         modifier = Modifier
                             .clip(RoundedCornerShape(12.dp))
                             .clickable { onSelectBot(MaiaMoveSampler.NEURAL_MAIA_BOT_ID) }
+                            .onGloballyPositioned { c ->
+                                botPositions[MaiaMoveSampler.NEURAL_MAIA_BOT_ID] =
+                                    c.positionInWindow().x - botRowRootX + botScrollState.value
+                            }
                             .testTag("studio_bot_neural_maia")
                     ) {
                         Row(
@@ -1699,10 +1705,8 @@ private fun PlayMatchControlCard(
                                 .clip(RoundedCornerShape(16.dp))
                                 .clickable { onSelectBot(bot.id) }
                                 .onGloballyPositioned { c ->
-                                    if (isSel) {
-                                        selectedBotContentX =
-                                            c.positionInWindow().x - botRowRootX + botScrollState.value
-                                    }
+                                    botPositions[bot.id] =
+                                        c.positionInWindow().x - botRowRootX + botScrollState.value
                                 }
                                 .testTag("studio_bot_${bot.id}")
                         ) {
