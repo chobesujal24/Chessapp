@@ -27,6 +27,37 @@ class GameReviewRegressionTest {
         assertEquals("-M0", GameReviewAnalyzer.formatCp(-29000, 0))
     }
 
+    @Test fun reviewSearchAdjudicatesDrawsBeforeOpeningNativeEngine() = runBlocking {
+        val coordinator = MultiEngineCoordinator()
+        try {
+            val winningMaterial = ChessBoardEngine.fromFen("4k3/8/8/8/8/8/8/R3K3 w - - 100 51")
+            val fiftyMove = coordinator.evaluateForGameReview(winningMaterial, EngineProfile(
+                StockfishProfiles.FULL_ID, StockfishProfiles.FULL_NAME,
+                EngineKind.NATIVE_STOCKFISH_UCI, moveTimeMs = 150
+            ), emptyList())
+            assertEquals(0, fiftyMove.scoreCpWhite)
+            assertNull(fiftyMove.mateIn)
+            assertTrue(fiftyMove.pvLines.isEmpty())
+            assertEquals(listOf("Local rules"), fiftyMove.activeEngineNames)
+
+            val insufficient = ChessBoardEngine.fromFen("4k3/8/8/8/8/8/8/2B1K3 w - - 0 1")
+            val deadPosition = coordinator.evaluateForGameReview(insufficient,
+                EngineProfile(StockfishProfiles.FULL_ID, StockfishProfiles.FULL_NAME,
+                    EngineKind.NATIVE_STOCKFISH_UCI), emptyList())
+            assertEquals(0, deadPosition.scoreCpWhite)
+            assertNull(deadPosition.mateIn)
+            assertTrue(deadPosition.pvLines.isEmpty())
+
+            val repeated = ChessBoardEngine.fromFen("4k3/8/8/8/8/8/8/R3K3 w - - 0 1")
+            val repetitionDraw = coordinator.evaluateForGameReview(repeated,
+                EngineProfile(StockfishProfiles.FULL_ID, StockfishProfiles.FULL_NAME,
+                    EngineKind.NATIVE_STOCKFISH_UCI), listOf(repeated, repeated.copy(fullMoveNumber = 23)))
+            assertEquals(0, repetitionDraw.scoreCpWhite)
+            assertNull(repetitionDraw.mateIn)
+            assertTrue(repetitionDraw.pvLines.isEmpty())
+        } finally { coordinator.close() }
+    }
+
     @Test fun gameAggregationUsesBothSidesForVolatilityAndBookKeepsRealScore() {
         val m = moves()
         val whiteWeighted = (100.0 * 0.5 + 40.0 * 5.0) / 5.5

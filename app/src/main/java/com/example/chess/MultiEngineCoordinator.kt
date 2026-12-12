@@ -221,9 +221,9 @@ class MultiEngineCoordinator(
         return h
     }
 
-    internal fun repetitionHash(pos: ChessPosition): Long {
+    internal fun repetitionHash(pos: ChessPosition, legal: List<ChessMove>? = null): Long {
         val ep = pos.enPassantSquare
-        val normalized = if (ep != null && ChessBoardEngine.generateLegalMoves(pos).none { it.isEnPassant }) {
+        val normalized = if (ep != null && (legal ?: ChessBoardEngine.generateLegalMoves(pos)).none { it.isEnPassant }) {
             pos.copy(enPassantSquare = null)
         } else pos
         return computeZobristHash(normalized)
@@ -379,23 +379,15 @@ class MultiEngineCoordinator(
         val legal = ChessBoardEngine.generateLegalMoves(pos)
         val heatmap = ChessBoardEngine.computeSquareControlHeatmap(pos, perspective)
 
-        if (legal.isEmpty()) {
-            val whiteScore = when (pos.variant) {
-                ChessVariant.ANTICHESS -> if (pos.sideToMove == PieceColor.WHITE) MATE_SCORE else -MATE_SCORE
-                ChessVariant.HORDE -> {
-                    val whitePieces = pos.board.count { it?.color == PieceColor.WHITE }
-                    if (whitePieces == 0) -MATE_SCORE
-                    else if (ChessBoardEngine.isKingInCheck(pos, PieceColor.BLACK)) MATE_SCORE
-                    else 0
-                }
-                else -> {
-                    val inCheck = ChessBoardEngine.isKingInCheck(pos, pos.sideToMove)
-                    if (inCheck) {
-                        if (pos.sideToMove == PieceColor.WHITE) -MATE_SCORE else MATE_SCORE
-                    } else 0
-                }
+        val historyHashes = positionHistory.groupingBy { repetitionHash(it) }.eachCount()
+        val rootKey = repetitionHash(pos, legal)
+        val result = ChessBoardEngine.terminalStatus(pos, legal, (historyHashes[rootKey] ?: 0) >= 2)
+        if (result != null) {
+            val whiteScore = when (result.winner) {
+                PieceColor.WHITE -> MATE_SCORE
+                PieceColor.BLACK -> -MATE_SCORE
+                null -> 0
             }
-            val inCheck = pos.variant != ChessVariant.ANTICHESS && ChessBoardEngine.isKingInCheck(pos, pos.sideToMove)
             emit(
                 StreamingEvalUpdate(
                     evaluation = EngineEvaluation(
@@ -404,7 +396,7 @@ class MultiEngineCoordinator(
                         depth = 1,
                         nodesEvaluated = 1,
                         scoreCpWhite = whiteScore,
-                        mateIn = if (inCheck) 0 else null,
+                        mateIn = if (result.winner != null) 0 else null,
                         squareControl = heatmap,
                         activeEngineNames = listOf("Local rules")
                     ),
@@ -536,13 +528,22 @@ class MultiEngineCoordinator(
         }
 
         // 2. Local Progressive Iterative Deepening Search
+        // Restrictions apply only at the root. An empty selection is not a terminal position.
+        val requestedMoves = restrictedMoves.ifEmpty { primaryProfile.searchMoves }
+        val rootMoves = if (requestedMoves.isEmpty()) legal else legal.filter { it.uci in requestedMoves }
+        if (rootMoves.isEmpty()) {
+            emit(StreamingEvalUpdate(EngineEvaluation(
+                fen = pos.toFen(), variant = pos.variant, depth = 0, nodesEvaluated = 0,
+                scoreCpWhite = 0, squareControl = heatmap, activeEngineNames = localNames
+            ), isFinal = true))
+            return@flow
+        }
         val requestedDepth = if (primaryProfile.depth <= 0) 16 else primaryProfile.depth.coerceIn(1, 16)
-        val multiPv = primaryProfile.multiPv.coerceIn(1, 5)
+        val multiPv = primaryProfile.multiPv.coerceIn(1, 5).coerceAtMost(rootMoves.size)
         val rawBudget = primaryProfile.moveTimeMs.coerceIn(150, 6000)
         val effectiveBudget = (rawBudget - moveOverheadMs.coerceIn(0, 300)).coerceAtLeast(120)
 
         val rootHash = searchHash(pos)
-        val historyHashes = positionHistory.groupingBy { repetitionHash(it) }.eachCount()
 
         val ctx = SearchContext(
             nodes = 0L,
@@ -556,17 +557,13 @@ class MultiEngineCoordinator(
         val noiseAmp = resolveNoiseAmp(primaryProfile)
 
         // Depth 1 baseline (fast quiescence root pass)
-        val ordered = orderMoves(ctx, pos, legal, 0, 0)
+        ctx.searchPathHashes[rootKey] = 1
+        val ordered = orderMoves(ctx, pos, rootMoves, 0, 0)
         var bestCompleted = ArrayList<Pair<ChessMove, Int>>(ordered.size)
         for (move in ordered) {
             currentCoroutineContext().ensureActive()
             val next = ChessBoardEngine.applyMoveUnchecked(pos, move)
-            val priorCount = (historyHashes[repetitionHash(next)] ?: 0) +
-                if (repetitionHash(next) == repetitionHash(pos)) 1 else 0
-            val nextLegal = ChessBoardEngine.generateLegalMoves(next)
-            val mated = nextLegal.isEmpty() && ChessBoardEngine.isKingInCheck(next, next.sideToMove)
-            val draw = !mated && (next.halfMoveClock >= 100 || priorCount >= 2)
-            val score = if (draw) ctx.contemptCp else -quiescenceNoAbort(ctx, next, -30000, 30000, 6)
+            val score = -quiescenceNoAbort(ctx, next, -30000, 30000, 6)
             bestCompleted.add(move to score)
         }
         bestCompleted.sortByDescending { it.second }
@@ -598,8 +595,6 @@ class MultiEngineCoordinator(
             currentCoroutineContext().ensureActive()
             if (System.currentTimeMillis() >= ctx.deadlineMs) break
             ctx.searchAborted = false
-            ctx.searchPathHashes.clear()
-            ctx.searchPathHashes[repetitionHash(pos)] = 1
 
             val candidateMoves = bestCompleted.map { it.first }
             val currentIter = ArrayList<Pair<ChessMove, Int>>(candidateMoves.size)
@@ -670,8 +665,10 @@ class MultiEngineCoordinator(
         }
 
         val finalScored = if (noiseAmp > 0) {
-            bestCompleted.map { (m, s) -> m to (s + Random.nextInt(-noiseAmp, noiseAmp + 1)) }
-                .sortedByDescending { it.second }
+            // Mate scores encode a ply distance, not centipawns.
+            bestCompleted.map { (m, s) ->
+                m to if (abs(s) > MATE_THRESHOLD) s else s + Random.nextInt(-noiseAmp, noiseAmp + 1)
+            }.sortedByDescending { it.second }
         } else {
             bestCompleted
         }
@@ -742,12 +739,19 @@ class MultiEngineCoordinator(
     ): EngineEvaluation {
         require(pos.variant == ChessVariant.STANDARD || pos.variant == ChessVariant.CHESS960)
         val legal = ChessBoardEngine.generateLegalMoves(pos)
-        if (legal.isEmpty()) {
-            val checkmate = ChessBoardEngine.isKingInCheck(pos, pos.sideToMove)
-            val score = if (!checkmate) 0 else if (pos.sideToMove == PieceColor.WHITE) -MATE_SCORE else MATE_SCORE
+        val historyHashes = history.groupingBy { repetitionHash(it) }.eachCount()
+        val rootKey = repetitionHash(pos, legal)
+        val terminal = ChessBoardEngine.terminalStatus(pos, legal, (historyHashes[rootKey] ?: 0) >= 2)
+        if (terminal != null) {
+            val score = when (terminal.winner) {
+                PieceColor.WHITE -> MATE_SCORE
+                PieceColor.BLACK -> -MATE_SCORE
+                null -> 0
+            }
             return EngineEvaluation(
                 fen = pos.toFen(), variant = pos.variant, depth = 1, nodesEvaluated = 1,
-                scoreCpWhite = score, mateIn = if (checkmate) 0 else null,
+                scoreCpWhite = score,
+                mateIn = if (terminal.termination == GameTermination.CHECKMATE) 0 else null,
                 activeEngineNames = listOf("Local rules")
             )
         }
@@ -822,7 +826,7 @@ class MultiEngineCoordinator(
             for (pm in pvMoves) {
                 val san = ChessBoardEngine.moveToSan(cur, pm)
                 pvSans.add(san)
-                pvSpoken.add(ChessBoardEngine.sanToSpoken(san))
+                pvSpoken.add(ChessBoardEngine.sanToSpoken(san, cur.variant))
                 cur = ChessBoardEngine.applyMoveUnchecked(cur, pm)
             }
             val mateIn = if (abs(moverScoreCp) > MATE_THRESHOLD) {
@@ -901,7 +905,7 @@ class MultiEngineCoordinator(
                     if (pmMove != null) {
                         premoveUci = pmMove.uci
                         premoveSan = ChessBoardEngine.moveToSan(afterOpp, pmMove)
-                        premoveSpoken = ChessBoardEngine.sanToSpoken(premoveSan)
+                        premoveSpoken = ChessBoardEngine.sanToSpoken(premoveSan, pos.variant)
                         val isRecapture = afterOpp.pieceAt(pmMove.to) != null && pmMove.to == oppMove.to
                         val afterPm = ChessBoardEngine.applyMoveUnchecked(afterOpp, pmMove)
                         val givesCheck = ChessBoardEngine.isKingInCheck(afterPm, afterPm.sideToMove)
@@ -938,7 +942,7 @@ class MultiEngineCoordinator(
                 if (pmMove != null) {
                     premoveUci = pmMove.uci
                     premoveSan = ChessBoardEngine.moveToSan(afterOpp, pmMove)
-                    premoveSpoken = ChessBoardEngine.sanToSpoken(premoveSan)
+                    premoveSpoken = ChessBoardEngine.sanToSpoken(premoveSan, pos.variant)
                     val isRecapture = afterOpp.pieceAt(pmMove.to) != null && pmMove.to == bestMoveObj.to
                     val afterPm = ChessBoardEngine.applyMoveUnchecked(afterOpp, pmMove)
                     val givesCheck = ChessBoardEngine.isKingInCheck(afterPm, afterPm.sideToMove)
@@ -978,7 +982,7 @@ class MultiEngineCoordinator(
             pvLines = pvLines,
             maiaPredictionUci = maiaPrediction?.first?.uci,
             maiaPredictionSan = maiaPrediction?.second,
-            maiaPredictionSpoken = maiaPrediction?.second?.let { ChessBoardEngine.sanToSpoken(it) },
+            maiaPredictionSpoken = maiaPrediction?.second?.let { ChessBoardEngine.sanToSpoken(it, pos.variant) },
             maiaConfidence = maiaPrediction?.third ?: 0f,
             opponentReplyUci = oppReplyUci,
             opponentReplySan = oppReplySan,
@@ -1056,6 +1060,19 @@ class MultiEngineCoordinator(
         return false
     }
 
+    /** Return scores in the current side's perspective, with distance measured from the root. */
+    private fun terminalScore(
+        ctx: SearchContext, pos: ChessPosition, legal: List<ChessMove>, key: Long, ply: Int
+    ): Int? {
+        val repeated = (ctx.gameHistoryHashes[key] ?: 0) + (ctx.searchPathHashes[key] ?: 0) >= 2
+        val result = ChessBoardEngine.terminalStatus(pos, legal, repeated) ?: return null
+        return when (result.winner) {
+            null -> -ctx.contemptCp
+            pos.sideToMove -> MATE_SCORE - ply
+            else -> -MATE_SCORE + ply
+        }
+    }
+
     private fun negamax(
         ctx: SearchContext,
         pos: ChessPosition,
@@ -1072,43 +1089,17 @@ class MultiEngineCoordinator(
         }
         if (ctx.searchAborted) return 0
 
-        if (pos.variant == ChessVariant.KING_OF_THE_HILL) {
-            val wk = ChessBoardEngine.findKing(pos, PieceColor.WHITE)
-            val bk = ChessBoardEngine.findKing(pos, PieceColor.BLACK)
-            val center = { sq: Square? -> sq != null && sq.file in 3..4 && sq.rank in 3..4 }
-            if (center(wk)) return if (pos.sideToMove == PieceColor.WHITE) 28000 - ply else -28000 + ply
-            if (center(bk)) return if (pos.sideToMove == PieceColor.BLACK) 28000 - ply else -28000 + ply
+        val inCheck = ChessBoardEngine.isKingInCheck(pos, pos.sideToMove)
+        val depth = if (inCheck && ply < 24) depthInit + 1 else depthInit
+        if (depth <= 0) {
+            return quiescenceSearch(ctx, pos, alphaInit, betaInit, 8, ply, enforceDeadline = true)
         }
-        if (pos.variant == ChessVariant.THREE_CHECK) {
-            if (pos.whiteChecksGiven >= 3) return if (pos.sideToMove == PieceColor.WHITE) 28000 - ply else -28000 + ply
-            if (pos.blackChecksGiven >= 3) return if (pos.sideToMove == PieceColor.BLACK) 28000 - ply else -28000 + ply
-        }
-        if (pos.variant == ChessVariant.RACING_KINGS) {
-            val wk = ChessBoardEngine.findKing(pos, PieceColor.WHITE)
-            val bk = ChessBoardEngine.findKing(pos, PieceColor.BLACK)
-            if (wk?.rank == 7) return if (pos.sideToMove == PieceColor.WHITE) 28000 - ply else -28000 + ply
-            if (bk?.rank == 7) return if (pos.sideToMove == PieceColor.BLACK) 28000 - ply else -28000 + ply
-        }
+
+        val moves = ChessBoardEngine.generateLegalMoves(pos)
+        val repetitionKey = repetitionHash(pos, moves)
+        terminalScore(ctx, pos, moves, repetitionKey, ply)?.let { return it }
 
         val hash = searchHash(pos)
-        // Repetition & 50-move draw detection (prevents winning sides from blundering into perpetual/threefold draw)
-        if (ply > 0) {
-            val repetitionKey = repetitionHash(pos)
-            if (pos.halfMoveClock >= 100 ||
-                (ctx.gameHistoryHashes[repetitionKey] ?: 0) + (ctx.searchPathHashes[repetitionKey] ?: 0) >= 2) {
-                val inCheck = pos.variant != ChessVariant.ANTICHESS && ChessBoardEngine.isKingInCheck(pos, pos.sideToMove)
-                if (inCheck && ChessBoardEngine.generateLegalMoves(pos).isEmpty()) return -MATE_SCORE + ply
-                return -ctx.contemptCp
-            }
-        }
-
-        val inCheck = pos.variant != ChessVariant.ANTICHESS && ChessBoardEngine.isKingInCheck(pos, pos.sideToMove)
-        val depth = if (inCheck && ply < 24) depthInit + 1 else depthInit
-
-        if (depth <= 0) {
-            return quiescence(ctx, pos, alphaInit, betaInit, 8)
-        }
-
         var alpha = alphaInit
         var beta = betaInit
         val origAlpha = alpha
@@ -1127,20 +1118,9 @@ class MultiEngineCoordinator(
         // Do not count artificial null moves as positions in the legal game history.
         // Repetition-aware search therefore does not use null-move pruning.
 
-        val moves = ChessBoardEngine.generateLegalMoves(pos)
-        if (moves.isEmpty()) {
-            if (pos.variant == ChessVariant.ANTICHESS) return 28000 - ply
-            if (pos.variant == ChessVariant.HORDE) {
-                val whitePieces = pos.board.count { it?.color == PieceColor.WHITE }
-                if (whitePieces == 0) return if (pos.sideToMove == PieceColor.WHITE) -MATE_SCORE + ply else MATE_SCORE - ply
-            }
-            return if (inCheck) -MATE_SCORE + ply else -ctx.contemptCp
-        }
-
         val ordered = orderMoves(ctx, pos, moves, ply, ttBestMoveCode)
         var best = -30000
         var bestMoveCode = 0
-        val repetitionKey = repetitionHash(pos)
         ctx.searchPathHashes[repetitionKey] = (ctx.searchPathHashes[repetitionKey] ?: 0) + 1
 
         try {
@@ -1204,15 +1184,12 @@ class MultiEngineCoordinator(
         return best
     }
 
-    private fun quiescence(ctx: SearchContext, pos: ChessPosition, alphaInit: Int, beta: Int, qDepth: Int): Int =
-        quiescenceSearch(ctx, pos, alphaInit, beta, qDepth, enforceDeadline = true)
-
     private fun quiescenceNoAbort(ctx: SearchContext, pos: ChessPosition, alphaInit: Int, beta: Int, qDepth: Int): Int =
-        quiescenceSearch(ctx, pos, alphaInit, beta, qDepth, enforceDeadline = false)
+        quiescenceSearch(ctx, pos, alphaInit, beta, qDepth, ply = 1, enforceDeadline = false)
 
     private fun quiescenceSearch(
         ctx: SearchContext, pos: ChessPosition, alphaInit: Int, beta: Int, qDepth: Int,
-        enforceDeadline: Boolean
+        ply: Int, enforceDeadline: Boolean
     ): Int {
         ctx.nodes++
         if (enforceDeadline && (ctx.nodes and 255L) == 0L && System.currentTimeMillis() > ctx.deadlineMs) {
@@ -1221,44 +1198,43 @@ class MultiEngineCoordinator(
         }
         if (ctx.searchAborted) return 0
         val legal = ChessBoardEngine.generateLegalMoves(pos)
-        val inCheck = pos.variant != ChessVariant.ANTICHESS && ChessBoardEngine.isKingInCheck(pos, pos.sideToMove)
-        if (legal.isEmpty()) {
-            if (pos.variant == ChessVariant.ANTICHESS) return MATE_SCORE
-            return if (inCheck) -MATE_SCORE else -ctx.contemptCp
-        }
-        if (pos.halfMoveClock >= 100) return -ctx.contemptCp
+        val currentKey = repetitionHash(pos, legal)
+        terminalScore(ctx, pos, legal, currentKey, ply)?.let { return it }
+        val inCheck = ChessBoardEngine.isKingInCheck(pos, pos.sideToMove)
         val standPat = staticEvaluate(pos, ctx.contemptCp)
-        // Cap check extensions to avoid unbounded checking sequences.
-        if (qDepth <= 0 && !inCheck) return standPat
+        // Standing pat is not an option for a forced capture or the last chance to tie the race.
+        val mustReply = inCheck || when (pos.variant) {
+            ChessVariant.ANTICHESS -> legal.first().isEnPassant || pos.pieceAt(legal.first().to) != null
+            ChessVariant.RACING_KINGS -> ChessBoardEngine.findKing(pos, PieceColor.WHITE)?.rank == 7
+            else -> false
+        }
+        // At a quiet horizon, the static score is sound. Still extend forced check evasions,
+        // compulsory Antichess captures and a Racing Kings equalizing move at the horizon.
+        if (qDepth <= 0 && !mustReply) return standPat
         if (qDepth <= -4) {
-            // Do not turn an unresolved check into a legal stand-pat. Discard the
+            // Do not turn an unresolved forced move into a legal stand-pat. Discard the
             // iteration; a bounded emergency fallback uses an explicitly neutral score.
             if (enforceDeadline) ctx.searchAborted = true
             return 0
         }
         var alpha = alphaInit
-        if (!inCheck) {
+        if (!mustReply) {
             if (standPat >= beta) return beta
             if (pos.variant == ChessVariant.STANDARD && standPat + 980 < alpha) return alpha
             if (standPat > alpha) alpha = standPat
         }
-        val candidates = (if (inCheck) legal else legal.filter {
+        val candidates = (if (mustReply) legal else legal.filter {
             pos.pieceAt(it.to) != null || it.isEnPassant || it.promotion != null
         }).sortedByDescending { m ->
             val victimVal = if (m.isEnPassant) PieceType.PAWN.valueCp else (pos.pieceAt(m.to)?.type?.valueCp ?: 0)
             val attackerVal = pos.pieceAt(m.from)?.type?.valueCp ?: 100
             10 * victimVal - attackerVal + (m.promotion?.valueCp ?: 0)
         }
-        for (move in if (inCheck) candidates else candidates.take(12)) {
+        for (move in if (mustReply) candidates else candidates.take(12)) {
             val next = ChessBoardEngine.applyMoveUnchecked(pos, move)
-            val currentKey = repetitionHash(pos)
             ctx.searchPathHashes[currentKey] = (ctx.searchPathHashes[currentKey] ?: 0) + 1
-            val nextKey = repetitionHash(next)
-            val nextRepeated = (ctx.gameHistoryHashes[nextKey] ?: 0) + (ctx.searchPathHashes[nextKey] ?: 0) >= 2
-            val nextMated = nextRepeated && ChessBoardEngine.isKingInCheck(next, next.sideToMove) && ChessBoardEngine.generateLegalMoves(next).isEmpty()
             val score = try {
-                if (nextRepeated && !nextMated) ctx.contemptCp
-                else -quiescenceSearch(ctx, next, -beta, -alpha, qDepth - 1, enforceDeadline)
+                -quiescenceSearch(ctx, next, -beta, -alpha, qDepth - 1, ply + 1, enforceDeadline)
             } finally {
                 val count = (ctx.searchPathHashes[currentKey] ?: 1) - 1
                 if (count == 0) ctx.searchPathHashes.remove(currentKey) else ctx.searchPathHashes[currentKey] = count
@@ -1312,11 +1288,12 @@ class MultiEngineCoordinator(
         seenHashes.add(repetitionHash(pos))
 
         repeat(maxPlies - 1) {
-            val repetitionKey = repetitionHash(cur)
-            if (!seenHashes.add(repetitionKey)) return line
-            val h = searchHash(cur)
             val legal = ChessBoardEngine.generateLegalMoves(cur)
-            if (legal.isEmpty()) return line
+            val repetitionKey = repetitionHash(cur, legal)
+            if (!seenHashes.add(repetitionKey)) return line
+            val repeated = (ctx.gameHistoryHashes[repetitionKey] ?: 0) >= 2
+            if (ChessBoardEngine.terminalStatus(cur, legal, repeated) != null) return line
+            val h = searchHash(cur)
 
             val ttIdx = h.toInt() and TT_MASK
             val ttMove = if (ctx.ttFlags[ttIdx].toInt() != 0 && ctx.ttKeys[ttIdx] == h) {

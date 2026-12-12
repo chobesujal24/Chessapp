@@ -1013,7 +1013,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         val modelLabel = _neuralMaiaSelection.value.label
         val approxCp = barEval?.scoreCpWhite ?: winProbToApproxCp(predicted.winProbWhite)
         val pvLines = predicted.topMoves.take(3).mapIndexed { idx, item ->
-            val spoken = ChessBoardEngine.sanToSpoken(item.san)
+            val spoken = ChessBoardEngine.sanToSpoken(item.san, pos.variant)
             PvLine(
                 rank = idx + 1,
                 scoreCp = approxCp,
@@ -1037,7 +1037,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             pvLines = pvLines,
             maiaPredictionUci = top.move.uci,
             maiaPredictionSan = top.san,
-            maiaPredictionSpoken = ChessBoardEngine.sanToSpoken(top.san),
+            maiaPredictionSpoken = ChessBoardEngine.sanToSpoken(top.san, pos.variant),
             maiaConfidence = top.confidence,
             maiaWinProbWhite = predicted.winProbWhite,
             maiaPredictsCurrent = true,
@@ -1073,7 +1073,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                     fen = fen,
                     sample = sampleFusion
                 )
-                FusionBlender.fusionPvLines(result.copy(ranked = result.ranked.take(opts.multiPv)), baseLines, fen)
+                FusionBlender.fusionPvLines(result.copy(ranked = result.ranked.take(opts.multiPv)), baseLines, fen, variant = variant)
             }.getOrElse { emptyList() }
         } else if (applyFusion) emptyList() else pvLines
         if (applyFusion && blendedLines.isEmpty()) return copy(
@@ -1092,7 +1092,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             opponentReplySan = if (didBlend) topLine?.movesSan?.getOrNull(1) else opponentReplySan,
             maiaPredictionUci = top.move.uci,
             maiaPredictionSan = top.san,
-            maiaPredictionSpoken = ChessBoardEngine.sanToSpoken(top.san),
+            maiaPredictionSpoken = ChessBoardEngine.sanToSpoken(top.san, variant),
             maiaConfidence = top.confidence,
             maiaWinProbWhite = predicted.winProbWhite,
             maiaPredictsCurrent = predicted.predictsCurrent
@@ -1188,7 +1188,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                         mateIn = bar?.mateIn,
                         maiaPredictionUci = top.move.uci,
                         maiaPredictionSan = top.san,
-                        maiaPredictionSpoken = ChessBoardEngine.sanToSpoken(top.san),
+                        maiaPredictionSpoken = ChessBoardEngine.sanToSpoken(top.san, ChessVariant.STANDARD),
                         maiaConfidence = top.confidence,
                         maiaWinProbWhite = predicted.winProbWhite,
                         maiaPredictsCurrent = predicted.predictsCurrent,
