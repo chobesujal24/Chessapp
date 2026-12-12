@@ -387,10 +387,11 @@ object FusionBlender {
         result: FusionBlendResult,
         engineLines: List<PvLine>,
         fen: String,
-        label: String = FUSION_ALPHA_LABEL
+        label: String = FUSION_ALPHA_LABEL,
+        variant: ChessVariant = ChessVariant.STANDARD
     ): List<PvLine> {
         if (result.ranked.isEmpty()) return emptyList()
-        val position = runCatching { ChessBoardEngine.fromFen(fen) }.getOrNull() ?: return emptyList()
+        val position = runCatching { ChessBoardEngine.fromFen(fen, variant) }.getOrNull() ?: return emptyList()
         val engineByMove = HashMap<String, PvLine>(engineLines.size * 2)
         for (line in engineLines) {
             val first = line.movesUci.firstOrNull()?.lowercase() ?: continue
@@ -409,7 +410,7 @@ object FusionBlender {
             } else {
                 val move = legalMoves[rankedMove.move]
                 val san = move?.let { ChessBoardEngine.moveToSan(position, it) } ?: rankedMove.move
-                val spoken = ChessBoardEngine.sanToSpoken(san)
+                val spoken = ChessBoardEngine.sanToSpoken(san, position.variant)
                 PvLine(
                     rank = index + 1,
                     scoreCp = 0,

@@ -177,7 +177,11 @@ object ChessBoardEngine {
         val side = if (parts.getOrNull(1) == "b") PieceColor.BLACK else PieceColor.WHITE
         val rawCastling = parts.getOrNull(2)?.takeIf { it != "-" } ?: ""
         // Preserve the original Chess960 rook files even if another rook is promoted later.
-        val castling = if (variant == ChessVariant.CHESS960) normalize960Rights(rawCastling, board) else rawCastling
+        val castling = when (variant) {
+            ChessVariant.CHESS960 -> normalize960Rights(rawCastling, board)
+            ChessVariant.ANTICHESS, ChessVariant.RACING_KINGS -> ""
+            else -> rawCastling
+        }
         val ep = parts.getOrNull(3)?.takeIf { it != "-" }?.let { Square.fromAlgebraic(it) }
         val hasCheckCounts = variant == ChessVariant.THREE_CHECK && parts.getOrNull(4)?.contains('+') == true
         val counts = if (hasCheckCounts) parts[4].split('+') else emptyList()
@@ -224,6 +228,7 @@ object ChessBoardEngine {
     private fun castleRookFile(pos: ChessPosition, color: PieceColor, kingFile: Int, kingside: Boolean): Int? {
         val rank = if (color == PieceColor.WHITE) 0 else 7
         if (pos.variant != ChessVariant.CHESS960) {
+            if (kingFile != 4) return null
             val flag = if (color == PieceColor.WHITE) { if (kingside) 'K' else 'Q' } else { if (kingside) 'k' else 'q' }
             val file = if (kingside) 7 else 0
             return file.takeIf { flag in pos.castlingRights && pos.pieceAt(file, rank) == Piece(color, PieceType.ROOK) }
@@ -235,7 +240,11 @@ object ChessBoardEngine {
         }
     }
 
-    fun generateLegalMoves(pos: ChessPosition): List<ChessMove> {
+    fun generateLegalMoves(pos: ChessPosition): List<ChessMove> =
+        if (variantOutcome(pos) != null) emptyList() else generateBoardMoves(pos)
+
+    // Racing Kings needs the board moves to decide if Black can still equalize.
+    private fun generateBoardMoves(pos: ChessPosition): List<ChessMove> {
         val pseudo = generatePseudoLegalMoves(pos)
         if (pos.variant == ChessVariant.ANTICHESS) {
             val captures = pseudo.filter { m ->
@@ -296,7 +305,10 @@ object ChessBoardEngine {
                                 (target.rank == (if (side == PieceColor.WHITE) 5 else 2) ||
                                     (pos.variant == ChessVariant.HORDE && side == PieceColor.BLACK && target.rank == 1))) {
                                 val captured = pos.pieceAt(nf, from.rank)
-                                if (captured == Piece(side.opposite(), PieceType.PAWN)) {
+                                // The double-pushed pawn's original square must be vacant;
+                                // otherwise this is not a possible en-passant right.
+                                if (captured == Piece(side.opposite(), PieceType.PAWN) &&
+                                    pos.pieceAt(nf, target.rank + dir) == null) {
                                     moves.add(ChessMove(from, target, isEnPassant = true))
                                 }
                             }
@@ -466,7 +478,7 @@ object ChessBoardEngine {
     fun applyMove(pos: ChessPosition, move: ChessMove): ChessPosition? {
         val candidates = generateLegalMoves(pos)
         val legal = candidates.firstOrNull { it == move } ?: candidates.firstOrNull {
-            it.from == move.from && it.to == move.to &&
+            it.from == move.from && (it.to == move.to || (it.chess960Castle && it.uci == move.uci)) &&
                 (!move.isCastle || it.isCastle) &&
                 (move.promotion == null || it.promotion == move.promotion) &&
                 it.dropPiece == move.dropPiece
@@ -538,12 +550,18 @@ object ChessBoardEngine {
                                 }
                             }
                         }
+                        // The blast can remove a home rook or king outside the capture square.
+                        if (newCastling.isNotEmpty()) {
+                            newCastling = FenValidation.sanitizeCastlingRights(newBoard, newCastling).removePrefix("-")
+                        }
                     }
                 }
 
                 if (moving.type == PieceType.PAWN) {
                     newHalf = 0
-                    if (abs(move.to.rank - move.from.rank) == 2) {
+                    // A Horde double push from rank one does not grant en passant. Still accept
+                    // an explicit rank-two target when replaying a legacy imported FEN.
+                    if (abs(move.to.rank - move.from.rank) == 2 && move.from.rank != 0) {
                         newEp = Square(move.from.file, (move.from.rank + move.to.rank) / 2)
                     }
                 }
@@ -584,8 +602,7 @@ object ChessBoardEngine {
             blackPocket = blackPocket,
             externalStateComplete = pos.externalStateComplete
         )
-        val gaveCheck = isKingInCheck(nextPos, side.opposite())
-        return if (gaveCheck && pos.variant == ChessVariant.THREE_CHECK) {
+        return if (pos.variant == ChessVariant.THREE_CHECK && isKingInCheck(nextPos, side.opposite())) {
             if (side == PieceColor.WHITE) nextPos.copy(whiteChecksGiven = pos.whiteChecksGiven + 1)
             else nextPos.copy(blackChecksGiven = pos.blackChecksGiven + 1)
         } else {
@@ -602,6 +619,7 @@ object ChessBoardEngine {
     }
 
     fun isKingInCheck(pos: ChessPosition, color: PieceColor): Boolean {
+        if (pos.variant == ChessVariant.ANTICHESS) return false
         val kingSq = findKing(pos, color) ?: return false
         return isSquareAttacked(pos, kingSq, color.opposite())
     }
@@ -766,17 +784,27 @@ object ChessBoardEngine {
             }
         }
         val next = applyMoveUnchecked(pos, move)
-        if (pos.variant != ChessVariant.ANTICHESS && isKingInCheck(next, next.sideToMove)) {
-            sb.append(if (generateLegalMoves(next).isEmpty()) '#' else '+')
+        // A decisive variant result also gets '#', even when the opponent wins in Antichess.
+        when {
+            pos.variant == ChessVariant.ANTICHESS -> if (generateLegalMoves(next).isEmpty()) sb.append('#')
+            variantOutcome(next)?.winner != null -> sb.append('#')
+            isKingInCheck(next, next.sideToMove) -> sb.append(if (generateBoardMoves(next).isEmpty()) '#' else '+')
         }
         return sb.toString()
     }
 
-    fun sanToSpoken(san: String): String {
+    fun sanToSpoken(san: String, variant: ChessVariant = ChessVariant.STANDARD): String {
         val clean = san.trim()
+        val suffix = when {
+            clean.endsWith('#') -> when (variant) {
+                ChessVariant.STANDARD, ChessVariant.CHESS960, ChessVariant.CRAZYHOUSE -> " checkmate"
+                else -> " game over"
+            }
+            clean.endsWith('+') -> " check"
+            else -> ""
+        }
         val castle = clean.trimEnd('+', '#')
         if (castle == "O-O" || castle == "O-O-O") {
-            val suffix = if (clean.endsWith('#')) " checkmate" else if (clean.endsWith('+')) " check" else ""
             return (if (castle == "O-O") "Castles kingside" else "Castles queenside") + suffix
         }
         if (clean.isEmpty()) return ""
@@ -805,9 +833,7 @@ object ChessBoardEngine {
             val promo = PieceType.fromChar(body.substringAfter('=').firstOrNull() ?: 'q')?.spokenName ?: "Queen"
             sb.append(" promotes to ").append(promo)
         }
-        if (clean.endsWith("#")) sb.append(" checkmate")
-        else if (clean.endsWith("+")) sb.append(" check")
-        return sb.toString().trim()
+        return sb.append(suffix).toString().trim()
     }
 
     fun classifyMoveQuality(evalDeltaForMoverCp: Int, isTopEngineMove: Boolean, isBook: Boolean = false): MoveQuality {
@@ -887,7 +913,7 @@ object ChessBoardEngine {
         }
         val threatText = if (topThreatMove != null && topThreatScore >= 180) {
             val san = moveToSan(oppPos, topThreatMove)
-            "${opp.displayName()} threatens ${sanToSpoken(san)}"
+            "${opp.displayName()} threatens ${sanToSpoken(san, pos.variant)}"
         } else {
             ""
         }
@@ -896,7 +922,8 @@ object ChessBoardEngine {
         return motifs.toList() to threatText
     }
 
-    fun evaluateGameStatus(pos: ChessPosition, positionHistory: List<ChessPosition>): GameStatus {
+    /** Variant objectives that can end the game even with playable pieces on the board. */
+    private fun variantOutcome(pos: ChessPosition): GameStatus? {
         val side = pos.sideToMove
 
         when (pos.variant) {
@@ -909,13 +936,11 @@ object ChessBoardEngine {
                 }
             }
             ChessVariant.KING_OF_THE_HILL -> {
-                val center = setOf(Square(3, 3), Square(4, 3), Square(3, 4), Square(4, 4))
-                val wk = findKing(pos, PieceColor.WHITE)
-                val bk = findKing(pos, PieceColor.BLACK)
-                if (wk in center) {
+                fun onHill(sq: Square?) = sq != null && sq.file in 3..4 && sq.rank in 3..4
+                if (onHill(findKing(pos, PieceColor.WHITE))) {
                     return GameStatus(GameTermination.VARIANT_WIN, PieceColor.WHITE, "White wins — King of the Hill!", "1-0")
                 }
-                if (bk in center) {
+                if (onHill(findKing(pos, PieceColor.BLACK))) {
                     return GameStatus(GameTermination.VARIANT_WIN, PieceColor.BLACK, "Black wins — King of the Hill!", "0-1")
                 }
             }
@@ -930,18 +955,15 @@ object ChessBoardEngine {
                 }
             }
             ChessVariant.HORDE -> {
-                val whitePieces = pos.board.count { it?.color == PieceColor.WHITE }
-                if (whitePieces == 0) {
+                if (pos.board.none { it?.color == PieceColor.WHITE }) {
                     return GameStatus(GameTermination.VARIANT_WIN, PieceColor.BLACK, "Black wins — Horde eliminated!", "0-1")
                 }
             }
             ChessVariant.ANTICHESS -> {
-                val whitePieces = pos.board.count { it?.color == PieceColor.WHITE }
-                val blackPieces = pos.board.count { it?.color == PieceColor.BLACK }
-                if (whitePieces == 0) {
+                if (pos.board.none { it?.color == PieceColor.WHITE }) {
                     return GameStatus(GameTermination.VARIANT_WIN, PieceColor.WHITE, "White wins Antichess!", "1-0")
                 }
-                if (blackPieces == 0) {
+                if (pos.board.none { it?.color == PieceColor.BLACK }) {
                     return GameStatus(GameTermination.VARIANT_WIN, PieceColor.BLACK, "Black wins Antichess!", "0-1")
                 }
             }
@@ -956,8 +978,8 @@ object ChessBoardEngine {
                 if (bOn8) {
                     return GameStatus(GameTermination.VARIANT_WIN, PieceColor.BLACK, "Black wins Racing Kings!", "0-1")
                 }
-                if (wOn8 && (side == PieceColor.WHITE || generateLegalMoves(pos).none {
-                        pos.pieceAt(it.from)?.type == PieceType.KING && it.to.rank == 7
+                if (wOn8 && (side == PieceColor.WHITE || bk?.rank != 6 || generateBoardMoves(pos).none {
+                        it.from == bk && it.to.rank == 7
                     })) {
                     return GameStatus(GameTermination.VARIANT_WIN, PieceColor.WHITE, "White wins Racing Kings!", "1-0")
                 }
@@ -965,8 +987,21 @@ object ChessBoardEngine {
             else -> Unit
         }
 
-        val legal = generateLegalMoves(pos)
+        return null
+    }
+
+    fun evaluateGameStatus(pos: ChessPosition, positionHistory: List<ChessPosition>): GameStatus {
+        val repeated = positionHistory.size >= 2 && repetitionKey(pos).let { key ->
+            positionHistory.count { it.variant == pos.variant && repetitionKey(it) == key } >= 2
+        }
+        return terminalStatus(pos, generateLegalMoves(pos), repeated) ?: GameStatus()
+    }
+
+    /** Shared adjudication for Studio and search. [legal] must be the full, unrestricted move list. */
+    internal fun terminalStatus(pos: ChessPosition, legal: List<ChessMove>, repeated: Boolean): GameStatus? {
         if (legal.isEmpty()) {
+            variantOutcome(pos)?.let { return it }
+            val side = pos.sideToMove
             if (pos.variant == ChessVariant.ANTICHESS) {
                 val winResult = if (side == PieceColor.WHITE) "1-0" else "0-1"
                 return GameStatus(GameTermination.VARIANT_WIN, side, "${side.displayName()} wins Antichess (no legal moves)!", winResult)
@@ -986,9 +1021,7 @@ object ChessBoardEngine {
             return GameStatus(GameTermination.FIFTY_MOVE_RULE, null, "Draw by 50-move rule", "1/2-1/2")
         }
 
-        val currentKey = repetitionKey(pos)
-        val priorMatches = positionHistory.count { repetitionKey(it) == currentKey }
-        if (priorMatches >= 2) {
+        if (repeated) {
             return GameStatus(GameTermination.THREEFOLD_REPETITION, null, "Draw by threefold repetition", "1/2-1/2")
         }
 
@@ -996,7 +1029,7 @@ object ChessBoardEngine {
             return GameStatus(GameTermination.INSUFFICIENT_MATERIAL, null, "Draw by insufficient material", "1/2-1/2")
         }
 
-        return GameStatus()
+        return null
     }
 
     private fun repetitionKey(pos: ChessPosition): String {
@@ -1015,6 +1048,8 @@ object ChessBoardEngine {
     }
 
     private fun isInsufficientMaterial(pos: ChessPosition): Boolean {
+        // Skip the endgame-specific scans and allocations at most search nodes.
+        if (pos.board.any { it?.type == PieceType.PAWN || it?.type == PieceType.QUEEN }) return false
         return when (pos.variant) {
             ChessVariant.STANDARD, ChessVariant.CHESS960 -> standardInsufficientMaterial(pos)
             ChessVariant.THREE_CHECK -> {

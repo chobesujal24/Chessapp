@@ -1,7 +1,9 @@
 package com.example.viewmodel
 
 import android.app.Application
+import android.content.ComponentCallbacks2
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.Uri
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
@@ -478,8 +480,20 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     private val livePlayedUcis = mutableListOf<String>()
     private var lastLiveRecognizedOpening: String = ""
     private var activeLiveGameKey: String? = null
+    private var liveSessionGeneration = 0L
+    private var liveDemandSettingsGeneration = 0L
+    private var liveAnalysisGeneration = 0L
+    private val memoryCallbacks = object : ComponentCallbacks2 {
+        override fun onTrimMemory(level: Int) {
+            if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL) onLowMemoryPressure()
+        }
+        override fun onConfigurationChanged(newConfig: Configuration) = Unit
+        @Deprecated("Deprecated in Java")
+        override fun onLowMemory() = onLowMemoryPressure()
+    }
 
     init {
+        application.registerComponentCallbacks(memoryCallbacks)
         val restoreBookGeneration = openingBookGeneration.get()
         viewModelScope.launch {
             // Ask the device how much engine it can afford before anything loads a profile.
@@ -620,6 +634,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     }
 
     override fun onCleared() {
+        getApplication<Application>().unregisterComponentCallbacks(memoryCallbacks)
         studioBarJob?.cancel()
         liveBarJob?.cancel()
         studioEvalJob?.cancel()
@@ -1013,7 +1028,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         val modelLabel = _neuralMaiaSelection.value.label
         val approxCp = barEval?.scoreCpWhite ?: winProbToApproxCp(predicted.winProbWhite)
         val pvLines = predicted.topMoves.take(3).mapIndexed { idx, item ->
-            val spoken = ChessBoardEngine.sanToSpoken(item.san)
+            val spoken = ChessBoardEngine.sanToSpoken(item.san, pos.variant)
             PvLine(
                 rank = idx + 1,
                 scoreCp = approxCp,
@@ -1037,7 +1052,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             pvLines = pvLines,
             maiaPredictionUci = top.move.uci,
             maiaPredictionSan = top.san,
-            maiaPredictionSpoken = ChessBoardEngine.sanToSpoken(top.san),
+            maiaPredictionSpoken = ChessBoardEngine.sanToSpoken(top.san, pos.variant),
             maiaConfidence = top.confidence,
             maiaWinProbWhite = predicted.winProbWhite,
             maiaPredictsCurrent = true,
@@ -1073,7 +1088,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                     fen = fen,
                     sample = sampleFusion
                 )
-                FusionBlender.fusionPvLines(result.copy(ranked = result.ranked.take(opts.multiPv)), baseLines, fen)
+                FusionBlender.fusionPvLines(result.copy(ranked = result.ranked.take(opts.multiPv)), baseLines, fen, variant = variant)
             }.getOrElse { emptyList() }
         } else if (applyFusion) emptyList() else pvLines
         if (applyFusion && blendedLines.isEmpty()) return copy(
@@ -1092,7 +1107,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             opponentReplySan = if (didBlend) topLine?.movesSan?.getOrNull(1) else opponentReplySan,
             maiaPredictionUci = top.move.uci,
             maiaPredictionSan = top.san,
-            maiaPredictionSpoken = ChessBoardEngine.sanToSpoken(top.san),
+            maiaPredictionSpoken = ChessBoardEngine.sanToSpoken(top.san, variant),
             maiaConfidence = top.confidence,
             maiaWinProbWhite = predicted.winProbWhite,
             maiaPredictsCurrent = predicted.predictsCurrent
@@ -1188,7 +1203,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                         mateIn = bar?.mateIn,
                         maiaPredictionUci = top.move.uci,
                         maiaPredictionSan = top.san,
-                        maiaPredictionSpoken = ChessBoardEngine.sanToSpoken(top.san),
+                        maiaPredictionSpoken = ChessBoardEngine.sanToSpoken(top.san, ChessVariant.STANDARD),
                         maiaConfidence = top.confidence,
                         maiaWinProbWhite = predicted.winProbWhite,
                         maiaPredictsCurrent = predicted.predictsCurrent,
@@ -1370,6 +1385,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
      * Every toggle that changes live search policy must call this before restarting.
      */
     private fun cancelLiveAnalysisJobs() {
+        liveAnalysisGeneration++
         liveEvalJob?.cancel()
         liveBarJob?.cancel()
         neuralLiveJob?.cancel()
@@ -1379,6 +1395,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun selectLiveSite(site: LiveChessSite, botPractice: Boolean = false) {
+        liveSessionGeneration++
         cancelLiveAnalysisJobs()
         lastLiveEvaluatedPos = null
         lastLiveEvaluatedEval = null
@@ -1418,6 +1435,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         val nextKey = LiveOriginPolicy.extractLiveGameKey(url) ?: return false
         val prevKey = activeLiveGameKey
         if (nextKey == prevKey) return false
+        liveSessionGeneration++
         activeLiveGameKey = nextKey
         if (prevKey == null) return false
         cancelLiveAnalysisJobs()
@@ -1466,6 +1484,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         if (_liveAnalysisPaused.value == paused) return
         _liveAnalysisPaused.value = paused
         if (paused) {
+            liveSessionGeneration++
             cancelLiveAnalysisJobs()
             coachStreamJob?.cancel()
             voiceEngine.stop()
@@ -1506,6 +1525,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun disconnectLiveSession() {
+        liveSessionGeneration++
         cancelLiveAnalysisJobs()
         _liveState.update { it.clearedForDisconnect() }
     }
@@ -1654,6 +1674,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
 
         // A new observed board is a new question for the neural helper.
         cancelLiveAnalysisJobs()
+        val analysisGeneration = liveAnalysisGeneration
         liveEvalJob = viewModelScope.launch {
             val s = settings.value
             val observed = ChessBoardEngine.fromFen(fen, ChessVariant.STANDARD)
@@ -1827,6 +1848,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             }
 
             var finalEval: EngineEvaluation? = null
+            var searchFailure: String? = null
             // Keep live native Stockfish threads (<=2) and hash (<=64 MB) aligned with
             // barProfile while Chromium WebView(s) are live so alternating bar/main searches
             // do not free & reallocate ThreadPool/SharedHistories/TT mid-game.
@@ -1868,6 +1890,10 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 if (_liveAnalysisPaused.value || _liveState.value.detectedFen != fen ||
                     (s.movesOnDemand && (_liveState.value.demandSquare != demandSelection ||
                         _liveState.value.demandSequence != demandSequence))) return@collect
+                if (update.failureReason != null) {
+                    searchFailure = update.failureReason
+                    return@collect
+                }
                 // Keep overlay identity tied to the observed board while the engine searches
                 // a hypothetical side-to-move; never treat that score as the real-position bar.
                 val blended = if (specialFusionPrediction != null) update.evaluation.withNeuralMerged(
@@ -1922,7 +1948,13 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             }
 
             val eval = finalEval ?: run {
-                _liveState.update { if (it.detectedFen == fen) it.copy(isEvaluating = false) else it }
+                // An interim PV is not a completed answer. A superseded search must not
+                // erase a newer same-FEN request (or another demand-square selection).
+                currentCoroutineContext().ensureActive()
+                if (analysisGeneration == liveAnalysisGeneration) {
+                    _liveState.update { it.clearIncompleteSearch(fen, if (s.movesOnDemand) demandSequence else null) }
+                    _statusBanner.value = searchFailure ?: "Analysis did not complete. Please retry."
+                }
                 return@launch
             }
             if (_liveState.value.detectedFen != fen) return@launch
@@ -3163,6 +3195,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             }
 
             var finalEval: EngineEvaluation? = null
+            var studioSearchFailure: String? = null
             engineCoordinator.evaluatePositionStream(
                 pos = pos,
                 profiles = profiles,
@@ -3176,6 +3209,10 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 fusionStockfish = if (useStudioFusion) s.fusionAlpha else null
             ).collect { update ->
                 if (_studioState.value.position.toFen() != targetFen) return@collect
+                if (update.failureReason != null) {
+                    studioSearchFailure = update.failureReason
+                    return@collect
+                }
                 // Reply mode on our turn asks Maia as soon as the engine has one line.
                 if (pos.variant == ChessVariant.STANDARD && neuralMaia.selected() && neuralStudioJob?.isActive != true &&
                     update.evaluation.pvLines.isNotEmpty() && neuralPredictionRequestedFen != targetFen
@@ -3237,7 +3274,16 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                     evaluateStudioBar(pos, stSnapshot.positionHistory)
                 }
             }
-            val eval = finalEval ?: return@launch
+            val eval = finalEval ?: run {
+                currentCoroutineContext().ensureActive()
+                if (studioSearchFailure != null && _studioState.value.position.toFen() == targetFen) {
+                    _studioState.update {
+                        if (it.position.toFen() == targetFen) it.copy(evaluation = null, isEvaluating = false) else it
+                    }
+                    _statusBanner.value = studioSearchFailure
+                }
+                return@launch
+            }
             // Guard against stale async result overwriting a newer position
             if (_studioState.value.position.toFen() != targetFen) return@launch
 
@@ -4207,17 +4253,28 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
 
     fun setMovesOnDemand(enabled: Boolean) {
         cancelLiveAnalysisJobs()
+        val session = liveSessionGeneration
+        val demandRequest = ++liveDemandSettingsGeneration
         _liveState.update { it.copy(demandSquare = null, evaluation = null, barEvaluation = null, bookMoves = emptyList(), isEvaluating = false) }
         viewModelScope.launch {
             prefsStore.setMovesOnDemand(enabled)
-            val live = _liveState.value
-            if (!enabled && live.boardDetected && !_liveAnalysisPaused.value) {
-                // Wait for the settings flow to observe the persisted preference before restarting.
-                // Bounded so a failed preference write can never leak this coroutine; the
-                // restart still reads whatever settings are current at launch.
-                kotlinx.coroutines.withTimeoutOrNull(1_000) { settings.first { !it.movesOnDemand } }
-                evaluateLiveFen(live.detectedFen, live.orientationWhite, live.detectedHost, speakAlert = false)
-            }
+            if (!enabled) restartCurrentLiveSession(
+                session = session,
+                awaitSettings = {
+                    kotlinx.coroutines.withTimeoutOrNull(1_000) { settings.first { !it.movesOnDemand }; true } ?: false
+                },
+                currentSession = { liveSessionGeneration },
+                currentState = {
+                    _liveState.value.takeIf { live ->
+                        live.boardDetected && live.detectedFen.isNotBlank() &&
+                            !_liveAnalysisPaused.value && !settings.value.movesOnDemand &&
+                            demandRequest == liveDemandSettingsGeneration
+                    }
+                },
+                restart = { live ->
+                    evaluateLiveFen(live.detectedFen, live.orientationWhite, live.detectedHost, speakAlert = false)
+                }
+            )
         }
     }
 

@@ -11,6 +11,29 @@ import org.junit.Test
 
 class MultiEngineCoordinatorTest {
 
+    @Test fun incompleteRestrictedSearchIsExplicitAndNeverAFinalScore() {
+        val pos = ChessBoardEngine.initialPosition()
+        val failure = incompleteRestrictedSearch(pos, "Stockfish")
+        assertFalse(failure.isFinal)
+        assertNotNull(failure.failureReason)
+        assertTrue(failure.evaluation.pvLines.isEmpty())
+        assertEquals(pos.toFen(), failure.evaluation.fen)
+    }
+
+    @Test fun localSearchHonorsRootRestrictionsWithoutRestrictingReplies() = kotlinx.coroutines.runBlocking {
+        val coordinator = MultiEngineCoordinator()
+        try {
+            val pos = ChessBoardEngine.initialPosition()
+            val profile = EngineProfile("local", "Local", EngineKind.WASM_FALLBACK, depth = 2, searchMoves = listOf("a2a3"))
+            val pv = coordinator.evaluatePosition(pos, listOf(profile)).pvLines.single()
+            assertEquals("a2a3", pv.movesUci.first())
+            assertTrue(pv.movesUci.size > 1)
+            val invalid = coordinator.evaluatePosition(pos, listOf(profile.copy(searchMoves = listOf("a2a5"))))
+            assertTrue(invalid.pvLines.isEmpty())
+            assertEquals(0, invalid.depth)
+        } finally { coordinator.close() }
+    }
+
     @Test fun fusionWithoutAndroidContextNeverFallsBackToRawStockfish() = kotlinx.coroutines.runBlocking {
         val coordinator = MultiEngineCoordinator()
         try {

@@ -532,7 +532,7 @@ object GameReviewAnalyzer {
         val afterPv = afterEval.pvLines.firstOrNull()
         val movesUci = (listOf(forcedMove.uci) + afterPv?.movesUci.orEmpty()).take(8)
         val movesSan = (listOf(san) + afterPv?.movesSan.orEmpty()).take(8)
-        val spokenFirst = ChessBoardEngine.sanToSpoken(san)
+        val spokenFirst = ChessBoardEngine.sanToSpoken(san, posBefore.variant)
         val pvSpoken = (listOf(spokenFirst) + afterPv?.pvSpoken.orEmpty()).take(8)
         val source = afterPv?.sourceEngine
             ?: afterEval.activeEngineNames.firstOrNull { it != "Local rules" }

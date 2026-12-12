@@ -262,7 +262,7 @@ class PersistentUciWsClient(
                 val san = ChessBoardEngine.moveToSan(cur, m)
                 verifiedUci.add(m.uci)
                 pvSans.add(san)
-                pvSpoken.add(ChessBoardEngine.sanToSpoken(san))
+                pvSpoken.add(ChessBoardEngine.sanToSpoken(san, cur.variant))
                 cur = ChessBoardEngine.applyMoveUnchecked(cur, m)
             }
 
