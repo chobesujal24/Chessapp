@@ -37,9 +37,30 @@ class LiveSearchLifecycleTest {
         second.join()
         assertEquals(listOf("B"), restarted)
 
-        // A preference write that never becomes visible must not trigger a restart.
+        // A preference wait timeout must still restart the current board.
         restartCurrentLiveSession(2, { false }, { session }, { position }, { restarted.add(it) })
-        assertEquals(listOf("B"), restarted)
+        assertEquals(listOf("B", "A"), restarted)
+    }
+
+    @Test fun timeoutRestartReadsLatestBoardAndStillHonorsSessionAndPauseGuards() = runTest {
+        var session = 1L
+        var position: String? = "old"
+        val gate = CompletableDeferred<Boolean>()
+        val restarted = mutableListOf<String>()
+        val job = launch {
+            restartCurrentLiveSession(1, { gate.await() }, { session }, { position }, { restarted.add(it) })
+        }
+        runCurrent()
+        position = "latest"
+        gate.complete(false)
+        job.join()
+        assertEquals(listOf("latest"), restarted)
+
+        session++
+        restartCurrentLiveSession(1, { false }, { session }, { position }, { restarted.add(it) })
+        position = null // paused, disconnected, or no board
+        restartCurrentLiveSession<String>(2, { false }, { session }, { position }, { restarted.add(it) })
+        assertEquals(listOf("latest"), restarted)
     }
 
     @Test fun unrestrictedMissingFinalKeepsStreamedEvaluationAndBar() {
@@ -64,5 +85,19 @@ class LiveSearchLifecycleTest {
         assertFalse(cleared.isEvaluating)
         assertEquals(state, state.clearIncompleteSearch(fen, 7))
         assertEquals(state, state.clearIncompleteSearch("another position", 8))
+    }
+
+    @Test fun incompleteSearchCannotTouchAnotherBoardOrDisconnectedState() {
+        val fen = ChessBoardEngine.STANDARD_START_FEN
+        val state = LiveArenaUiState(boardDetected = true, detectedFen = fen, isEvaluating = true)
+        for (demand in listOf(null, 0L)) {
+            assertEquals(state, state.clearIncompleteSearch("other board", demand))
+            val disconnected = state.copy(boardDetected = false)
+            assertEquals(disconnected, disconnected.clearIncompleteSearch(fen, demand))
+        }
+        val empty = state.clearIncompleteSearch(fen, null)
+        assertNull(empty.evaluation)
+        assertNull(empty.barEvaluation)
+        assertFalse(empty.isEvaluating)
     }
 }

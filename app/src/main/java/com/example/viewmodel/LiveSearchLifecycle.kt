@@ -8,7 +8,8 @@ internal suspend fun <T : Any> restartCurrentLiveSession(
     currentState: () -> T?,
     restart: (T) -> Unit
 ) {
-    if (!awaitSettings()) return
+    // A bounded preference wait may time out; still use the current board, never a captured one.
+    awaitSettings()
     if (currentSession() != session) return
     currentState()?.let(restart)
 }

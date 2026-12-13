@@ -1580,11 +1580,11 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         val pos = com.example.live.liveSearchPosition(observed, selected, false, observed.sideToMove)
         if (pos == null || ChessBoardEngine.generateLegalMoves(pos).none { it.from == selected }) {
             cancelLiveAnalysisJobs()
-            _liveState.update { it.copy(demandSquare = null, evaluation = null, barEvaluation = null, bookMoves = emptyList(), isEvaluating = false) }
+            _liveState.update { it.copy(demandSquare = null, isEvaluating = false) }
             return
         }
         _liveState.update { it.copy(demandSquare = selected, demandSequence = it.demandSequence + 1,
-            evaluation = null, barEvaluation = null, bookMoves = emptyList()) }
+            isEvaluating = false) }
         evaluateLiveFen(live.detectedFen, live.orientationWhite, live.detectedHost, speakAlert = false)
     }
 
@@ -1661,10 +1661,9 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 orientationWhite = orientationWhite,
                 detectedHost = host.ifBlank { it.activeSite.displayName },
                 isEvaluating = true,
-                // On a same-FEN mode change do not leave a previous Stockfish-only
-                // suggestion visible while Fusion waits for a fresh Maia policy.
-                evaluation = if (forceUnrestricted || it.detectedFen != fen || isMaiaFusionFor(ChessVariant.STANDARD, currentSettings)) null else it.evaluation,
-                barEvaluation = if (forceUnrestricted || it.detectedFen != fen) null else it.barEvaluation,
+                // Keep the visible same-board answer until its replacement arrives.
+                evaluation = if (it.detectedFen != fen) null else it.evaluation,
+                barEvaluation = if (it.detectedFen != fen) null else it.barEvaluation,
                 bookMoves = emptyList(),
                 hangingMarkers = immediateHanging,
                 liveOpeningLabel = immediateOpening,
@@ -1690,15 +1689,13 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                     livePositionHistory.addLast(observed)
                     while (livePositionHistory.size > 80) livePositionHistory.removeFirst()
                 }
-                _liveState.update { if (it.detectedFen == fen) it.copy(evaluation = null, barEvaluation = null,
-                    bookMoves = emptyList(), isEvaluating = false) else it }
+                _liveState.update { if (it.detectedFen == fen) it.copy(isEvaluating = false) else it }
                 return@launch
             }
             val pos = com.example.live.liveSearchPosition(observed, if (s.movesOnDemand) demandSelection else null,
                 s.liveAlwaysMyTurn && !s.movesOnDemand, perspective)
             if (pos == null || (s.movesOnDemand && demandSelection == null)) {
-                _liveState.update { if (it.detectedFen == fen) it.copy(evaluation = null, barEvaluation = null,
-                    bookMoves = emptyList(), isEvaluating = false) else it }
+                _liveState.update { if (it.detectedFen == fen) it.copy(isEvaluating = false) else it }
                 return@launch
             }
             val hypothetical = pos.sideToMove != observed.sideToMove
@@ -1758,7 +1755,6 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             // Live uses the active analysis score for the bar: never start a competing
             // Full Stockfish search for a different engine or a rapid board update.
             if (!useMaiaBar) shareLiveBarWithMainSearch(fen)
-            else _liveState.update { it.copy(barEvaluation = null) }
 
             if (useMaiaPrimary) {
                 // Primary engine role: Maia draws ranked solid arrows (#1–#3) directly
@@ -1793,7 +1789,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                     if (it.detectedFen != fen) it
                     else it.copy(
                         evaluation = primaryEval,
-                        barEvaluation = if (!hypothetical && !s.movesOnDemand && !useMaiaBar && predicted != null) primaryEval else null,
+                        barEvaluation = if (!hypothetical && !s.movesOnDemand && !useMaiaBar && predicted != null) primaryEval else it.barEvaluation,
                         isEvaluating = false,
                         maiaStatusLine = if (predicted != null) null else it.maiaStatusLine
                     )
@@ -1834,7 +1830,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                     if (hypothetical) emptyList() else historySnapshot, forceCurrent = true)
                 val moves = if (s.movesOnDemand) raw?.topMoves?.filter { it.move.uci in demandMoves } else raw?.topMoves
                 if (raw == null || moves.isNullOrEmpty()) {
-                    _liveState.update { if (it.detectedFen == fen) it.copy(evaluation = null, isEvaluating = false) else it }
+                    _liveState.update { it.clearIncompleteSearch(fen, if (s.movesOnDemand) demandSequence else null) }
                     return@launch
                 }
                 raw.copy(topMoves = moves)
@@ -1921,9 +1917,9 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                     if (it.detectedFen != fen) it
                     else it.copy(
                         evaluation = if (com.example.live.shouldPublishLiveEngineUpdate(s.liveOnlyTopMoves, update.isFinal))
-                            if (specialFusionPrediction != null) eval else eval.withCachedNeuralArrow(pos, perspective, sampleFusion = update.isFinal) else null,
+                            if (specialFusionPrediction != null) eval else eval.withCachedNeuralArrow(pos, perspective, sampleFusion = update.isFinal) else it.evaluation,
                         isEvaluating = !update.isFinal,
-                        barEvaluation = if (hypothetical || s.movesOnDemand) null else if (!useMaiaBar && eval.depth > 0) eval else it.barEvaluation
+                        barEvaluation = if (!hypothetical && !s.movesOnDemand && !useMaiaBar && eval.depth > 0) eval else it.barEvaluation
                     )
                 }
                 if (update.isFinal) {
@@ -1950,8 +1946,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
             }
 
             val eval = finalEval ?: run {
-                // An interim PV is not a completed answer. A superseded search must not
-                // erase a newer same-FEN request (or another demand-square selection).
+                // Unrestricted interim PVs remain useful on the same board. Only a failed
+                // restricted request invalidates its output; never erase a newer request.
                 currentCoroutineContext().ensureActive()
                 if (analysisGeneration == liveAnalysisGeneration) {
                     _liveState.update { it.clearIncompleteSearch(fen, if (s.movesOnDemand) demandSequence else null) }
@@ -4219,7 +4215,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         // Premove arrows gate off-turn live searches (LiveSearchPolicy.shouldSearchLiveTurn),
         // so the live policy must be re-run: cancel stale jobs first, then restart without
         // wiping the current overlay (evaluateLiveFen keeps a same-FEN evaluation while
-        // re-searching, and clears it itself when the new policy needs no search).
+        // re-searching, even when the new policy does not need another search).
         cancelLiveAnalysisJobs()
         viewModelScope.launch {
             prefsStore.setShowPremoveArrow(enabled)
@@ -4257,45 +4253,34 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         cancelLiveAnalysisJobs()
         val session = liveSessionGeneration
         val demandRequest = ++liveDemandSettingsGeneration
-        // Turning demand mode off must not blank a working same-board overlay while the
-        // preference flow catches up. Enabling it invalidates unrestricted results.
-        _liveState.update {
-            if (enabled) it.copy(demandSquare = null, evaluation = null, barEvaluation = null,
-                bookMoves = emptyList(), isEvaluating = false)
-            else it.copy(demandSquare = null, isEvaluating = false)
-        }
+        // Mode changes do not invalidate the observed position's visible evaluation/bar.
+        _liveState.update { it.copy(demandSquare = null, isEvaluating = false) }
         viewModelScope.launch {
             prefsStore.setMovesOnDemand(enabled)
             if (!enabled) {
-                val settingsReady = kotlinx.coroutines.withTimeoutOrNull(1_000) {
-                    settings.first { !it.movesOnDemand }
-                    true
-                } ?: false
-                if (settingsReady) restartCurrentLiveSession(
+                var settingsReady = false
+                restartCurrentLiveSession(
                     session = session,
-                    awaitSettings = { true },
+                    awaitSettings = {
+                        settingsReady = kotlinx.coroutines.withTimeoutOrNull(1_000) {
+                            settings.first { !it.movesOnDemand }
+                            true
+                        } ?: false
+                        settingsReady
+                    },
                     currentSession = { liveSessionGeneration },
                     currentState = {
                         _liveState.value.takeIf { live ->
                             live.boardDetected && live.detectedFen.isNotBlank() &&
-                                !_liveAnalysisPaused.value && !settings.value.movesOnDemand &&
-                                demandRequest == liveDemandSettingsGeneration
+                                !_liveAnalysisPaused.value && demandRequest == liveDemandSettingsGeneration
                         }
                     },
                     restart = { live ->
-                        evaluateLiveFen(live.detectedFen, live.orientationWhite, live.detectedHost, speakAlert = false)
+                        // If the preference flow timed out, start one unrestricted search explicitly.
+                        evaluateLiveFen(live.detectedFen, live.orientationWhite, live.detectedHost,
+                            speakAlert = false, forceUnrestricted = !settingsReady)
                     }
-                ) else {
-                    // Bounded fallback: if the preference emission is delayed or lost,
-                    // start one unrestricted search explicitly instead of leaving Live Arena blank.
-                    if (liveSessionGeneration == session && demandRequest == liveDemandSettingsGeneration) {
-                        val live = _liveState.value
-                        if (live.boardDetected && live.detectedFen.isNotBlank() && !_liveAnalysisPaused.value) {
-                            evaluateLiveFen(live.detectedFen, live.orientationWhite, live.detectedHost,
-                                speakAlert = false, forceUnrestricted = true)
-                        }
-                    }
-                }
+                )
             }
         }
     }
@@ -4467,7 +4452,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
 
     fun setOnlyCalculateOwnTurn(enabled: Boolean) {
         cancelLiveAnalysisJobs()
-        _liveState.update { it.copy(evaluation = null, barEvaluation = null, bookMoves = emptyList(), isEvaluating = false) }
+        _liveState.update { it.copy(isEvaluating = false) }
         viewModelScope.launch {
             prefsStore.setOnlyCalculateOwnTurn(enabled)
             kotlinx.coroutines.withTimeoutOrNull(1_000) { settings.first { it.onlyCalculateOwnTurn == enabled } }
@@ -4479,7 +4464,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
 
     fun setLiveAlwaysMyTurn(enabled: Boolean) {
         cancelLiveAnalysisJobs()
-        _liveState.update { it.copy(evaluation = null, barEvaluation = null, bookMoves = emptyList(), isEvaluating = false) }
+        _liveState.update { it.copy(isEvaluating = false) }
         viewModelScope.launch {
             prefsStore.setLiveAlwaysMyTurn(enabled)
             kotlinx.coroutines.withTimeoutOrNull(1_000) { settings.first { it.liveAlwaysMyTurn == enabled } }
@@ -4504,14 +4489,13 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
 
     fun applyLowLatencyPreset() {
         cancelLiveAnalysisJobs()
-        _liveState.update { it.copy(evaluation = null, barEvaluation = null, demandSquare = null, bookMoves = emptyList(), isEvaluating = false) }
+        _liveState.update { it.copy(demandSquare = null, isEvaluating = false) }
         viewModelScope.launch {
             prefsStore.applyLowLatencyPreset()
             val applied = prefsStore.settingsFlow.first()
             kotlinx.coroutines.withTimeoutOrNull(1_000) { settings.first { it == applied } }
             val live = _liveState.value
             if (live.boardDetected && live.detectedFen.isNotBlank() && !_liveAnalysisPaused.value) {
-                _liveState.update { it.copy(evaluation = null) }
                 evaluateLiveFen(live.detectedFen, live.orientationWhite, live.detectedHost, speakAlert = false)
             }
         }
@@ -4531,16 +4515,15 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
 
     fun setLiveOnlyTopMoves(enabled: Boolean) {
         cancelLiveAnalysisJobs()
-        _liveState.update { it.copy(evaluation = null, barEvaluation = null, isEvaluating = false) }
+        _liveState.update { it.copy(isEvaluating = false) }
         viewModelScope.launch {
             prefsStore.setLiveOnlyTopMoves(enabled)
             // Bounded wait for the persisted value. Even on timeout or a racing write the
             // analysis must restart: evaluateLiveFen reads the settings current at launch,
-            // and bailing out here would strand a cleared overlay with no evaluation.
+            // and bailing out here would leave the overlay without a replacement search.
             kotlinx.coroutines.withTimeoutOrNull(1_000) { settings.first { it.liveOnlyTopMoves == enabled } }
             val live = _liveState.value
             if (live.boardDetected && live.detectedFen.isNotBlank() && !_liveAnalysisPaused.value) {
-                _liveState.update { it.copy(evaluation = null) }
                 evaluateLiveFen(live.detectedFen, live.orientationWhite, live.detectedHost, speakAlert = false)
             }
         }
@@ -4552,7 +4535,7 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
 
     fun setReverseSideMode(enabled: Boolean) {
         cancelLiveAnalysisJobs()
-        _liveState.update { it.copy(evaluation = null, barEvaluation = null, bookMoves = emptyList(), isEvaluating = false) }
+        _liveState.update { it.copy(isEvaluating = false) }
         viewModelScope.launch {
             prefsStore.setReverseSideMode(enabled)
             kotlinx.coroutines.withTimeoutOrNull(1_000) { settings.first { it.reverseSideMode == enabled } }

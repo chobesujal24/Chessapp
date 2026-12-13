@@ -41,12 +41,36 @@ class EditorFenValidationTest {
         assertNotNull(validateEditorFen("8/8/8/8/8/8/8/8 w - zz 0 1"))
     }
 
-    @Test fun rejectsUnsupportedOrInconsistentRights() {
+    @Test fun rejectsInconsistentRightsAndMalformedPromotedMarkers() {
         val board = "r3k2r/8/8/8/8/8/8/R3K2R"
-        assertNull(parseEditorFen("$board w AHah - 0 1"))
         assertNull(parseEditorFen("4k3/8/8/8/8/8/8/4K3 w K - 0 1"))
         assertNull(parseEditorFen("$board w KK - 0 1"))
-        assertNull(parseEditorFen("8/8/8/8/8/8/8/P~7 w - - 0 1"))
+        for (rank in listOf("~8", "P~~7", "7~1", "8~")) {
+            assertNotNull(validateEditorFen("4k3/8/8/8/8/8/8/$rank w - - 0 1"))
+        }
+    }
+
+    @Test fun acceptsChess960RookFilesAndPreservesThemOnImport() {
+        for (board in listOf("r3k2r/8/8/8/8/8/8/R3K2R", "rk5r/8/8/8/8/8/8/RK5R")) {
+            val fen = "$board w AHah - 0 1"
+            assertNull(validateEditorFen(fen))
+            val parsed = parseEditorFen(fen)!!
+            assertEquals(com.example.chess.ChessVariant.CHESS960, parsed.variant)
+            assertEquals(fen, parsed.toFen())
+            assertEquals(fen, editorPosition(parsed.board, parsed.sideToMove, parsed.castlingRights,
+                null, 0, 1).toFen())
+        }
+        assertNotNull(validateEditorFen("4k3/8/8/8/8/8/8/4K3 w A - 0 1"))
+        assertNotNull(validateEditorFen("r3k2r/8/8/8/8/8/8/R3K2R w AA - 0 1"))
+    }
+
+    @Test fun promotedMarkersAnnotatePiecesWithoutConsumingSquares() {
+        val fen = "4k3/Q~7/8/8/8/8/7q~/4K3 w - - 0 1"
+        assertNull(validateEditorFen(fen))
+        val parsed = parseEditorFen(fen)!!
+        assertEquals(true, parsed.pieceAt(0, 6)!!.promoted)
+        assertEquals(true, parsed.pieceAt(7, 1)!!.promoted)
+        assertNull(validateEditorFen("8/8/8/8/8/8/8/P~7 w - - 0 1"))
     }
 
     @Test fun importRoundTripsRightsEnPassantAndCounters() {

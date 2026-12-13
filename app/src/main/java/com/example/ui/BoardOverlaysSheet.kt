@@ -441,6 +441,29 @@ fun BoardOverlaysSheet(
 
             HorizontalDivider(color = cs.outlineVariant)
 
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Icon(Icons.Filled.Palette, contentDescription = null, tint = cs.primary)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Android Dynamic Color", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        "Adapt Material 3 tones from system wallpaper (Android 12+)",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = settings.useDynamicColor,
+                    onCheckedChange = onToggleDynamicColor,
+                    modifier = Modifier.testTag("overlay_dynamic_color")
+                )
+            }
+
+            HorizontalDivider(color = cs.outlineVariant)
+
             // Tier 2 (#8): External Polyglot (.bin) / Annotated (.epd) Opening Book
             val ctx = LocalContext.current
             var bookError by remember { mutableStateOf<String?>(null) }
