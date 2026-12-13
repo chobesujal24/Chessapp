@@ -1592,7 +1592,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         fen: String,
         orientationWhite: Boolean,
         host: String,
-        speakAlert: Boolean
+        speakAlert: Boolean,
+        forceUnrestricted: Boolean = false
     ) {
         if (_liveAnalysisPaused.value) {
             // Keep the current position for resume without starting any engine work.
@@ -1662,8 +1663,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
                 isEvaluating = true,
                 // On a same-FEN mode change do not leave a previous Stockfish-only
                 // suggestion visible while Fusion waits for a fresh Maia policy.
-                evaluation = if (it.detectedFen != fen || isMaiaFusionFor(ChessVariant.STANDARD, currentSettings)) null else it.evaluation,
-                barEvaluation = if (it.detectedFen != fen) null else it.barEvaluation,
+                evaluation = if (forceUnrestricted || it.detectedFen != fen || isMaiaFusionFor(ChessVariant.STANDARD, currentSettings)) null else it.evaluation,
+                barEvaluation = if (forceUnrestricted || it.detectedFen != fen) null else it.barEvaluation,
                 bookMoves = emptyList(),
                 hangingMarkers = immediateHanging,
                 liveOpeningLabel = immediateOpening,
@@ -1676,7 +1677,8 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         cancelLiveAnalysisJobs()
         val analysisGeneration = liveAnalysisGeneration
         liveEvalJob = viewModelScope.launch {
-            val s = settings.value
+            val liveSettings = settings.value
+            val s = if (forceUnrestricted) liveSettings.copy(movesOnDemand = false) else liveSettings
             val observed = ChessBoardEngine.fromFen(fen, ChessVariant.STANDARD)
             val demandSelection = _liveState.value.demandSquare
             val demandSequence = _liveState.value.demandSequence
@@ -4255,26 +4257,46 @@ class AcasMainViewModel(application: Application) : AndroidViewModel(application
         cancelLiveAnalysisJobs()
         val session = liveSessionGeneration
         val demandRequest = ++liveDemandSettingsGeneration
-        _liveState.update { it.copy(demandSquare = null, evaluation = null, barEvaluation = null, bookMoves = emptyList(), isEvaluating = false) }
+        // Turning demand mode off must not blank a working same-board overlay while the
+        // preference flow catches up. Enabling it invalidates unrestricted results.
+        _liveState.update {
+            if (enabled) it.copy(demandSquare = null, evaluation = null, barEvaluation = null,
+                bookMoves = emptyList(), isEvaluating = false)
+            else it.copy(demandSquare = null, isEvaluating = false)
+        }
         viewModelScope.launch {
             prefsStore.setMovesOnDemand(enabled)
-            if (!enabled) restartCurrentLiveSession(
-                session = session,
-                awaitSettings = {
-                    kotlinx.coroutines.withTimeoutOrNull(1_000) { settings.first { !it.movesOnDemand }; true } ?: false
-                },
-                currentSession = { liveSessionGeneration },
-                currentState = {
-                    _liveState.value.takeIf { live ->
-                        live.boardDetected && live.detectedFen.isNotBlank() &&
-                            !_liveAnalysisPaused.value && !settings.value.movesOnDemand &&
-                            demandRequest == liveDemandSettingsGeneration
+            if (!enabled) {
+                val settingsReady = kotlinx.coroutines.withTimeoutOrNull(1_000) {
+                    settings.first { !it.movesOnDemand }
+                    true
+                } ?: false
+                if (settingsReady) restartCurrentLiveSession(
+                    session = session,
+                    awaitSettings = { true },
+                    currentSession = { liveSessionGeneration },
+                    currentState = {
+                        _liveState.value.takeIf { live ->
+                            live.boardDetected && live.detectedFen.isNotBlank() &&
+                                !_liveAnalysisPaused.value && !settings.value.movesOnDemand &&
+                                demandRequest == liveDemandSettingsGeneration
+                        }
+                    },
+                    restart = { live ->
+                        evaluateLiveFen(live.detectedFen, live.orientationWhite, live.detectedHost, speakAlert = false)
                     }
-                },
-                restart = { live ->
-                    evaluateLiveFen(live.detectedFen, live.orientationWhite, live.detectedHost, speakAlert = false)
+                ) else {
+                    // Bounded fallback: if the preference emission is delayed or lost,
+                    // start one unrestricted search explicitly instead of leaving Live Arena blank.
+                    if (liveSessionGeneration == session && demandRequest == liveDemandSettingsGeneration) {
+                        val live = _liveState.value
+                        if (live.boardDetected && live.detectedFen.isNotBlank() && !_liveAnalysisPaused.value) {
+                            evaluateLiveFen(live.detectedFen, live.orientationWhite, live.detectedHost,
+                                speakAlert = false, forceUnrestricted = true)
+                        }
+                    }
                 }
-            )
+            }
         }
     }
 

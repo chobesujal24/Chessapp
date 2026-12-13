@@ -380,6 +380,7 @@ internal class NativeStockfishClient(private val context: Context?) {
                 var lastDepth = 0
                 var lastEmitMs = 0L
                 var criticalError: String? = null
+                var lastBoundedLine: ParsedUciInfo? = null
                 synchronized(active) {
                     if (cancelled.get()) return@execute
                     active.set(engine)
@@ -410,11 +411,16 @@ internal class NativeStockfishClient(private val context: Context?) {
                         if (accepted) {
                             val rawBest = line.split(' ').getOrNull(1).orEmpty()
                             val best = normalizeBestMove(rawBest, legal)
+                            val boundedBest = if (best != null) lastBoundedLine?.takeIf {
+                                it.rank == 1 && it.pvLine.movesUci.firstOrNull().equals(best, ignoreCase = true)
+                            } else null
                             val finalSnap = if (best != null) {
-                                tracker.finalSnapshot(best)
-                            } else {
-                                null
-                            }
+                                tracker.snapshot(best)?.copy(isFinal = true)
+                                    ?: boundedBest?.let { bounded ->
+                                        UciStreamSnapshot(bounded.depth, bounded.nodes, listOf(bounded.pvLine), isFinal = true)
+                                    }
+                                    ?: tracker.finalSnapshot(best)
+                            } else null
                             if (finalSnap != null) {
                                 // Never silently drop the single final frame if the channel buffer is momentarily full.
                                 runCatching { trySendBlocking(finalSnap) }
@@ -429,9 +435,15 @@ internal class NativeStockfishClient(private val context: Context?) {
                         return@execute
                     }
                     if (line.startsWith("info ") && engine.search.accepts(searchId, cancelled.get())) {
-                        if (!line.contains(" lowerbound") && !line.contains(" upperbound")) {
-                            val parsed = PersistentUciWsClient.parseUciInfoLine(line, pos, engineName, legal)
-                            if (parsed != null && tracker.accept(line, parsed)) tracker.snapshot()?.let { snapshot ->
+                        val parsed = PersistentUciWsClient.parseUciInfoLine(line, pos, engineName, legal)
+                        if (parsed != null) {
+                            val isBounded = line.contains(" lowerbound") || line.contains(" upperbound")
+                            if (isBounded) {
+                                // Aspiration fail-high/low lines are not exact scores, but the
+                                // last bounded PV matching bestmove can still keep arrows alive
+                                // if Stockfish is stopped before completing its retry.
+                                if (parsed.rank == 1) lastBoundedLine = parsed
+                            } else if (tracker.accept(line, parsed)) tracker.snapshot()?.let { snapshot ->
                                 val now = System.nanoTime() / 1_000_000
                                 if (snapshot.depth > lastDepth || now - lastEmitMs >= 90) {
                                     lastDepth = snapshot.depth; lastEmitMs = now; trySend(snapshot)
