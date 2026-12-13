@@ -37,23 +37,28 @@ class UciPvTrackerTest {
         assertFalse(tracker.snapshot()!!.isFinal)
     }
 
-    @Test fun finalSnapshotRejectsFailHighMismatch() {
+    @Test fun finalSnapshotFallsBackAfterMidIterationFailHigh() {
         val tracker = UciPvTracker(2)
         add(tracker, line(11, 1, "e2e4"))
         add(tracker, line(11, 2, "d2d4"))
-        // Simulate movetime expiring immediately after a depth-12 lowerbound fail-high on c2c4.
+        // Movetime expires immediately after a depth-12 lowerbound fail-high on c2c4.
         assertFalse(add(tracker, line(12, 1, "c2c4", "lowerbound")))
         assertNull(tracker.snapshot("c2c4"))
 
-        // Neither an old exact PV nor the bounded new PV can be published as the final score.
-        assertNull(tracker.finalSnapshot("c2c4"))
+        // The deepest fully completed exact depth is still a valid terminal fallback.
+        val fallback = tracker.finalSnapshot("c2c4")
+        assertNotNull(fallback)
+        assertEquals(11, fallback!!.depth)
+        assertEquals(listOf("e2e4", "d2d4"), fallback.pvLines.map { it.movesUci.first() })
+        assertTrue(fallback.isFinal)
 
-        // When an exact depth does match bestMove, prefer that depth.
+        // Once an exact depth matching bestMove completes, prefer that depth.
         add(tracker, line(12, 1, "c2c4"))
         add(tracker, line(12, 2, "e2e4"))
         val matched = tracker.finalSnapshot("c2c4")
         assertNotNull(matched)
         assertEquals(12, matched!!.depth)
         assertEquals("c2c4", matched.pvLines.first().movesUci.first())
+        assertTrue(matched.isFinal)
     }
 }

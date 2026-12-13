@@ -671,7 +671,8 @@ class PersistentUciWsClient(
                             if (webSocket !== activeSocket) return@synchronized Triple(null, null, null)
                             val search = currentSearch ?: return@synchronized Triple(null, null, null)
                             val bestMove = line.split(WS_REGEX).getOrNull(1)?.takeIf { it.isNotBlank() && it != "(none)" }
-                            // An earlier PV for a different move does not describe this bestmove.
+                            // Prefer the exact bestmove PV; finalSnapshot falls back to the
+                            // deepest completed exact depth if Stockfish cut off mid-iteration.
                             val snap = bestMove?.let(search.tracker::finalSnapshot)
                             currentSearch = null
                             connectionState = UciWsConnectionState.READY

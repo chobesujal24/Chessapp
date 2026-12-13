@@ -42,7 +42,18 @@ class LiveSearchLifecycleTest {
         assertEquals(listOf("B"), restarted)
     }
 
-    @Test fun incompleteSearchClearsOnlyItsOwnInterimResults() {
+    @Test fun unrestrictedMissingFinalKeepsStreamedEvaluationAndBar() {
+        val fen = ChessBoardEngine.STANDARD_START_FEN
+        val evaluation = EngineEvaluation(fen, ChessVariant.STANDARD, 11, 900, 15)
+        val state = LiveArenaUiState(boardDetected = true, detectedFen = fen, demandSequence = 8,
+            evaluation = evaluation, barEvaluation = evaluation, isEvaluating = true)
+        val retained = state.clearIncompleteSearch(fen, null)
+        assertEquals(evaluation, retained.evaluation)
+        assertEquals(evaluation, retained.barEvaluation)
+        assertFalse(retained.isEvaluating)
+    }
+
+    @Test fun restrictedIncompleteSearchClearsOnlyItsOwnInterimResults() {
         val fen = ChessBoardEngine.STANDARD_START_FEN
         val evaluation = EngineEvaluation(fen, ChessVariant.STANDARD, 11, 900, 15)
         val state = LiveArenaUiState(boardDetected = true, detectedFen = fen, demandSequence = 8,

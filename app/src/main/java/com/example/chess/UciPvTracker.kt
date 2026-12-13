@@ -23,8 +23,13 @@ internal class UciPvTracker(private val targetLines: Int) {
         return candidates.firstOrNull { it.pvLines.size >= targetLines } ?: candidates.firstOrNull()
     }
 
-    /** Only a scored PV for the actual bestmove can represent the completed search. */
-    fun finalSnapshot(bestMove: String): UciStreamSnapshot? = snapshot(bestMove)
+    /**
+     * Prefer an exact completed depth for Stockfish's bestmove. If it stopped during a
+     * new aspiration iteration, retain the deepest complete exact snapshot instead of
+     * dropping the whole search; it is the last fully scored answer available.
+     */
+    fun finalSnapshot(bestMove: String): UciStreamSnapshot? =
+        (snapshot(bestMove) ?: snapshot())?.copy(isFinal = true)
 
     private companion object {
         // One compiled pattern for the life of the class: UCI emits these on every

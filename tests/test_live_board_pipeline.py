@@ -105,6 +105,34 @@ class LiveAndBoardPipelineTest(unittest.TestCase):
         self.assertIn('shareLiveBarWithMainSearch(fen)', live)
         self.assertIn('if (!useMaiaBar && eval.depth > 0) eval', live)
 
+    def test_mid_iteration_cutoff_keeps_live_arrows_and_eval_bar(self):
+        tracker = Path('app/src/main/java/com/example/chess/UciPvTracker.kt').read_text()
+        native = Path('app/src/main/java/com/example/chess/NativeStockfishClient.kt').read_text()
+        persistent = Path('app/src/main/java/com/example/chess/PersistentUciWsClient.kt').read_text()
+        lifecycle = Path('app/src/main/java/com/example/viewmodel/LiveSearchLifecycle.kt').read_text()
+        vm = Path('app/src/main/java/com/example/viewmodel/AcasMainViewModel.kt').read_text()
+        self.assertIn('(snapshot(bestMove) ?: snapshot())?.copy(isFinal = true)', tracker)
+        self.assertIn('lastBoundedLine = parsed', native)
+        self.assertIn('boundedBest?.let', native)
+        self.assertIn('search.tracker::finalSnapshot', persistent)
+        self.assertIn('deepest completed exact depth', persistent)
+        self.assertIn('copy(isEvaluating = false)', lifecycle)
+        self.assertIn('else copy(evaluation = null, barEvaluation = null, isEvaluating = false)', lifecycle)
+        self.assertIn('evaluation = if (com.example.live.shouldPublishLiveEngineUpdate', vm)
+        self.assertIn('barEvaluation = if (hypothetical || s.movesOnDemand) null', vm)
+        board = Path('app/src/main/java/com/example/ui/ChessgroundBoardCanvas.kt').read_text()
+        self.assertIn('evaluation.fen == posFen', board)
+        self.assertIn('live.barEvaluation?.fen == live.detectedFen', Path('app/src/main/java/com/example/ui/LiveArenaScreen.kt').read_text())
+
+    def test_disabling_moves_on_demand_has_a_bounded_nonblank_fallback(self):
+        vm = Path('app/src/main/java/com/example/viewmodel/AcasMainViewModel.kt').read_text()
+        setter = vm.split('fun setMovesOnDemand(', 1)[1].split('fun setConcealTrigger(', 1)[0]
+        self.assertIn('withTimeoutOrNull(1_000)', setter)
+        self.assertIn('else it.copy(demandSquare = null, isEvaluating = false)', setter)
+        self.assertIn('start one unrestricted search explicitly', setter)
+        self.assertIn('evaluateLiveFen(live.detectedFen,', setter)
+        self.assertIn('forceUnrestricted = true', setter)
+
     def test_external_overlay_toggle_clears_the_bridge_without_stopping_engine(self):
         screen = Path('app/src/main/java/com/example/ui/LiveArenaScreen.kt').read_text()
         store = Path('app/src/main/java/com/example/data/AcasPreferencesStore.kt').read_text()
