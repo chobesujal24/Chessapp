@@ -190,7 +190,7 @@ fun BoardEditorDialog(
     }
 
     val safeCastling = remember(boardVersion, castlingRaw) {
-        FenValidation.sanitizeCastlingRights(boardArray, castlingRaw)
+        editorCastlingRights(boardArray, castlingRaw)
     }
     val epSquare = remember(sideToMove, enPassantFile) {
         val f = enPassantFile ?: return@remember null
@@ -938,20 +938,24 @@ internal fun validateEditorFen(text: String): String? {
     if (ranks.size != 8) return "Board must have 8 ranks separated by '/'."
     for ((idx, rank) in ranks.withIndex()) {
         var squares = 0
+        var previousWasPiece = false
         for (ch in rank) {
             when {
                 ch in '1'..'8' -> squares += ch - '0'
                 ch in "pnbrqkPNBRQK" -> squares += 1
+                // A promoted marker annotates the preceding piece, not another square.
+                ch == '~' && previousWasPiece -> Unit
                 else -> return "Unexpected character '$ch' in rank ${8 - idx}."
             }
+            previousWasPiece = ch in "pnbrqkPNBRQK"
         }
         if (squares != 8) return "Rank ${8 - idx} covers $squares squares, expected 8."
     }
     if (parts[1] !in listOf("w", "b")) return "Turn field must be 'w' or 'b'."
     val castling = parts.getOrNull(2)
     if (castling != null && castling != "-" &&
-        (castling.isEmpty() || castling.any { it !in "KQkq" } || castling.toSet().size != castling.length)) {
-        return "Standard castling rights must use KQkq; Chess960 rook-file rights are not supported."
+        (castling.isEmpty() || castling.any { it !in "KQkqABCDEFGHabcdefgh" } || castling.toSet().size != castling.length)) {
+        return "Castling rights must use KQkq or Chess960 rook files A-H/a-h without duplicates."
     }
     val ep = parts.getOrNull(3)
     if (ep != null && ep != "-" &&
@@ -967,10 +971,26 @@ internal fun validateEditorFen(text: String): String? {
     val parsed = ChessBoardEngine.fromFen(text, ChessVariant.STANDARD)
     FenValidation.enPassantProblem(parsed)?.let { return it }
     if (castling != null && castling != "-") {
-        val supported = FenValidation.sanitizeCastlingRights(parsed.board, castling)
-        if (supported.toSet() != castling.toSet()) return "Castling rights require the king and rook on their home squares."
+        val supported = editorCastlingRights(parsed.board, castling)
+        if (supported.toSet() != castling.toSet()) return "Castling rights require a home-rank king and the corresponding rook."
     }
     return null
+}
+
+/** Preserve valid Shredder-FEN rook-file rights as well as orthodox KQkq rights. */
+private fun editorCastlingRights(board: Array<Piece?>, requested: String): String {
+    val standard = FenValidation.sanitizeCastlingRights(board, requested)
+    if (requested.none { it in "ABCDEFGHabcdefgh" }) return standard
+    val rights = requested.filter { flag ->
+        if (flag in "KQkq") return@filter flag in standard
+        if (flag !in "ABCDEFGHabcdefgh") return@filter false
+        val color = if (flag.isUpperCase()) PieceColor.WHITE else PieceColor.BLACK
+        val rank = if (color == PieceColor.WHITE) 0 else 7
+        val file = flag.lowercaseChar() - 'a'
+        board[rank * 8 + file] == Piece(color, PieceType.ROOK) &&
+            (0..7).any { board[rank * 8 + it] == Piece(color, PieceType.KING) }
+    }.toSet().joinToString("")
+    return rights.ifEmpty { "-" }
 }
 
 /** Reconstruct exactly as the editor does after loading, including normalized rights and EP rank. */
@@ -978,9 +998,10 @@ internal fun editorPosition(
     board: Array<Piece?>, side: PieceColor, castling: String, epFile: Int?, half: Int, full: Int
 ): ChessPosition = ChessPosition(
     board = board.copyOf(), sideToMove = side,
-    castlingRights = FenValidation.sanitizeCastlingRights(board, castling),
+    castlingRights = editorCastlingRights(board, castling),
     enPassantSquare = epFile?.let { Square(it, if (side == PieceColor.WHITE) 5 else 2) },
-    halfMoveClock = half, fullMoveNumber = full, variant = ChessVariant.STANDARD
+    halfMoveClock = half, fullMoveNumber = full,
+    variant = if (castling.any { it in "ABCDEFGHabcdefgh" }) ChessVariant.CHESS960 else ChessVariant.STANDARD
 )
 
 internal fun parseEditorFen(text: String): ChessPosition? {

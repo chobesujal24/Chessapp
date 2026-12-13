@@ -61,4 +61,24 @@ class UciPvTrackerTest {
         assertEquals("c2c4", matched.pvLines.first().movesUci.first())
         assertTrue(matched.isFinal)
     }
+    @Test fun boundedOnlySearchHasNoExactFinalSnapshot() {
+        for (bound in listOf("lowerbound", "upperbound")) {
+            val tracker = UciPvTracker(1)
+            assertFalse(add(tracker, line(1, 1, "e2e4", bound)))
+            assertNull(tracker.finalSnapshot("e2e4"))
+        }
+    }
+
+    @Test fun matchingExactBestMoveTakesPriorityOverDeeperUnmatchedDepth() {
+        val tracker = UciPvTracker(1)
+        add(tracker, line(9, 1, "d2d4"))
+        add(tracker, line(10, 1, "e2e4"))
+        assertFalse(add(tracker, line(11, 1, "d2d4", "upperbound")))
+        val final = tracker.finalSnapshot("d2d4")!!
+        assertEquals(9, final.depth)
+        assertEquals("d2d4", final.pvLines.single().movesUci.first())
+        assertTrue(final.isFinal)
+        assertFalse(tracker.snapshot()!!.isFinal)
+    }
+
 }

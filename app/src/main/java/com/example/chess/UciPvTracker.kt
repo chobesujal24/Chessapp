@@ -29,7 +29,7 @@ internal class UciPvTracker(private val targetLines: Int) {
      * dropping the whole search; it is the last fully scored answer available.
      */
     fun finalSnapshot(bestMove: String): UciStreamSnapshot? =
-        (snapshot(bestMove) ?: snapshot())?.copy(isFinal = true)
+        (snapshot(bestMove) ?: snapshot(null))?.copy(isFinal = true)
 
     private companion object {
         // One compiled pattern for the life of the class: UCI emits these on every
